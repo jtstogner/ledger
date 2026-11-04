@@ -2,11 +2,14 @@ import React, { useEffect, useState } from "react";
 import {
   ArrowUpRight,
   BarChart3,
+  Briefcase,
   CheckCircle2,
   Clock,
   Database,
   Download,
   FileSpreadsheet,
+  GitCompareArrows,
+  Layers,
   RefreshCw,
   Search,
   TrendingUp,
@@ -21,6 +24,8 @@ import {
   BalanceSheetReport,
   CashFlowReport,
   GeneralLedgerReport,
+  JobProfitabilityReport,
+  ProfitAndLossByClassReport,
   ProfitAndLossReport,
   ReportEngine,
   StatementAccountRow,
@@ -32,6 +37,8 @@ import { ledgerApi } from "../lib/api";
 
 export type ReportSubTab =
   | "PNL"
+  | "PNL_CLASS"
+  | "JOB_PROFITABILITY"
   | "BS"
   | "CF"
   | "AR_AGING"
@@ -57,11 +64,22 @@ export const ReportsView: React.FC<Props> = ({
   const [startDate, setStartDate] = useState("2026-01-01");
   const [endDate, setEndDate] = useState("2026-12-31");
   const [reportSearch, setReportSearch] = useState("");
+  const [comparePriorPeriod, setComparePriorPeriod] = useState(false);
 
   const [pnlSqlite, setPnlSqlite] = useState<ProfitAndLossReport | null>(null);
   const [pnlDuckDb, setPnlDuckDb] = useState<ProfitAndLossReport | null>(null);
+  const [priorPnl, setPriorPnl] = useState<ProfitAndLossReport | null>(null);
+  const [pnlClassSqlite, setPnlClassSqlite] =
+    useState<ProfitAndLossByClassReport | null>(null);
+  const [pnlClassDuckDb, setPnlClassDuckDb] =
+    useState<ProfitAndLossByClassReport | null>(null);
+  const [jobProfSqlite, setJobProfSqlite] =
+    useState<JobProfitabilityReport | null>(null);
+  const [jobProfDuckDb, setJobProfDuckDb] =
+    useState<JobProfitabilityReport | null>(null);
   const [bsSqlite, setBsSqlite] = useState<BalanceSheetReport | null>(null);
   const [bsDuckDb, setBsDuckDb] = useState<BalanceSheetReport | null>(null);
+  const [priorBs, setPriorBs] = useState<BalanceSheetReport | null>(null);
   const [cfSqlite, setCfSqlite] = useState<CashFlowReport | null>(null);
   const [cfDuckDb, setCfDuckDb] = useState<CashFlowReport | null>(null);
   const [arSqlite, setArSqlite] = useState<ArAgingReport | null>(null);
@@ -78,14 +96,32 @@ export const ReportsView: React.FC<Props> = ({
     setReportTab(initialSubTab);
   }, [initialSubTab]);
 
+  // Compute prior period dates (1 year earlier)
+  const shiftIsoDateBackOneYear = (iso: string): string => {
+    const parts = iso.split("-");
+    if (parts.length !== 3) return iso;
+    const yr = Number(parts[0]) - 1;
+    return `${yr}-${parts[1]}-${parts[2]}`;
+  };
+
   const runReports = async () => {
     setLoading(true);
     try {
+      const priorStart = shiftIsoDateBackOneYear(startDate);
+      const priorEnd = shiftIsoDateBackOneYear(endDate);
+      const priorAsOf = shiftIsoDateBackOneYear(asOfDate);
+
       const [
         pnlSq,
         pnlDk,
+        pnlPrior,
+        pnlClsSq,
+        pnlClsDk,
+        jobSq,
+        jobDk,
         bsSq,
         bsDk,
+        bsPrior,
         cfSq,
         cfDk,
         arSq,
@@ -99,8 +135,14 @@ export const ReportsView: React.FC<Props> = ({
       ] = await Promise.all([
         ledgerApi.getProfitAndLoss(startDate, endDate, basis, "Sqlite"),
         ledgerApi.getProfitAndLoss(startDate, endDate, basis, "DuckDb"),
+        ledgerApi.getProfitAndLoss(priorStart, priorEnd, basis, engine),
+        ledgerApi.getProfitAndLossByClass(startDate, endDate, "Sqlite"),
+        ledgerApi.getProfitAndLossByClass(startDate, endDate, "DuckDb"),
+        ledgerApi.getJobProfitabilityReport(startDate, endDate, "Sqlite"),
+        ledgerApi.getJobProfitabilityReport(startDate, endDate, "DuckDb"),
         ledgerApi.getBalanceSheet(asOfDate, basis, "Sqlite"),
         ledgerApi.getBalanceSheet(asOfDate, basis, "DuckDb"),
+        ledgerApi.getBalanceSheet(priorAsOf, basis, engine),
         ledgerApi.getCashFlowStatement(startDate, endDate, "Sqlite"),
         ledgerApi.getCashFlowStatement(startDate, endDate, "DuckDb"),
         ledgerApi.getArAgingReport(asOfDate, "Sqlite"),
@@ -114,8 +156,14 @@ export const ReportsView: React.FC<Props> = ({
       ]);
       setPnlSqlite(pnlSq);
       setPnlDuckDb(pnlDk);
+      setPriorPnl(pnlPrior);
+      setPnlClassSqlite(pnlClsSq);
+      setPnlClassDuckDb(pnlClsDk);
+      setJobProfSqlite(jobSq);
+      setJobProfDuckDb(jobDk);
       setBsSqlite(bsSq);
       setBsDuckDb(bsDk);
+      setPriorBs(bsPrior);
       setCfSqlite(cfSq);
       setCfDuckDb(cfDk);
       setArSqlite(arSq);
@@ -133,9 +181,11 @@ export const ReportsView: React.FC<Props> = ({
 
   useEffect(() => {
     runReports();
-  }, [asOfDate, startDate, endDate, basis]);
+  }, [asOfDate, startDate, endDate, basis, engine]);
 
   const activePnl = engine === "DuckDb" ? pnlDuckDb : pnlSqlite;
+  const activePnlClass = engine === "DuckDb" ? pnlClassDuckDb : pnlClassSqlite;
+  const activeJobProf = engine === "DuckDb" ? jobProfDuckDb : jobProfSqlite;
   const activeBs = engine === "DuckDb" ? bsDuckDb : bsSqlite;
   const activeCf = engine === "DuckDb" ? cfDuckDb : cfSqlite;
   const activeAr = engine === "DuckDb" ? arDuckDb : arSqlite;
@@ -146,6 +196,10 @@ export const ReportsView: React.FC<Props> = ({
   const sqliteTimeUs =
     reportTab === "PNL"
       ? pnlSqlite?.execution_time_us
+      : reportTab === "PNL_CLASS"
+      ? pnlClassSqlite?.execution_time_us
+      : reportTab === "JOB_PROFITABILITY"
+      ? jobProfSqlite?.execution_time_us
       : reportTab === "BS"
       ? bsSqlite?.execution_time_us
       : reportTab === "CF"
@@ -161,6 +215,10 @@ export const ReportsView: React.FC<Props> = ({
   const duckdbTimeUs =
     reportTab === "PNL"
       ? pnlDuckDb?.execution_time_us
+      : reportTab === "PNL_CLASS"
+      ? pnlClassDuckDb?.execution_time_us
+      : reportTab === "JOB_PROFITABILITY"
+      ? jobProfDuckDb?.execution_time_us
       : reportTab === "BS"
       ? bsDuckDb?.execution_time_us
       : reportTab === "CF"
@@ -179,6 +237,16 @@ export const ReportsView: React.FC<Props> = ({
         pnlDuckDb &&
         pnlSqlite.net_income_cents === pnlDuckDb.net_income_cents &&
         pnlSqlite.total_income_cents === pnlDuckDb.total_income_cents
+      : reportTab === "PNL_CLASS"
+      ? pnlClassSqlite &&
+        pnlClassDuckDb &&
+        pnlClassSqlite.total_net_income_cents ===
+          pnlClassDuckDb.total_net_income_cents
+      : reportTab === "JOB_PROFITABILITY"
+      ? jobProfSqlite &&
+        jobProfDuckDb &&
+        jobProfSqlite.total_profit_cents ===
+          jobProfDuckDb.total_profit_cents
       : reportTab === "BS"
       ? bsSqlite &&
         bsDuckDb &&
@@ -279,7 +347,11 @@ export const ReportsView: React.FC<Props> = ({
   };
 
   const usesDateRange =
-    reportTab === "PNL" || reportTab === "CF" || reportTab === "GL";
+    reportTab === "PNL" ||
+    reportTab === "PNL_CLASS" ||
+    reportTab === "JOB_PROFITABILITY" ||
+    reportTab === "CF" ||
+    reportTab === "GL";
 
   const rq = reportSearch.trim().toLowerCase();
   const filterStmtRows = (rows: StatementAccountRow[]) =>
@@ -297,11 +369,11 @@ export const ReportsView: React.FC<Props> = ({
       {/* Control Header */}
       <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-5 space-y-4">
         <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-4">
-          {/* 5 Report Tabs */}
+          {/* 9 Report Tabs */}
           <div className="flex flex-wrap items-center gap-1.5">
             <button
               onClick={() => setReportTab("PNL")}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
                 reportTab === "PNL"
                   ? "bg-emerald-500 text-slate-950"
                   : "bg-slate-800 text-slate-300 hover:bg-slate-700"
@@ -311,8 +383,30 @@ export const ReportsView: React.FC<Props> = ({
               Profit &amp; Loss
             </button>
             <button
+              onClick={() => setReportTab("PNL_CLASS")}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                reportTab === "PNL_CLASS"
+                  ? "bg-emerald-500 text-slate-950"
+                  : "bg-slate-800 text-slate-300 hover:bg-slate-700"
+              }`}
+            >
+              <Layers className="w-3.5 h-3.5" />
+              P&amp;L by Class
+            </button>
+            <button
+              onClick={() => setReportTab("JOB_PROFITABILITY")}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                reportTab === "JOB_PROFITABILITY"
+                  ? "bg-emerald-500 text-slate-950"
+                  : "bg-slate-800 text-slate-300 hover:bg-slate-700"
+              }`}
+            >
+              <Briefcase className="w-3.5 h-3.5" />
+              Job Profitability
+            </button>
+            <button
               onClick={() => setReportTab("BS")}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
                 reportTab === "BS"
                   ? "bg-emerald-500 text-slate-950"
                   : "bg-slate-800 text-slate-300 hover:bg-slate-700"
@@ -323,7 +417,7 @@ export const ReportsView: React.FC<Props> = ({
             </button>
             <button
               onClick={() => setReportTab("CF")}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
                 reportTab === "CF"
                   ? "bg-emerald-500 text-slate-950"
                   : "bg-slate-800 text-slate-300 hover:bg-slate-700"
@@ -334,7 +428,7 @@ export const ReportsView: React.FC<Props> = ({
             </button>
             <button
               onClick={() => setReportTab("AR_AGING")}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
                 reportTab === "AR_AGING"
                   ? "bg-emerald-500 text-slate-950"
                   : "bg-slate-800 text-slate-300 hover:bg-slate-700"
@@ -345,7 +439,7 @@ export const ReportsView: React.FC<Props> = ({
             </button>
             <button
               onClick={() => setReportTab("AP_AGING")}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
                 reportTab === "AP_AGING"
                   ? "bg-emerald-500 text-slate-950"
                   : "bg-slate-800 text-slate-300 hover:bg-slate-700"
@@ -356,7 +450,7 @@ export const ReportsView: React.FC<Props> = ({
             </button>
             <button
               onClick={() => setReportTab("TB")}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
                 reportTab === "TB"
                   ? "bg-emerald-500 text-slate-950"
                   : "bg-slate-800 text-slate-300 hover:bg-slate-700"
@@ -367,7 +461,7 @@ export const ReportsView: React.FC<Props> = ({
             </button>
             <button
               onClick={() => setReportTab("GL")}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
                 reportTab === "GL"
                   ? "bg-emerald-500 text-slate-950"
                   : "bg-slate-800 text-slate-300 hover:bg-slate-700"
@@ -378,9 +472,9 @@ export const ReportsView: React.FC<Props> = ({
             </button>
           </div>
 
-          {/* Right Controls: Search + Accrual/Cash + SQLite/DuckDB + Dates */}
+          {/* Right Controls: Search + Accrual/Cash + YoY Compare + SQLite/DuckDB + Dates */}
           <div className="flex flex-wrap items-center gap-2.5">
-            <div className="relative w-56">
+            <div className="relative w-52">
               <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
@@ -400,28 +494,42 @@ export const ReportsView: React.FC<Props> = ({
               )}
             </div>
             {(reportTab === "PNL" || reportTab === "BS") && (
-              <div className="inline-flex items-center p-1 rounded-xl bg-slate-950 border border-slate-800">
+              <>
                 <button
-                  onClick={() => setBasis("Accrual")}
-                  className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition cursor-pointer ${
-                    basis === "Accrual"
-                      ? "bg-emerald-500 text-slate-950"
-                      : "text-slate-400 hover:text-slate-200"
+                  type="button"
+                  onClick={() => setComparePriorPeriod((v) => !v)}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition cursor-pointer ${
+                    comparePriorPeriod
+                      ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/40"
+                      : "bg-slate-950 text-slate-400 border-slate-800 hover:text-slate-200"
                   }`}
                 >
-                  Accrual Basis
+                  <GitCompareArrows className="w-3.5 h-3.5" />
+                  YoY / Prior Period ($ &amp; %)
                 </button>
-                <button
-                  onClick={() => setBasis("Cash")}
-                  className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition cursor-pointer ${
-                    basis === "Cash"
-                      ? "bg-emerald-500 text-slate-950"
-                      : "text-slate-400 hover:text-slate-200"
-                  }`}
-                >
-                  Cash Basis
-                </button>
-              </div>
+                <div className="inline-flex items-center p-1 rounded-xl bg-slate-950 border border-slate-800">
+                  <button
+                    onClick={() => setBasis("Accrual")}
+                    className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                      basis === "Accrual"
+                        ? "bg-emerald-500 text-slate-950"
+                        : "text-slate-400 hover:text-slate-200"
+                    }`}
+                  >
+                    Accrual Basis
+                  </button>
+                  <button
+                    onClick={() => setBasis("Cash")}
+                    className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                      basis === "Cash"
+                        ? "bg-emerald-500 text-slate-950"
+                        : "text-slate-400 hover:text-slate-200"
+                    }`}
+                  >
+                    Cash Basis
+                  </button>
+                </div>
+              </>
             )}
 
             <div className="inline-flex items-center p-1 rounded-xl bg-slate-950 border border-slate-800">
@@ -571,8 +679,12 @@ export const ReportsView: React.FC<Props> = ({
             <StatementSection
               title="Ordinary Income / Revenue"
               rows={filterStmtRows(activePnl.income_rows)}
+              priorRows={comparePriorPeriod ? priorPnl?.income_rows : undefined}
               totalLabel="Total Income"
               totalCents={activePnl.total_income_cents}
+              priorTotalCents={
+                comparePriorPeriod ? priorPnl?.total_income_cents : undefined
+              }
               showPctOfIncome
               onOpenRegister={onOpenRegister}
             />
@@ -582,8 +694,12 @@ export const ReportsView: React.FC<Props> = ({
               <StatementSection
                 title="Cost of Goods Sold (COGS)"
                 rows={filterStmtRows(activePnl.cogs_rows)}
+                priorRows={comparePriorPeriod ? priorPnl?.cogs_rows : undefined}
                 totalLabel="Total COGS"
                 totalCents={activePnl.total_cogs_cents}
+                priorTotalCents={
+                  comparePriorPeriod ? priorPnl?.total_cogs_cents : undefined
+                }
                 showPctOfIncome
                 onOpenRegister={onOpenRegister}
               />
@@ -603,8 +719,12 @@ export const ReportsView: React.FC<Props> = ({
             <StatementSection
               title="Operating Expenses"
               rows={filterStmtRows(activePnl.expense_rows)}
+              priorRows={comparePriorPeriod ? priorPnl?.expense_rows : undefined}
               totalLabel="Total Operating Expenses"
               totalCents={activePnl.total_expense_cents}
+              priorTotalCents={
+                comparePriorPeriod ? priorPnl?.total_expense_cents : undefined
+              }
               showPctOfIncome
               onOpenRegister={onOpenRegister}
             />
@@ -624,8 +744,16 @@ export const ReportsView: React.FC<Props> = ({
               <StatementSection
                 title="Other Income"
                 rows={filterStmtRows(activePnl.other_income_rows)}
+                priorRows={
+                  comparePriorPeriod ? priorPnl?.other_income_rows : undefined
+                }
                 totalLabel="Total Other Income"
                 totalCents={activePnl.total_other_income_cents}
+                priorTotalCents={
+                  comparePriorPeriod
+                    ? priorPnl?.total_other_income_cents
+                    : undefined
+                }
                 showPctOfIncome
                 onOpenRegister={onOpenRegister}
               />
@@ -634,22 +762,352 @@ export const ReportsView: React.FC<Props> = ({
               <StatementSection
                 title="Other Expense"
                 rows={filterStmtRows(activePnl.other_expense_rows)}
+                priorRows={
+                  comparePriorPeriod ? priorPnl?.other_expense_rows : undefined
+                }
                 totalLabel="Total Other Expense"
                 totalCents={activePnl.total_other_expense_cents}
+                priorTotalCents={
+                  comparePriorPeriod
+                    ? priorPnl?.total_other_expense_cents
+                    : undefined
+                }
                 showPctOfIncome
                 onOpenRegister={onOpenRegister}
               />
             )}
 
             {/* Bottom-Line Net Income */}
-            <div className="px-5 py-4 rounded-xl bg-emerald-950/30 border-2 border-emerald-500/40 flex items-center justify-between">
+            <div className="px-5 py-4 rounded-xl bg-emerald-950/30 border-2 border-emerald-500/40 flex flex-wrap items-center justify-between gap-4">
               <span className="text-sm font-bold uppercase tracking-wider text-white">
                 Net Income ({activePnl.basis} Basis)
               </span>
-              <span className="font-mono text-base font-bold text-emerald-400 underline decoration-double">
-                {formatCents(activePnl.net_income_cents)}
-              </span>
+              <div className="flex items-center gap-5 font-mono">
+                {comparePriorPeriod && priorPnl && (
+                  <span className="text-xs text-slate-300">
+                    Prior: {formatCents(priorPnl.net_income_cents)} · Δ{" "}
+                    {formatCents(
+                      activePnl.net_income_cents - priorPnl.net_income_cents
+                    )}
+                  </span>
+                )}
+                <span className="text-base font-bold text-emerald-400 underline decoration-double">
+                  {formatCents(activePnl.net_income_cents)}
+                </span>
+              </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* 1B. PROFIT & LOSS BY CLASS (MULTI-COLUMN MATRIX) */}
+      {reportTab === "PNL_CLASS" && activePnlClass && (
+        <div className="bg-slate-900/90 border border-slate-800 rounded-xl overflow-hidden">
+          <div className="px-6 py-4 bg-slate-950/70 border-b border-slate-800 flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <h3 className="text-base font-bold text-slate-100">
+                Profit &amp; Loss by Class ({activePnlClass.start_date} through{" "}
+                {activePnlClass.end_date})
+              </h3>
+              <p className="text-xs text-slate-400">
+                Multi-column departmental / location operating performance matrix
+                with Unclassified &amp; Total columns
+              </p>
+            </div>
+            <div className="text-right">
+              <div className="text-[10px] uppercase tracking-wider text-slate-400">
+                Grand Total Net Income
+              </div>
+              <div className="text-lg font-mono font-bold text-emerald-400">
+                {formatCents(activePnlClass.total_net_income_cents)}
+              </div>
+            </div>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="bg-slate-950 text-[10px] uppercase tracking-wider text-slate-400 border-b border-slate-800">
+                  <th className="py-3 px-4">Account</th>
+                  {activePnlClass.class_names.map((col) => (
+                    <th key={col} className="py-3 px-3 text-right">
+                      {col}
+                    </th>
+                  ))}
+                  <th className="py-3 px-3 text-right text-slate-400">
+                    Unclassified
+                  </th>
+                  <th className="py-3 px-4 text-right text-emerald-300">
+                    TOTAL
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/60">
+                {/* INCOME HEADER */}
+                <tr className="bg-slate-950/60">
+                  <td
+                    colSpan={activePnlClass.class_names.length + 3}
+                    className="py-2 px-4 font-bold uppercase tracking-wider text-emerald-400 text-[11px]"
+                  >
+                    Income / Revenue
+                  </td>
+                </tr>
+                {activePnlClass.income_rows
+                  .filter(
+                    (r) =>
+                      !rq ||
+                      r.account_code.toLowerCase().includes(rq) ||
+                      r.account_name.toLowerCase().includes(rq)
+                  )
+                  .map((r) => (
+                    <tr
+                      key={r.account_id}
+                      onClick={() => onOpenRegister(r.account_id)}
+                      className="hover:bg-slate-800/40 cursor-pointer"
+                    >
+                      <td className="py-2.5 px-4">
+                        <span className="font-mono text-emerald-400 mr-2">
+                          {r.account_code}
+                        </span>
+                        <span className="text-slate-100 font-medium">
+                          {r.account_name}
+                        </span>
+                      </td>
+                      {activePnlClass.class_names.map((col, idx) => (
+                        <td
+                          key={col}
+                          className="py-2.5 px-3 text-right font-mono text-slate-200"
+                        >
+                          {formatCents(r.class_amounts_cents[idx] || 0)}
+                        </td>
+                      ))}
+                      <td className="py-2.5 px-3 text-right font-mono text-slate-400">
+                        {formatCents(r.unclassified_cents)}
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono font-bold text-slate-100">
+                        {formatCents(r.total_cents)}
+                      </td>
+                    </tr>
+                  ))}
+                <tr className="bg-slate-950 font-bold">
+                  <td className="py-2.5 px-4 text-slate-200">Total Income</td>
+                  {activePnlClass.class_names.map((col, idx) => (
+                    <td
+                      key={col}
+                      className="py-2.5 px-3 text-right font-mono text-emerald-300"
+                    >
+                      {formatCents(
+                        activePnlClass.class_income_totals_cents[idx] || 0
+                      )}
+                    </td>
+                  ))}
+                  <td className="py-2.5 px-3 text-right font-mono text-emerald-300/75">
+                    {formatCents(activePnlClass.unclassified_income_cents)}
+                  </td>
+                  <td className="py-2.5 px-4 text-right font-mono text-emerald-400">
+                    {formatCents(activePnlClass.total_income_cents)}
+                  </td>
+                </tr>
+
+                {/* EXPENSE & COGS HEADER */}
+                <tr className="bg-slate-950/60">
+                  <td
+                    colSpan={activePnlClass.class_names.length + 3}
+                    className="py-2 px-4 font-bold uppercase tracking-wider text-amber-400 text-[11px]"
+                  >
+                    COGS &amp; Operating Expenses
+                  </td>
+                </tr>
+                {activePnlClass.expense_rows
+                  .filter(
+                    (r) =>
+                      !rq ||
+                      r.account_code.toLowerCase().includes(rq) ||
+                      r.account_name.toLowerCase().includes(rq)
+                  )
+                  .map((r) => (
+                    <tr
+                      key={r.account_id}
+                      onClick={() => onOpenRegister(r.account_id)}
+                      className="hover:bg-slate-800/40 cursor-pointer"
+                    >
+                      <td className="py-2.5 px-4">
+                        <span className="font-mono text-emerald-400 mr-2">
+                          {r.account_code}
+                        </span>
+                        <span className="text-slate-100 font-medium">
+                          {r.account_name}
+                        </span>
+                      </td>
+                      {activePnlClass.class_names.map((col, idx) => (
+                        <td
+                          key={col}
+                          className="py-2.5 px-3 text-right font-mono text-slate-200"
+                        >
+                          {formatCents(r.class_amounts_cents[idx] || 0)}
+                        </td>
+                      ))}
+                      <td className="py-2.5 px-3 text-right font-mono text-slate-400">
+                        {formatCents(r.unclassified_cents)}
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono font-bold text-slate-100">
+                        {formatCents(r.total_cents)}
+                      </td>
+                    </tr>
+                  ))}
+                <tr className="bg-slate-950 font-bold">
+                  <td className="py-2.5 px-4 text-slate-200">Total Expenses</td>
+                  {activePnlClass.class_names.map((col, idx) => (
+                    <td
+                      key={col}
+                      className="py-2.5 px-3 text-right font-mono text-amber-300"
+                    >
+                      {formatCents(
+                        activePnlClass.class_expense_totals_cents[idx] || 0
+                      )}
+                    </td>
+                  ))}
+                  <td className="py-2.5 px-3 text-right font-mono text-amber-300/75">
+                    {formatCents(activePnlClass.unclassified_expense_cents)}
+                  </td>
+                  <td className="py-2.5 px-4 text-right font-mono text-amber-400">
+                    {formatCents(activePnlClass.total_expense_cents)}
+                  </td>
+                </tr>
+              </tbody>
+              <tfoot>
+                <tr className="bg-emerald-950/40 border-t-2 border-emerald-500/40 font-bold text-xs">
+                  <td className="py-3.5 px-4 uppercase tracking-wider text-white">
+                    Net Income by Class
+                  </td>
+                  {activePnlClass.class_names.map((col, idx) => (
+                    <td
+                      key={col}
+                      className="py-3.5 px-3 text-right font-mono text-emerald-300"
+                    >
+                      {formatCents(
+                        activePnlClass.class_net_income_cents[idx] || 0
+                      )}
+                    </td>
+                  ))}
+                  <td className="py-3.5 px-3 text-right font-mono text-emerald-300/80">
+                    {formatCents(activePnlClass.unclassified_net_income_cents)}
+                  </td>
+                  <td className="py-3.5 px-4 text-right font-mono text-emerald-400 underline decoration-double">
+                    {formatCents(activePnlClass.total_net_income_cents)}
+                  </td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* 1C. JOB PROFITABILITY SUMMARY */}
+      {reportTab === "JOB_PROFITABILITY" && activeJobProf && (
+        <div className="bg-slate-900/90 border border-slate-800 rounded-xl overflow-hidden">
+          <div className="px-6 py-4 bg-slate-950/70 border-b border-slate-800 flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <h3 className="text-base font-bold text-slate-100">
+                Job Profitability Summary ({activeJobProf.start_date} through{" "}
+                {activeJobProf.end_date})
+              </h3>
+              <p className="text-xs text-slate-400">
+                Customer:Job actual revenue vs. direct job costs (vendor bills,
+                checks, credit cards) and gross margin (%)
+              </p>
+            </div>
+            <div className="text-right">
+              <div className="text-[10px] uppercase tracking-wider text-slate-400">
+                Total Job Gross Profit
+              </div>
+              <div className="text-lg font-mono font-bold text-emerald-400">
+                {formatCents(activeJobProf.total_profit_cents)}
+              </div>
+            </div>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="bg-slate-950 text-[10px] uppercase tracking-wider text-slate-400 border-b border-slate-800">
+                  <th className="py-3 px-4">Customer : Job</th>
+                  <th className="py-3 px-4">Company</th>
+                  <th className="py-3 px-4 text-right">Act. Revenue ($)</th>
+                  <th className="py-3 px-4 text-right">Direct Job Cost ($)</th>
+                  <th className="py-3 px-4 text-right">Time Tracked Value</th>
+                  <th className="py-3 px-4 text-right">Gross Profit ($)</th>
+                  <th className="py-3 px-4 text-right">Gross Margin (%)</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/60">
+                {activeJobProf.rows
+                  .filter(
+                    (r) =>
+                      !rq ||
+                      r.customer_name.toLowerCase().includes(rq) ||
+                      r.company_name.toLowerCase().includes(rq)
+                  )
+                  .map((r) => (
+                    <tr key={r.customer_id} className="hover:bg-slate-800/40">
+                      <td className="py-3 px-4 font-semibold text-slate-100">
+                        {r.customer_name}
+                      </td>
+                      <td className="py-3 px-4 text-slate-400">
+                        {r.company_name}
+                      </td>
+                      <td className="py-3 px-4 text-right font-mono text-emerald-300">
+                        {formatCents(r.billed_revenue_cents)}
+                      </td>
+                      <td className="py-3 px-4 text-right font-mono text-amber-300">
+                        {formatCents(r.direct_cost_cents)}
+                      </td>
+                      <td className="py-3 px-4 text-right font-mono text-slate-400">
+                        {formatCents(r.billable_time_cents)}
+                      </td>
+                      <td
+                        className={`py-3 px-4 text-right font-mono font-bold ${
+                          r.gross_profit_cents >= 0
+                            ? "text-emerald-400"
+                            : "text-rose-400"
+                        }`}
+                      >
+                        {formatCents(r.gross_profit_cents)}
+                      </td>
+                      <td className="py-3 px-4 text-right font-mono text-slate-200">
+                        {(r.margin_bps / 100).toFixed(1)}%
+                      </td>
+                    </tr>
+                  ))}
+              </tbody>
+              <tfoot>
+                <tr className="bg-slate-950 border-t-2 border-slate-700 font-bold text-xs">
+                  <td
+                    colSpan={2}
+                    className="py-3.5 px-4 uppercase tracking-wider text-slate-200"
+                  >
+                    Total All Customers &amp; Jobs
+                  </td>
+                  <td className="py-3.5 px-4 text-right font-mono text-emerald-400">
+                    {formatCents(activeJobProf.total_revenue_cents)}
+                  </td>
+                  <td className="py-3.5 px-4 text-right font-mono text-amber-400">
+                    {formatCents(activeJobProf.total_cost_cents)}
+                  </td>
+                  <td className="py-3.5 px-4 text-right font-mono text-slate-500">
+                    —
+                  </td>
+                  <td className="py-3.5 px-4 text-right font-mono text-emerald-400 underline decoration-double">
+                    {formatCents(activeJobProf.total_profit_cents)}
+                  </td>
+                  <td className="py-3.5 px-4 text-right font-mono text-slate-200">
+                    {activeJobProf.total_revenue_cents > 0
+                      ? `${((activeJobProf.total_profit_cents / activeJobProf.total_revenue_cents) * 100).toFixed(1)}%`
+                      : "0.0%"}
+                  </td>
+                </tr>
+              </tfoot>
+            </table>
           </div>
         </div>
       )}
@@ -686,8 +1144,16 @@ export const ReportsView: React.FC<Props> = ({
               <StatementSection
                 title="Current Assets (Bank, A/R, Inventory)"
                 rows={filterStmtRows(activeBs.current_asset_rows)}
+                priorRows={
+                  comparePriorPeriod ? priorBs?.current_asset_rows : undefined
+                }
                 totalLabel="Total Current Assets"
                 totalCents={activeBs.total_current_assets_cents}
+                priorTotalCents={
+                  comparePriorPeriod
+                    ? priorBs?.total_current_assets_cents
+                    : undefined
+                }
                 onOpenRegister={onOpenRegister}
               />
 
@@ -695,8 +1161,16 @@ export const ReportsView: React.FC<Props> = ({
                 <StatementSection
                   title="Fixed Assets (Property & Equipment)"
                   rows={filterStmtRows(activeBs.fixed_asset_rows)}
+                  priorRows={
+                    comparePriorPeriod ? priorBs?.fixed_asset_rows : undefined
+                  }
                   totalLabel="Total Fixed Assets"
                   totalCents={activeBs.total_fixed_assets_cents}
+                  priorTotalCents={
+                    comparePriorPeriod
+                      ? priorBs?.total_fixed_assets_cents
+                      : undefined
+                  }
                   onOpenRegister={onOpenRegister}
                 />
               )}
@@ -705,8 +1179,16 @@ export const ReportsView: React.FC<Props> = ({
                 <StatementSection
                   title="Other Assets"
                   rows={filterStmtRows(activeBs.other_asset_rows)}
+                  priorRows={
+                    comparePriorPeriod ? priorBs?.other_asset_rows : undefined
+                  }
                   totalLabel="Total Other Assets"
                   totalCents={activeBs.total_other_assets_cents}
+                  priorTotalCents={
+                    comparePriorPeriod
+                      ? priorBs?.total_other_assets_cents
+                      : undefined
+                  }
                   onOpenRegister={onOpenRegister}
                 />
               )}
@@ -730,8 +1212,18 @@ export const ReportsView: React.FC<Props> = ({
               <StatementSection
                 title="Current Liabilities (A/P, Credit Cards, Payroll)"
                 rows={filterStmtRows(activeBs.current_liability_rows)}
+                priorRows={
+                  comparePriorPeriod
+                    ? priorBs?.current_liability_rows
+                    : undefined
+                }
                 totalLabel="Total Current Liabilities"
                 totalCents={activeBs.total_current_liabilities_cents}
+                priorTotalCents={
+                  comparePriorPeriod
+                    ? priorBs?.total_current_liabilities_cents
+                    : undefined
+                }
                 onOpenRegister={onOpenRegister}
               />
 
@@ -739,8 +1231,18 @@ export const ReportsView: React.FC<Props> = ({
                 <StatementSection
                   title="Long-Term Liabilities"
                   rows={filterStmtRows(activeBs.long_term_liability_rows)}
+                  priorRows={
+                    comparePriorPeriod
+                      ? priorBs?.long_term_liability_rows
+                      : undefined
+                  }
                   totalLabel="Total Long-Term Liabilities"
                   totalCents={activeBs.total_long_term_liabilities_cents}
+                  priorTotalCents={
+                    comparePriorPeriod
+                      ? priorBs?.total_long_term_liabilities_cents
+                      : undefined
+                  }
                   onOpenRegister={onOpenRegister}
                 />
               )}
@@ -1612,64 +2114,130 @@ export const ReportsView: React.FC<Props> = ({
 const StatementSection: React.FC<{
   title: string;
   rows: StatementAccountRow[];
+  priorRows?: StatementAccountRow[];
   totalLabel: string;
   totalCents: number;
+  priorTotalCents?: number;
   showPctOfIncome?: boolean;
   onOpenRegister: (accountId: string) => void;
 }> = ({
   title,
   rows,
+  priorRows,
   totalLabel,
   totalCents,
+  priorTotalCents,
   showPctOfIncome = false,
   onOpenRegister,
-}) => (
-  <div className="rounded-xl border border-slate-800 bg-slate-950/40 overflow-hidden">
-    <div className="px-4 py-2 bg-slate-950 border-b border-slate-800 flex items-center justify-between text-xs font-bold uppercase tracking-wider text-slate-300">
-      <span>{title}</span>
-      {showPctOfIncome && (
-        <span className="text-[10px] text-slate-400">Amount · % of Income</span>
-      )}
-    </div>
-    <div className="divide-y divide-slate-800/60 text-xs">
-      {rows.length === 0 ? (
-        <div className="px-4 py-2.5 text-slate-500 italic">
-          No activity in period
-        </div>
-      ) : (
-        rows.map((row) => (
-          <div
-            key={row.account_id}
-            onClick={() => onOpenRegister(row.account_id)}
-            className="px-4 py-2.5 flex items-center justify-between hover:bg-slate-800/40 cursor-pointer transition"
-          >
-            <div>
-              <span className="font-mono text-emerald-400 mr-2">
-                {row.account_code}
-              </span>
-              <span className="text-slate-200 font-medium">
-                {row.account_name}
-              </span>
-            </div>
-            <div className="flex items-center gap-4 font-mono">
-              <span className="text-slate-100">
-                {formatCents(row.amount_cents)}
-              </span>
-              {showPctOfIncome && (
-                <span className="text-slate-400 w-16 text-right">
-                  {(row.pct_of_income_bps / 100).toFixed(1)}%
-                </span>
-              )}
-            </div>
-          </div>
-        ))
-      )}
-      <div className="px-4 py-2.5 bg-slate-950 flex items-center justify-between font-bold">
-        <span className="text-slate-300">{totalLabel}</span>
-        <span className="font-mono text-slate-100">
-          {formatCents(totalCents)}
+}) => {
+  const priorMap = new Map<string, number>();
+  if (priorRows) {
+    for (const pr of priorRows) {
+      priorMap.set(pr.account_id, pr.amount_cents);
+    }
+  }
+  const hasPrior = priorRows !== undefined || priorTotalCents !== undefined;
+
+  return (
+    <div className="rounded-xl border border-slate-800 bg-slate-950/40 overflow-hidden">
+      <div className="px-4 py-2 bg-slate-950 border-b border-slate-800 flex items-center justify-between text-xs font-bold uppercase tracking-wider text-slate-300">
+        <span>{title}</span>
+        <span className="text-[10px] text-slate-400">
+          {hasPrior
+            ? "Current · Prior Period · $ Change · % Change"
+            : showPctOfIncome
+              ? "Amount · % of Income"
+              : "Balance"}
         </span>
       </div>
+      <div className="divide-y divide-slate-800/60 text-xs">
+        {rows.length === 0 ? (
+          <div className="px-4 py-2.5 text-slate-500 italic">
+            No activity in period
+          </div>
+        ) : (
+          rows.map((row) => {
+            const priorAmt = priorMap.get(row.account_id) || 0;
+            const diffCents = row.amount_cents - priorAmt;
+            const pctChange =
+              priorAmt !== 0
+                ? `${((diffCents / Math.abs(priorAmt)) * 100).toFixed(1)}%`
+                : "100.0%";
+            return (
+              <div
+                key={row.account_id}
+                onClick={() => onOpenRegister(row.account_id)}
+                className="px-4 py-2.5 flex items-center justify-between hover:bg-slate-800/40 cursor-pointer transition"
+              >
+                <div>
+                  <span className="font-mono text-emerald-400 mr-2">
+                    {row.account_code}
+                  </span>
+                  <span className="text-slate-200 font-medium">
+                    {row.account_name}
+                  </span>
+                </div>
+                <div className="flex items-center gap-4 font-mono">
+                  <span className="text-slate-100">
+                    {formatCents(row.amount_cents)}
+                  </span>
+                  {hasPrior && (
+                    <>
+                      <span className="text-slate-400 w-24 text-right">
+                        {formatCents(priorAmt)}
+                      </span>
+                      <span
+                        className={`w-24 text-right ${
+                          diffCents >= 0 ? "text-emerald-400" : "text-rose-400"
+                        }`}
+                      >
+                        {diffCents >= 0 ? "+" : ""}
+                        {formatCents(diffCents)}
+                      </span>
+                      <span className="text-slate-400 w-16 text-right">
+                        {pctChange}
+                      </span>
+                    </>
+                  )}
+                  {!hasPrior && showPctOfIncome && (
+                    <span className="text-slate-400 w-16 text-right">
+                      {(row.pct_of_income_bps / 100).toFixed(1)}%
+                    </span>
+                  )}
+                </div>
+              </div>
+            );
+          })
+        )}
+        <div className="px-4 py-2.5 bg-slate-950 flex items-center justify-between font-bold">
+          <span className="text-slate-300">{totalLabel}</span>
+          <div className="flex items-center gap-4 font-mono">
+            <span className="text-slate-100">{formatCents(totalCents)}</span>
+            {hasPrior && priorTotalCents !== undefined && (
+              <>
+                <span className="text-slate-400 w-24 text-right">
+                  {formatCents(priorTotalCents)}
+                </span>
+                <span
+                  className={`w-24 text-right ${
+                    totalCents - priorTotalCents >= 0
+                      ? "text-emerald-400"
+                      : "text-rose-400"
+                  }`}
+                >
+                  {totalCents - priorTotalCents >= 0 ? "+" : ""}
+                  {formatCents(totalCents - priorTotalCents)}
+                </span>
+                <span className="text-slate-400 w-16 text-right">
+                  {priorTotalCents !== 0
+                    ? `${(((totalCents - priorTotalCents) / Math.abs(priorTotalCents)) * 100).toFixed(1)}%`
+                    : "100.0%"}
+                </span>
+              </>
+            )}
+          </div>
+        </div>
+      </div>
     </div>
-  </div>
-);
+  );
+};

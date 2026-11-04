@@ -17,15 +17,19 @@ pub use account::{
 pub use ap::{
     ApAgingBillRow, ApAgingReport, ApAgingVendorRow, BillPaymentAllocation, BillStatus,
     DirectDisbursement, DirectDisbursementLine, NewBillPaymentAllocationInput,
-    NewDirectDisbursementInput, NewDirectDisbursementLineInput, NewVendorBillInput,
-    NewVendorBillLineInput, NewVendorBillPaymentInput, NewVendorInput, Vendor1099Report,
-    Vendor1099Row, VendorBill, VendorBillLine, VendorBillPayment,
+    NewDirectDisbursementInput, NewDirectDisbursementLineInput, NewPurchaseOrderInput,
+    NewPurchaseOrderLineInput, NewVendorBillInput, NewVendorBillLineInput,
+    NewVendorBillPaymentInput, NewVendorCreditInput, NewVendorInput, PurchaseOrder,
+    PurchaseOrderLine, Vendor1099Report, Vendor1099Row, VendorBill, VendorBillLine,
+    VendorBillPayment, VendorCredit, VendorCreditLine,
 };
 pub use ar::{
-    ArAgingCustomerRow, ArAgingInvoiceRow, ArAgingReport, BankDeposit, CustomerPayment, Invoice,
-    InvoiceLine, InvoiceStatus, NewBankDepositInput, NewCatalogItemInput, NewCustomerInput,
-    NewCustomerPaymentInput, NewInvoiceInput, NewInvoiceLineInput, NewPaymentAllocationInput,
-    PaymentAllocation,
+    ArAgingCustomerRow, ArAgingInvoiceRow, ArAgingReport, BankDeposit, CreditMemo, CreditMemoLine,
+    CustomerPayment, Estimate, EstimateLine, Invoice, InvoiceLine, InvoiceStatus,
+    NewBankDepositInput, NewCatalogItemInput, NewCreditMemoInput, NewCustomerInput,
+    NewCustomerPaymentInput, NewEstimateInput, NewInvoiceInput, NewInvoiceLineInput,
+    NewPaymentAllocationInput, NewSalesReceiptInput, PaymentAllocation, SalesReceipt,
+    SalesReceiptLine,
 };
 pub use banking::{
     AcceptBankFeedItemInput, BankFeedItem, BankFeedRule, BankReconciliationRecord,
@@ -49,7 +53,8 @@ pub use operations::{
 };
 pub use reports::{
     AccountRegisterReport, AccountingBasis, BalanceSheetReport, CashFlowReport,
-    GeneralLedgerAccountSection, GeneralLedgerReport, ProfitAndLossReport, RegisterEntryRow,
-    ReportEngine, StatementAccountRow, TrialBalanceReport, TrialBalanceRow,
+    GeneralLedgerAccountSection, GeneralLedgerReport, GlobalFindResultRow, JobProfitabilityReport,
+    JobProfitabilityRow, PnlByClassAccountRow, ProfitAndLossByClassReport, ProfitAndLossReport,
+    RegisterEntryRow, ReportEngine, StatementAccountRow, TrialBalanceReport, TrialBalanceRow,
 };
 pub use templates::{get_seed_accounts, ChartTemplate, SeedAccountSpec};

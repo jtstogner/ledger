@@ -1,14 +1,21 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  ArrowRight,
   ArrowUpRight,
   Building2,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  ClipboardList,
   CreditCard,
   DollarSign,
   FileCheck2,
+  FileMinus,
+  FilePlus2,
   FileText,
   Landmark,
   Plus,
+  Printer,
   Receipt,
   Search,
   ShieldCheck,
@@ -19,21 +26,34 @@ import {
 import {
   AccountWithBalance,
   AccountingClass,
+  CatalogItem,
   Customer,
   DirectDisbursement,
   NewDirectDisbursementLineInput,
   NewVendorBillLineInput,
+  PurchaseOrder,
   Vendor,
   Vendor1099Report,
   VendorBill,
   VendorBillPayment,
+  VendorCredit,
   formatCents,
   parseDollarsToCents,
 } from "../types/ledger";
 import { ledgerApi } from "../lib/api";
 import { AccountSelect, ThemedSelect } from "./ThemedSelect";
+import {
+  PrintableDocPayload,
+  PrintableDocumentModal,
+} from "./PrintableDocumentModal";
 
-export type ApSubTab = "CENTER" | "BILLS" | "PAY_BILLS" | "CHECKS_CC";
+export type ApSubTab =
+  | "CENTER"
+  | "PURCHASE_ORDERS"
+  | "BILLS"
+  | "PAY_BILLS"
+  | "VENDOR_CREDITS"
+  | "CHECKS_CC";
 
 interface Props {
   initialSubTab?: ApSubTab;
@@ -54,7 +74,10 @@ export const VendorsApView: React.FC<Props> = ({
   const [vendors, setVendors] = useState<Vendor[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [classes, setClasses] = useState<AccountingClass[]>([]);
+  const [items, setItems] = useState<CatalogItem[]>([]);
+  const [purchaseOrders, setPurchaseOrders] = useState<PurchaseOrder[]>([]);
   const [bills, setBills] = useState<VendorBill[]>([]);
+  const [vendorCredits, setVendorCredits] = useState<VendorCredit[]>([]);
   const [billPayments, setBillPayments] = useState<VendorBillPayment[]>([]);
   const [disbursements, setDisbursements] = useState<DirectDisbursement[]>([]);
   const [report1099, setReport1099] = useState<Vendor1099Report | null>(null);
@@ -62,11 +85,73 @@ export const VendorsApView: React.FC<Props> = ({
   const [billStatusFilter, setBillStatusFilter] = useState<string>("ALL");
   const [vendorSearch, setVendorSearch] = useState<string>("");
   const [vendorTxSearch, setVendorTxSearch] = useState<string>("");
+  const [poSearch, setPoSearch] = useState<string>("");
   const [billSearch, setBillSearch] = useState<string>("");
+  const [vcSearch, setVcSearch] = useState<string>("");
   const [payBillSearch, setPayBillSearch] = useState<string>("");
   const [disbSearch, setDisbSearch] = useState<string>("");
   const [error, setError] = useState<string | null>(null);
   const [banner, setBanner] = useState<string | null>(null);
+  const [printableDoc, setPrintableDoc] = useState<PrintableDocPayload | null>(
+    null
+  );
+  const [billHistoryCursor, setBillHistoryCursor] = useState<number>(-1);
+
+  // Purchase Order Form state
+  const [poVendorId, setPoVendorId] = useState("");
+  const [poNumber, setPoNumber] = useState("PO-1002");
+  const [poDate, setPoDate] = useState("2026-11-04");
+  const [poExpectedDate, setPoExpectedDate] = useState("2026-11-18");
+  const [poMemo, setPoMemo] = useState("");
+  const [poLines, setPoLines] = useState<
+    {
+      itemId: string;
+      expenseAccountId: string;
+      description: string;
+      quantity: string;
+      rateStr: string;
+      customerId: string;
+      className: string;
+    }[]
+  >([
+    {
+      itemId: "",
+      expenseAccountId: "",
+      description: "",
+      quantity: "1",
+      rateStr: "",
+      customerId: "",
+      className: "",
+    },
+  ]);
+
+  // Vendor Credit Form state
+  const [vcVendorId, setVcVendorId] = useState("");
+  const [vcNumber, setVcNumber] = useState("VC-1002");
+  const [vcDate, setVcDate] = useState("2026-11-04");
+  const [vcRefNo, setVcRefNo] = useState("");
+  const [vcApAccountId, setVcApAccountId] = useState("");
+  const [vcMemo, setVcMemo] = useState("");
+  const [vcLines, setVcLines] = useState<
+    {
+      expenseAccountId: string;
+      description: string;
+      amountStr: string;
+      customerId: string;
+      className: string;
+    }[]
+  >([
+    {
+      expenseAccountId: "",
+      description: "",
+      amountStr: "",
+      customerId: "",
+      className: "",
+    },
+  ]);
+  const [applyCreditTargetBillMap, setApplyCreditTargetBillMap] = useState<
+    Record<string, string>
+  >({});
 
   // New Vendor Modal state
   const [showNewVendorModal, setShowNewVendorModal] = useState(false);
@@ -196,7 +281,10 @@ export const VendorsApView: React.FC<Props> = ({
         vendorList,
         customerList,
         classList,
+        itemList,
+        poList,
         billList,
+        vcList,
         pmtList,
         disbList,
         nextBill,
@@ -206,7 +294,10 @@ export const VendorsApView: React.FC<Props> = ({
         ledgerApi.listVendors(),
         ledgerApi.listCustomers(),
         ledgerApi.listClasses(),
+        ledgerApi.listItems(),
+        ledgerApi.listPurchaseOrders(),
         ledgerApi.listVendorBills(),
+        ledgerApi.listVendorCredits(),
         ledgerApi.listVendorBillPayments(),
         ledgerApi.listDirectDisbursements(),
         ledgerApi.nextBillNumber(),
@@ -217,16 +308,52 @@ export const VendorsApView: React.FC<Props> = ({
       setVendors(vendorList);
       setCustomers(customerList);
       setClasses(classList);
+      setItems(itemList);
+      setPurchaseOrders(poList);
       setBills(billList);
+      setVendorCredits(vcList);
       setBillPayments(pmtList);
       setDisbursements(disbList);
       setBillNumber(nextBill);
       setPayRefNumber(nextChk);
       setDisbRefNumber(nextChk);
       setReport1099(rep1099);
+      setPoNumber(`PO-${1001 + poList.length}`);
+      setVcNumber(`VC-${1001 + vcList.length}`);
 
       if (!selectedVendorId && vendorList.length > 0) {
         setSelectedVendorId(vendorList[0].id);
+      }
+      if (!poVendorId && vendorList.length > 0) {
+        setPoVendorId(vendorList[0].id);
+        const defExp =
+          vendorList[0].default_expense_account_id ||
+          expenseAndAssetAccounts[0]?.account.id ||
+          "";
+        setPoLines((prev) =>
+          prev.map((l, idx) =>
+            idx === 0 && !l.expenseAccountId
+              ? { ...l, expenseAccountId: defExp }
+              : l
+          )
+        );
+      }
+      if (!vcVendorId && vendorList.length > 0) {
+        setVcVendorId(vendorList[0].id);
+        const defExp =
+          vendorList[0].default_expense_account_id ||
+          expenseAndAssetAccounts[0]?.account.id ||
+          "";
+        setVcLines((prev) =>
+          prev.map((l, idx) =>
+            idx === 0 && !l.expenseAccountId
+              ? { ...l, expenseAccountId: defExp }
+              : l
+          )
+        );
+      }
+      if (!vcApAccountId && apAccounts.length > 0) {
+        setVcApAccountId(apAccounts[0].account.id);
       }
       if (!billVendorId && vendorList.length > 0) {
         setBillVendorId(vendorList[0].id);
@@ -256,6 +383,9 @@ export const VendorsApView: React.FC<Props> = ({
     }
   }, [
     selectedVendorId,
+    poVendorId,
+    vcVendorId,
+    vcApAccountId,
     billVendorId,
     billApAccountId,
     payAccountId,
@@ -683,6 +813,224 @@ export const VendorsApView: React.FC<Props> = ({
     }
   };
 
+  const poTotalCents = useMemo(
+    () =>
+      poLines.reduce((sum, l) => {
+        const qty = Number(l.quantity) || 0;
+        const rateCents = parseDollarsToCents(l.rateStr || "0");
+        return sum + Math.round(qty * rateCents);
+      }, 0),
+    [poLines]
+  );
+
+  const vcTotalCents = useMemo(
+    () =>
+      vcLines.reduce(
+        (sum, l) => sum + parseDollarsToCents(l.amountStr || "0"),
+        0
+      ),
+    [vcLines]
+  );
+
+  const filteredPurchaseOrders = useMemo(() => {
+    const q = poSearch.trim().toLowerCase();
+    if (!q) return purchaseOrders;
+    return purchaseOrders.filter(
+      (po) =>
+        po.po_number.toLowerCase().includes(q) ||
+        po.vendor_name.toLowerCase().includes(q) ||
+        po.po_date.toLowerCase().includes(q) ||
+        po.expected_date.toLowerCase().includes(q) ||
+        po.status.toLowerCase().includes(q) ||
+        po.memo.toLowerCase().includes(q) ||
+        formatCents(po.total_cents).toLowerCase().includes(q) ||
+        po.lines.some((l) => l.description.toLowerCase().includes(q))
+    );
+  }, [purchaseOrders, poSearch]);
+
+  const filteredVendorCredits = useMemo(() => {
+    const q = vcSearch.trim().toLowerCase();
+    if (!q) return vendorCredits;
+    return vendorCredits.filter(
+      (vc) =>
+        vc.credit_number.toLowerCase().includes(q) ||
+        vc.vendor_name.toLowerCase().includes(q) ||
+        vc.credit_date.toLowerCase().includes(q) ||
+        vc.ref_no.toLowerCase().includes(q) ||
+        vc.status.toLowerCase().includes(q) ||
+        vc.memo.toLowerCase().includes(q) ||
+        formatCents(vc.total_cents).toLowerCase().includes(q)
+    );
+  }, [vendorCredits, vcSearch]);
+
+  const handleCreatePurchaseOrder = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      setError(null);
+      const validLines = poLines
+        .filter(
+          (l) =>
+            l.expenseAccountId &&
+            (Number(l.quantity) || 0) > 0 &&
+            parseDollarsToCents(l.rateStr) > 0
+        )
+        .map((l) => {
+          const item = items.find((i) => i.id === l.itemId);
+          const qty = Number(l.quantity) || 1;
+          const unitCost = parseDollarsToCents(l.rateStr);
+          return {
+            item_id: l.itemId || null,
+            item_name: item?.name || null,
+            expense_account_id: l.expenseAccountId,
+            description: l.description || item?.description || "",
+            quantity: qty,
+            unit_cost_cents: unitCost,
+            amount_cents: Math.round(qty * unitCost),
+            customer_job_id: l.customerId || null,
+            class_name: l.className || null,
+          };
+        });
+
+      if (validLines.length === 0) {
+        setError(
+          "Please add at least one purchase order line with an expense/inventory account, quantity, and unit cost."
+        );
+        return;
+      }
+
+      const created = await ledgerApi.createPurchaseOrder({
+        po_number: poNumber || null,
+        vendor_id: poVendorId,
+        po_date: poDate,
+        expected_date: poExpectedDate,
+        memo: poMemo,
+        lines: validLines,
+      });
+
+      setBanner(
+        `Created Purchase Order ${created.po_number} for ${created.vendor_name} (${formatCents(created.total_cents)}).`
+      );
+      setPoMemo("");
+      await loadApData();
+    } catch (err) {
+      setError(String(err));
+    }
+  };
+
+  const handleReceivePoIntoBill = async (po: PurchaseOrder) => {
+    try {
+      setError(null);
+      const bill = await ledgerApi.receivePurchaseOrderIntoBill(po.id);
+      setBanner(
+        `Received ${po.po_number} into Vendor Bill ${bill.bill_number} (${formatCents(bill.total_cents)}) and posted to A/P.`
+      );
+      await loadApData();
+      await onRefreshLedger();
+    } catch (err) {
+      setError(String(err));
+    }
+  };
+
+  const handleCreateVendorCredit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      setError(null);
+      const validLines: NewVendorBillLineInput[] = vcLines
+        .filter(
+          (l) => l.expenseAccountId && parseDollarsToCents(l.amountStr) > 0
+        )
+        .map((l) => ({
+          expense_account_id: l.expenseAccountId,
+          item_id: null,
+          item_name: null,
+          description: l.description,
+          amount_cents: parseDollarsToCents(l.amountStr),
+          customer_job_id: l.customerId || null,
+          is_billable: false,
+          class_name: l.className || null,
+        }));
+
+      if (validLines.length === 0) {
+        setError(
+          "Please enter at least one vendor credit line with an account and positive amount."
+        );
+        return;
+      }
+
+      const created = await ledgerApi.createVendorCredit({
+        credit_number: vcNumber || null,
+        vendor_id: vcVendorId,
+        credit_date: vcDate,
+        ref_no: vcRefNo,
+        ap_account_id: vcApAccountId || null,
+        memo: vcMemo,
+        apply_to_bill_id: null,
+        lines: validLines,
+      });
+
+      setBanner(
+        `Posted Vendor Credit ${created.credit_number} (${created.vendor_name}) for ${formatCents(created.total_cents)}.`
+      );
+      setVcRefNo("");
+      setVcMemo("");
+      await loadApData();
+      await onRefreshLedger();
+    } catch (err) {
+      setError(String(err));
+    }
+  };
+
+  const handleApplyVendorCredit = async (vc: VendorCredit) => {
+    try {
+      setError(null);
+      const openVendorBills = bills.filter(
+        (b) =>
+          b.vendor_id === vc.vendor_id &&
+          (b.status === "Open" || b.status === "Partial") &&
+          b.balance_due_cents > 0
+      );
+      const targetBillId =
+        applyCreditTargetBillMap[vc.id] || openVendorBills[0]?.id;
+      if (!targetBillId) {
+        setError(`No open bills found for ${vc.vendor_name} to apply credit.`);
+        return;
+      }
+      const updated = await ledgerApi.applyVendorCreditToBill(
+        vc.id,
+        targetBillId
+      );
+      setBanner(
+        `Applied Vendor Credit ${vc.credit_number} to Bill ${updated.applied_bill_number || targetBillId}. Remaining credit: ${formatCents(updated.remaining_credit_cents)}.`
+      );
+      await loadApData();
+      await onRefreshLedger();
+    } catch (err) {
+      setError(String(err));
+    }
+  };
+
+  const loadBillIntoForm = (bill: VendorBill, idx: number) => {
+    setBillHistoryCursor(idx);
+    setBillVendorId(bill.vendor_id);
+    setBillNumber(bill.bill_number);
+    setBillRefNumber(bill.ref_no);
+    setBillDate(bill.bill_date);
+    setBillDueDate(bill.due_date);
+    setBillTerms(bill.terms);
+    setBillApAccountId(bill.ap_account_id);
+    setBillMemo(bill.memo);
+    setBillLines(
+      bill.lines.map((l) => ({
+        expenseAccountId: l.expense_account_id,
+        description: l.description,
+        amountStr: (l.amount_cents / 100).toFixed(2),
+        customerId: l.customer_job_id || "",
+        isBillable: l.is_billable,
+        className: l.class_name || "",
+      }))
+    );
+  };
+
   const vendorOptions = useMemo(
     () =>
       vendors.map((v) => ({
@@ -724,19 +1072,31 @@ export const VendorsApView: React.FC<Props> = ({
         <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={() => setSubTab("CENTER")}
-            className={`flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold transition-all ${
+            className={`flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold transition-all ${
               subTab === "CENTER"
                 ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 shadow-sm"
                 : "text-slate-400 hover:text-slate-200 hover:bg-slate-800"
             }`}
           >
             <Building2 className="w-4 h-4" />
-            Vendor Center & 1099s ({vendors.length})
+            Vendor Center ({vendors.length})
+          </button>
+
+          <button
+            onClick={() => setSubTab("PURCHASE_ORDERS")}
+            className={`flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold transition-all ${
+              subTab === "PURCHASE_ORDERS"
+                ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 shadow-sm"
+                : "text-slate-400 hover:text-slate-200 hover:bg-slate-800"
+            }`}
+          >
+            <ClipboardList className="w-4 h-4" />
+            Purchase Orders ({purchaseOrders.length})
           </button>
 
           <button
             onClick={() => setSubTab("BILLS")}
-            className={`flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold transition-all ${
+            className={`flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold transition-all ${
               subTab === "BILLS"
                 ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 shadow-sm"
                 : "text-slate-400 hover:text-slate-200 hover:bg-slate-800"
@@ -748,7 +1108,7 @@ export const VendorsApView: React.FC<Props> = ({
 
           <button
             onClick={() => setSubTab("PAY_BILLS")}
-            className={`flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold transition-all ${
+            className={`flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold transition-all ${
               subTab === "PAY_BILLS"
                 ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 shadow-sm"
                 : "text-slate-400 hover:text-slate-200 hover:bg-slate-800"
@@ -765,15 +1125,27 @@ export const VendorsApView: React.FC<Props> = ({
           </button>
 
           <button
+            onClick={() => setSubTab("VENDOR_CREDITS")}
+            className={`flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold transition-all ${
+              subTab === "VENDOR_CREDITS"
+                ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 shadow-sm"
+                : "text-slate-400 hover:text-slate-200 hover:bg-slate-800"
+            }`}
+          >
+            <FileMinus className="w-4 h-4" />
+            Vendor Credits ({vendorCredits.length})
+          </button>
+
+          <button
             onClick={() => setSubTab("CHECKS_CC")}
-            className={`flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold transition-all ${
+            className={`flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold transition-all ${
               subTab === "CHECKS_CC"
                 ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 shadow-sm"
                 : "text-slate-400 hover:text-slate-200 hover:bg-slate-800"
             }`}
           >
             <CreditCard className="w-4 h-4" />
-            Write Checks / Credit Card ({disbursements.length})
+            Write Checks / CC ({disbursements.length})
           </button>
         </div>
 
@@ -1236,6 +1608,426 @@ export const VendorsApView: React.FC<Props> = ({
         </div>
       )}
 
+      {/* SUB-TAB: PURCHASE ORDERS (NON-POSTING) */}
+      {subTab === "PURCHASE_ORDERS" && (
+        <div className="space-y-6">
+          <form
+            onSubmit={handleCreatePurchaseOrder}
+            className="bg-slate-900/70 border border-slate-800 rounded-xl p-5 space-y-5"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-4">
+              <div>
+                <h2 className="text-sm font-bold uppercase tracking-wider text-emerald-400 flex items-center gap-2">
+                  <ClipboardList className="w-4 h-4" />
+                  Create Purchase Order (Non-Posting Until Received Into Bill)
+                </h2>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Issue formal vendor purchase orders (`PO-XXXX`) and convert
+                  them into Vendor Bills (`Enter Bills`) with 1 click upon
+                  receipt.
+                </p>
+              </div>
+              <div className="text-right">
+                <div className="text-[10px] uppercase tracking-wider text-slate-400">
+                  PO Total
+                </div>
+                <div className="text-xl font-mono font-bold text-emerald-400">
+                  {formatCents(poTotalCents)}
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-5 gap-4">
+              <div className="md:col-span-2">
+                <label className="block text-[11px] font-medium text-slate-300 mb-1">
+                  Vendor *
+                </label>
+                <ThemedSelect
+                  value={poVendorId}
+                  onChange={setPoVendorId}
+                  options={vendorOptions}
+                  placeholder="Select Vendor..."
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-medium text-slate-300 mb-1">
+                  P.O. Number
+                </label>
+                <input
+                  type="text"
+                  value={poNumber}
+                  onChange={(e) => setPoNumber(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs font-mono text-emerald-400"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-medium text-slate-300 mb-1">
+                  P.O. Date *
+                </label>
+                <input
+                  type="date"
+                  value={poDate}
+                  onChange={(e) => setPoDate(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs font-mono text-slate-200"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-medium text-slate-300 mb-1">
+                  Expected Delivery
+                </label>
+                <input
+                  type="date"
+                  value={poExpectedDate}
+                  onChange={(e) => setPoExpectedDate(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs font-mono text-slate-200"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-medium text-slate-300 mb-1">
+                Vendor Message / Shipping Instructions
+              </label>
+              <input
+                type="text"
+                value={poMemo}
+                onChange={(e) => setPoMemo(e.target.value)}
+                placeholder="Ship via UPS Ground / Net 30 upon receipt..."
+                className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-200"
+              />
+            </div>
+
+            <div className="border border-slate-800 rounded-xl overflow-visible">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="bg-slate-950/90 text-[10px] uppercase tracking-wider text-slate-400 border-b border-slate-800">
+                    <th className="py-2.5 px-3 w-8">#</th>
+                    <th className="py-2.5 px-3 w-52">Item (Optional)</th>
+                    <th className="py-2.5 px-3 w-60">Expense / Asset Account *</th>
+                    <th className="py-2.5 px-3">Description</th>
+                    <th className="py-2.5 px-3 w-24 text-right">Qty</th>
+                    <th className="py-2.5 px-3 w-32 text-right">Unit Cost ($)</th>
+                    <th className="py-2.5 px-3 w-36">Class</th>
+                    <th className="py-2.5 px-3 w-10"></th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800/60 text-xs">
+                  {poLines.map((line, idx) => (
+                    <tr key={idx} className="bg-slate-900/40">
+                      <td className="py-2 px-3 font-mono text-slate-500">
+                        {idx + 1}
+                      </td>
+                      <td className="py-2 px-3">
+                        <ThemedSelect
+                          value={line.itemId}
+                          onChange={(val) => {
+                            const selectedItem = items.find((i) => i.id === val);
+                            setPoLines((prev) =>
+                              prev.map((l, i) =>
+                                i === idx
+                                  ? {
+                                      ...l,
+                                      itemId: val,
+                                      description:
+                                        selectedItem?.description ||
+                                        l.description,
+                                      rateStr: selectedItem
+                                        ? (
+                                            (selectedItem.purchase_cost_cents ||
+                                              selectedItem.sales_price_cents) /
+                                            100
+                                          ).toFixed(2)
+                                        : l.rateStr,
+                                      expenseAccountId:
+                                        selectedItem?.expense_account_id ||
+                                        selectedItem?.asset_account_id ||
+                                        l.expenseAccountId,
+                                    }
+                                  : l
+                              )
+                            );
+                          }}
+                          options={[
+                            { value: "", label: "— Custom Line —" },
+                            ...items.map((it) => ({
+                              value: it.id,
+                              label: it.name,
+                              sublabel: it.description,
+                            })),
+                          ]}
+                        />
+                      </td>
+                      <td className="py-2 px-3">
+                        <AccountSelect
+                          accounts={expenseAndAssetAccounts}
+                          value={line.expenseAccountId}
+                          onChange={(val) =>
+                            setPoLines((prev) =>
+                              prev.map((l, i) =>
+                                i === idx ? { ...l, expenseAccountId: val } : l
+                              )
+                            )
+                          }
+                        />
+                      </td>
+                      <td className="py-2 px-3">
+                        <input
+                          type="text"
+                          value={line.description}
+                          onChange={(e) =>
+                            setPoLines((prev) =>
+                              prev.map((l, i) =>
+                                i === idx
+                                  ? { ...l, description: e.target.value }
+                                  : l
+                              )
+                            )
+                          }
+                          placeholder="Item or service description..."
+                          className="w-full px-2.5 py-1.5 rounded bg-slate-950 border border-slate-800 text-xs text-slate-200"
+                        />
+                      </td>
+                      <td className="py-2 px-3">
+                        <input
+                          type="number"
+                          step="any"
+                          value={line.quantity}
+                          onChange={(e) =>
+                            setPoLines((prev) =>
+                              prev.map((l, i) =>
+                                i === idx
+                                  ? { ...l, quantity: e.target.value }
+                                  : l
+                              )
+                            )
+                          }
+                          className="w-full px-2.5 py-1.5 rounded bg-slate-950 border border-slate-800 text-xs font-mono text-right text-slate-100"
+                        />
+                      </td>
+                      <td className="py-2 px-3">
+                        <input
+                          type="text"
+                          value={line.rateStr}
+                          onChange={(e) =>
+                            setPoLines((prev) =>
+                              prev.map((l, i) =>
+                                i === idx
+                                  ? { ...l, rateStr: e.target.value }
+                                  : l
+                              )
+                            )
+                          }
+                          placeholder="0.00"
+                          className="w-full px-2.5 py-1.5 rounded bg-slate-950 border border-slate-800 text-xs font-mono text-right text-slate-100"
+                        />
+                      </td>
+                      <td className="py-2 px-3">
+                        <ThemedSelect
+                          value={line.className}
+                          onChange={(val) =>
+                            setPoLines((prev) =>
+                              prev.map((l, i) =>
+                                i === idx ? { ...l, className: val } : l
+                              )
+                            )
+                          }
+                          options={classOptions}
+                        />
+                      </td>
+                      <td className="py-2 px-3 text-center">
+                        {poLines.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPoLines((prev) =>
+                                prev.filter((_, i) => i !== idx)
+                              )
+                            }
+                            className="text-slate-500 hover:text-rose-400"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <div className="p-3 bg-slate-950/50 border-t border-slate-800 flex items-center justify-between">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setPoLines((prev) => [
+                      ...prev,
+                      {
+                        itemId: "",
+                        expenseAccountId:
+                          expenseAndAssetAccounts[0]?.account.id || "",
+                        description: "",
+                        quantity: "1",
+                        rateStr: "",
+                        customerId: "",
+                        className: "",
+                      },
+                    ])
+                  }
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200"
+                >
+                  <Plus className="w-3.5 h-3.5 text-emerald-400" />
+                  Add PO Line
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs shadow-lg shadow-emerald-500/10"
+                >
+                  Save Purchase Order ({formatCents(poTotalCents)})
+                </button>
+              </div>
+            </div>
+          </form>
+
+          {/* Purchase Orders Register */}
+          <div className="bg-slate-900/70 border border-slate-800 rounded-xl p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-200">
+                  Purchase Orders Register ({filteredPurchaseOrders.length})
+                </h3>
+                <p className="text-[11px] text-slate-400">
+                  Receive open purchase orders directly into Vendor Bills with 1
+                  click
+                </p>
+              </div>
+              <div className="relative w-72">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={poSearch}
+                  onChange={(e) => setPoSearch(e.target.value)}
+                  placeholder="Search PO #, vendor, memo, status..."
+                  className="w-full pl-8 pr-6 py-1 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                />
+                {poSearch && (
+                  <button
+                    type="button"
+                    onClick={() => setPoSearch("")}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="overflow-x-auto border border-slate-800 rounded-lg">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="bg-slate-950/80 text-[10px] uppercase tracking-wider text-slate-400 border-b border-slate-800">
+                    <th className="py-2.5 px-3">P.O. #</th>
+                    <th className="py-2.5 px-3">Vendor</th>
+                    <th className="py-2.5 px-3">P.O. Date</th>
+                    <th className="py-2.5 px-3">Expected</th>
+                    <th className="py-2.5 px-3">Status</th>
+                    <th className="py-2.5 px-3">Memo</th>
+                    <th className="py-2.5 px-3 text-right">Total</th>
+                    <th className="py-2.5 px-3 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800/60 text-xs">
+                  {filteredPurchaseOrders.map((po) => (
+                    <tr key={po.id} className="hover:bg-slate-800/40">
+                      <td className="py-2.5 px-3 font-mono font-semibold text-emerald-400">
+                        {po.po_number}
+                      </td>
+                      <td className="py-2.5 px-3 font-medium text-slate-100">
+                        {po.vendor_name}
+                      </td>
+                      <td className="py-2.5 px-3 font-mono text-slate-300">
+                        {po.po_date}
+                      </td>
+                      <td className="py-2.5 px-3 font-mono text-slate-400">
+                        {po.expected_date}
+                      </td>
+                      <td className="py-2.5 px-3">
+                        <span
+                          className={`px-2 py-0.5 rounded text-[10px] font-semibold ${
+                            po.status === "Received"
+                              ? "bg-emerald-500/20 text-emerald-300"
+                              : "bg-amber-500/20 text-amber-300"
+                          }`}
+                        >
+                          {po.status}
+                        </span>
+                      </td>
+                      <td className="py-2.5 px-3 text-slate-400 truncate max-w-[200px]">
+                        {po.memo || "—"}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono font-bold text-slate-200">
+                        {formatCents(po.total_cents)}
+                      </td>
+                      <td className="py-2.5 px-3 text-right space-x-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const v = vendors.find((x) => x.id === po.vendor_id);
+                            setPrintableDoc({
+                              kind: "VOUCHER",
+                              docTypeTitle: "PURCHASE ORDER",
+                              docNumber: po.po_number,
+                              docDate: po.po_date,
+                              dueOrExpDate: po.expected_date,
+                              dueOrExpLabel: "Expected Delivery",
+                              partyLabel: "Vendor",
+                              partyName: po.vendor_name,
+                              partyAddress: v?.address,
+                              statusBadge: po.status,
+                              memo: po.memo,
+                              subtotalCents: po.total_cents,
+                              totalCents: po.total_cents,
+                              lines: po.lines.map((l) => {
+                                const acct = expenseAndAssetAccounts.find(
+                                  (a) => a.account.id === l.expense_account_id
+                                );
+                                return {
+                                  item:
+                                    l.item_name ||
+                                    (acct
+                                      ? `${acct.account.code} · ${acct.account.name}`
+                                      : "Item"),
+                                  description: l.description,
+                                  qty: String(l.quantity),
+                                  rateCents: l.unit_cost_cents,
+                                  amountCents: l.amount_cents,
+                                };
+                              }),
+                            });
+                          }}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px]"
+                        >
+                          <Printer className="w-3 h-3" /> Print
+                        </button>
+                        {po.status === "Open" && (
+                          <button
+                            type="button"
+                            onClick={() => handleReceivePoIntoBill(po)}
+                            className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/30 border border-emerald-500/30 text-[11px] font-semibold"
+                          >
+                            Receive Into Bill <ArrowRight className="w-3 h-3" />
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* SUB-TAB 2: ENTER BILLS */}
       {subTab === "BILLS" && (
         <div className="space-y-6">
@@ -1243,6 +2035,99 @@ export const VendorsApView: React.FC<Props> = ({
             onSubmit={handleCreateBill}
             className="bg-slate-900/70 border border-slate-800 rounded-xl p-5 space-y-5"
           >
+            {/* QuickBooks Classic Paper-Form Top Ribbon */}
+            <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-950/80 border border-slate-800 rounded-lg px-3 py-2">
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={bills.length === 0}
+                  onClick={() => {
+                    if (bills.length === 0) return;
+                    const nextIdx =
+                      billHistoryCursor < bills.length - 1
+                        ? billHistoryCursor + 1
+                        : 0;
+                    loadBillIntoForm(bills[nextIdx], nextIdx);
+                  }}
+                  className="flex items-center gap-1 px-2.5 py-1 rounded bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[11px] font-medium text-slate-200 disabled:opacity-40"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" /> Previous
+                </button>
+                <button
+                  type="button"
+                  disabled={bills.length === 0}
+                  onClick={() => {
+                    if (bills.length === 0) return;
+                    const prevIdx =
+                      billHistoryCursor > 0
+                        ? billHistoryCursor - 1
+                        : bills.length - 1;
+                    loadBillIntoForm(bills[prevIdx], prevIdx);
+                  }}
+                  className="flex items-center gap-1 px-2.5 py-1 rounded bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[11px] font-medium text-slate-200 disabled:opacity-40"
+                >
+                  Next <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBillHistoryCursor(-1);
+                    setBillRefNumber("");
+                    setBillMemo("");
+                  }}
+                  className="flex items-center gap-1 px-2.5 py-1 rounded bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[11px] font-medium text-emerald-300"
+                >
+                  <FilePlus2 className="w-3.5 h-3.5" /> New Blank
+                </button>
+              </div>
+              <div className="flex items-center gap-2">
+                {billHistoryCursor >= 0 && bills[billHistoryCursor] && (
+                  <span className="text-[11px] font-mono text-amber-300">
+                    Viewing Historical Bill:{" "}
+                    {bills[billHistoryCursor].bill_number}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    const v = vendors.find((x) => x.id === billVendorId);
+                    setPrintableDoc({
+                      kind: "VOUCHER",
+                      docTypeTitle: "VENDOR BILL",
+                      docNumber: billNumber,
+                      docDate: billDate,
+                      dueOrExpDate: billDueDate,
+                      dueOrExpLabel: "Due Date",
+                      termsOrMethod: billTerms,
+                      termsOrMethodLabel: "Terms",
+                      partyLabel: "Vendor",
+                      partyName: v?.name || "Vendor",
+                      partyAddress: v?.address,
+                      memo: billMemo,
+                      subtotalCents: billTotalCents,
+                      totalCents: billTotalCents,
+                      lines: billLines.map((l) => {
+                        const acct = expenseAndAssetAccounts.find(
+                          (a) => a.account.id === l.expenseAccountId
+                        );
+                        return {
+                          item: acct
+                            ? `${acct.account.code} · ${acct.account.name}`
+                            : "Expense",
+                          description: l.description,
+                          amountCents: parseDollarsToCents(l.amountStr || "0"),
+                        };
+                      }),
+                    });
+                  }}
+                  className="flex items-center gap-1.5 px-3 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] font-semibold text-slate-200"
+                >
+                  <Printer className="w-3.5 h-3.5 text-emerald-400" /> Print
+                  Voucher
+                </button>
+              </div>
+            </div>
+
             <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-4">
               <div>
                 <h2 className="text-sm font-bold uppercase tracking-wider text-emerald-400 flex items-center gap-2">
@@ -1647,6 +2532,39 @@ export const VendorsApView: React.FC<Props> = ({
                         {formatCents(b.balance_due_cents)}
                       </td>
                       <td className="py-2.5 px-3 text-right space-x-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const v = vendors.find((x) => x.id === b.vendor_id);
+                            setPrintableDoc({
+                              kind: "VOUCHER",
+                              docTypeTitle: "VENDOR BILL",
+                              docNumber: b.bill_number,
+                              docDate: b.bill_date,
+                              dueOrExpDate: b.due_date,
+                              dueOrExpLabel: "Due Date",
+                              termsOrMethod: b.terms,
+                              termsOrMethodLabel: "Terms",
+                              partyLabel: "Vendor",
+                              partyName: b.vendor_name,
+                              partyAddress: v?.address,
+                              statusBadge: b.status,
+                              memo: b.memo,
+                              subtotalCents: b.total_cents,
+                              totalCents: b.total_cents,
+                              paidOrAppliedCents: b.amount_paid_cents,
+                              balanceDueCents: b.balance_due_cents,
+                              lines: b.lines.map((l) => ({
+                                item: `${l.expense_account_code} · ${l.expense_account_name}`,
+                                description: l.description,
+                                amountCents: l.amount_cents,
+                              })),
+                            });
+                          }}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px]"
+                        >
+                          <Printer className="w-3 h-3" /> Print
+                        </button>
                         {b.balance_due_cents > 0 && (
                           <button
                             onClick={() => {
@@ -1950,7 +2868,38 @@ export const VendorsApView: React.FC<Props> = ({
                       <td className="py-2 px-3 text-right font-mono font-bold text-emerald-400">
                         {formatCents(p.total_amount_cents)}
                       </td>
-                      <td className="py-2 px-3 text-right">
+                      <td className="py-2 px-3 text-right space-x-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const firstVendorName =
+                              p.allocations[0]?.vendor_name || "Vendor";
+                            const v = vendors.find(
+                              (x) => x.name === firstVendorName
+                            );
+                            setPrintableDoc({
+                              kind: "CHECK",
+                              checkNumber:
+                                p.reference_number || p.payment_number,
+                              checkDate: p.payment_date,
+                              bankAccountName: p.payment_account_name,
+                              payeeName: firstVendorName,
+                              payeeAddress: v?.address,
+                              amountCents: p.total_amount_cents,
+                              memo:
+                                p.memo ||
+                                `Payment of ${p.allocations.map((a) => a.bill_number).join(", ")}`,
+                              stubLines: p.allocations.map((a) => ({
+                                refNumber: a.bill_number,
+                                description: `Bill payment for ${a.vendor_name}`,
+                                amountCents: a.applied_cents,
+                              })),
+                            });
+                          }}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px]"
+                        >
+                          <Printer className="w-3 h-3" /> Print Check
+                        </button>
                         <button
                           onClick={() =>
                             onInspectJournalEntry(p.journal_entry_id)
@@ -1962,6 +2911,393 @@ export const VendorsApView: React.FC<Props> = ({
                       </td>
                     </tr>
                   ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* SUB-TAB: VENDOR CREDITS */}
+      {subTab === "VENDOR_CREDITS" && (
+        <div className="space-y-6">
+          <form
+            onSubmit={handleCreateVendorCredit}
+            className="bg-slate-900/70 border border-slate-800 rounded-xl p-5 space-y-5"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-4">
+              <div>
+                <h2 className="text-sm font-bold uppercase tracking-wider text-emerald-400 flex items-center gap-2">
+                  <FileMinus className="w-4 h-4" />
+                  Enter Vendor Credit (`VC-XXXX`)
+                </h2>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Automatically debits 2000 Accounts Payable (A/P) and credits
+                  Expense/COGS/Asset accounts; apply directly to open vendor
+                  bills.
+                </p>
+              </div>
+              <div className="text-right">
+                <div className="text-[10px] uppercase tracking-wider text-slate-400">
+                  Vendor Credit Amount
+                </div>
+                <div className="text-xl font-mono font-bold text-emerald-400">
+                  {formatCents(vcTotalCents)}
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-5 gap-4">
+              <div className="md:col-span-2">
+                <label className="block text-[11px] font-medium text-slate-300 mb-1">
+                  Vendor *
+                </label>
+                <ThemedSelect
+                  value={vcVendorId}
+                  onChange={setVcVendorId}
+                  options={vendorOptions}
+                  placeholder="Select Vendor..."
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-medium text-slate-300 mb-1">
+                  Credit No.
+                </label>
+                <input
+                  type="text"
+                  value={vcNumber}
+                  onChange={(e) => setVcNumber(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs font-mono text-emerald-400"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-medium text-slate-300 mb-1">
+                  Credit Date *
+                </label>
+                <input
+                  type="date"
+                  value={vcDate}
+                  onChange={(e) => setVcDate(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs font-mono text-slate-200"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-medium text-slate-300 mb-1">
+                  Vendor RMA / Ref #
+                </label>
+                <input
+                  type="text"
+                  value={vcRefNo}
+                  onChange={(e) => setVcRefNo(e.target.value)}
+                  placeholder="e.g. RMA-4490"
+                  className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs font-mono text-slate-200"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-[11px] font-medium text-slate-300 mb-1">
+                  A/P Liability Account
+                </label>
+                <AccountSelect
+                  accounts={apAccounts}
+                  value={vcApAccountId}
+                  onChange={setVcApAccountId}
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium text-slate-300 mb-1">
+                  Memo
+                </label>
+                <input
+                  type="text"
+                  value={vcMemo}
+                  onChange={(e) => setVcMemo(e.target.value)}
+                  placeholder="Reason for vendor credit..."
+                  className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-200"
+                />
+              </div>
+            </div>
+
+            <div className="border border-slate-800 rounded-xl overflow-visible">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="bg-slate-950/90 text-[10px] uppercase tracking-wider text-slate-400 border-b border-slate-800">
+                    <th className="py-2.5 px-3 w-8">#</th>
+                    <th className="py-2.5 px-3 w-64">Expense / Asset Account</th>
+                    <th className="py-2.5 px-3">Description / Memo</th>
+                    <th className="py-2.5 px-3 w-36 text-right">Amount ($)</th>
+                    <th className="py-2.5 px-3 w-48">Customer:Job</th>
+                    <th className="py-2.5 px-3 w-36">Class</th>
+                    <th className="py-2.5 px-3 w-10"></th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800/60 text-xs">
+                  {vcLines.map((line, idx) => (
+                    <tr key={idx} className="bg-slate-900/40">
+                      <td className="py-2 px-3 font-mono text-slate-500">
+                        {idx + 1}
+                      </td>
+                      <td className="py-2 px-3">
+                        <AccountSelect
+                          accounts={expenseAndAssetAccounts}
+                          value={line.expenseAccountId}
+                          onChange={(val) =>
+                            setVcLines((prev) =>
+                              prev.map((l, i) =>
+                                i === idx ? { ...l, expenseAccountId: val } : l
+                              )
+                            )
+                          }
+                        />
+                      </td>
+                      <td className="py-2 px-3">
+                        <input
+                          type="text"
+                          value={line.description}
+                          onChange={(e) =>
+                            setVcLines((prev) =>
+                              prev.map((l, i) =>
+                                i === idx
+                                  ? { ...l, description: e.target.value }
+                                  : l
+                              )
+                            )
+                          }
+                          placeholder="Credit line description..."
+                          className="w-full px-2.5 py-1.5 rounded bg-slate-950 border border-slate-800 text-xs text-slate-200"
+                        />
+                      </td>
+                      <td className="py-2 px-3">
+                        <input
+                          type="text"
+                          value={line.amountStr}
+                          onChange={(e) =>
+                            setVcLines((prev) =>
+                              prev.map((l, i) =>
+                                i === idx
+                                  ? { ...l, amountStr: e.target.value }
+                                  : l
+                              )
+                            )
+                          }
+                          placeholder="0.00"
+                          className="w-full px-2.5 py-1.5 rounded bg-slate-950 border border-slate-800 text-xs font-mono text-right text-slate-100"
+                        />
+                      </td>
+                      <td className="py-2 px-3">
+                        <ThemedSelect
+                          value={line.customerId}
+                          onChange={(val) =>
+                            setVcLines((prev) =>
+                              prev.map((l, i) =>
+                                i === idx ? { ...l, customerId: val } : l
+                              )
+                            )
+                          }
+                          options={customerOptions}
+                        />
+                      </td>
+                      <td className="py-2 px-3">
+                        <ThemedSelect
+                          value={line.className}
+                          onChange={(val) =>
+                            setVcLines((prev) =>
+                              prev.map((l, i) =>
+                                i === idx ? { ...l, className: val } : l
+                              )
+                            )
+                          }
+                          options={classOptions}
+                        />
+                      </td>
+                      <td className="py-2 px-3 text-center">
+                        {vcLines.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setVcLines((prev) =>
+                                prev.filter((_, i) => i !== idx)
+                              )
+                            }
+                            className="text-slate-500 hover:text-rose-400"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <div className="p-3 bg-slate-950/50 border-t border-slate-800 flex items-center justify-between">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setVcLines((prev) => [
+                      ...prev,
+                      {
+                        expenseAccountId:
+                          expenseAndAssetAccounts[0]?.account.id || "",
+                        description: "",
+                        amountStr: "",
+                        customerId: "",
+                        className: "",
+                      },
+                    ])
+                  }
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200"
+                >
+                  <Plus className="w-3.5 h-3.5 text-emerald-400" />
+                  Add Credit Line
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs shadow-lg shadow-emerald-500/10"
+                >
+                  Save & Post Vendor Credit ({formatCents(vcTotalCents)})
+                </button>
+              </div>
+            </div>
+          </form>
+
+          {/* Vendor Credits Register */}
+          <div className="bg-slate-900/70 border border-slate-800 rounded-xl p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-200">
+                  Vendor Credits Register ({filteredVendorCredits.length})
+                </h3>
+                <p className="text-[11px] text-slate-400">
+                  Apply open vendor credits directly against open vendor bills
+                </p>
+              </div>
+              <div className="relative w-72">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={vcSearch}
+                  onChange={(e) => setVcSearch(e.target.value)}
+                  placeholder="Search VC #, vendor, ref, memo..."
+                  className="w-full pl-8 pr-6 py-1 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                />
+                {vcSearch && (
+                  <button
+                    type="button"
+                    onClick={() => setVcSearch("")}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="overflow-x-auto border border-slate-800 rounded-lg">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="bg-slate-950/80 text-[10px] uppercase tracking-wider text-slate-400 border-b border-slate-800">
+                    <th className="py-2.5 px-3">Credit #</th>
+                    <th className="py-2.5 px-3">Vendor</th>
+                    <th className="py-2.5 px-3">Date</th>
+                    <th className="py-2.5 px-3">Ref #</th>
+                    <th className="py-2.5 px-3">Status</th>
+                    <th className="py-2.5 px-3 text-right">Total</th>
+                    <th className="py-2.5 px-3 text-right">Remaining Credit</th>
+                    <th className="py-2.5 px-3 text-right">Apply to Open Bill</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800/60 text-xs">
+                  {filteredVendorCredits.map((vc) => {
+                    const vendorOpenBills = bills.filter(
+                      (b) =>
+                        b.vendor_id === vc.vendor_id &&
+                        (b.status === "Open" || b.status === "Partial") &&
+                        b.balance_due_cents > 0
+                    );
+                    return (
+                      <tr key={vc.id} className="hover:bg-slate-800/40">
+                        <td className="py-2.5 px-3 font-mono font-semibold text-emerald-400">
+                          {vc.credit_number}
+                        </td>
+                        <td className="py-2.5 px-3 font-medium text-slate-100">
+                          {vc.vendor_name}
+                        </td>
+                        <td className="py-2.5 px-3 font-mono text-slate-300">
+                          {vc.credit_date}
+                        </td>
+                        <td className="py-2.5 px-3 font-mono text-slate-400">
+                          {vc.ref_no || "—"}
+                        </td>
+                        <td className="py-2.5 px-3">
+                          <span
+                            className={`px-2 py-0.5 rounded text-[10px] font-semibold ${
+                              vc.status === "Applied"
+                                ? "bg-emerald-500/20 text-emerald-300"
+                                : "bg-amber-500/20 text-amber-300"
+                            }`}
+                          >
+                            {vc.status}
+                          </span>
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono text-slate-200">
+                          {formatCents(vc.total_cents)}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono font-bold text-amber-400">
+                          {formatCents(vc.remaining_credit_cents)}
+                        </td>
+                        <td className="py-2.5 px-3 text-right">
+                          <div className="inline-flex items-center justify-end gap-2">
+                            {vc.remaining_credit_cents > 0 &&
+                              vendorOpenBills.length > 0 && (
+                                <>
+                                  <div className="w-44 text-left">
+                                    <ThemedSelect
+                                      value={
+                                        applyCreditTargetBillMap[vc.id] ||
+                                        vendorOpenBills[0].id
+                                      }
+                                      onChange={(val) =>
+                                        setApplyCreditTargetBillMap((prev) => ({
+                                          ...prev,
+                                          [vc.id]: val,
+                                        }))
+                                      }
+                                      options={vendorOpenBills.map((b) => ({
+                                        value: b.id,
+                                        label: `${b.bill_number} (${formatCents(b.balance_due_cents)})`,
+                                      }))}
+                                    />
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleApplyVendorCredit(vc)}
+                                    className="px-2.5 py-1 rounded bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/30 border border-emerald-500/30 text-[11px] font-semibold"
+                                  >
+                                    Apply Credit
+                                  </button>
+                                </>
+                              )}
+                            {vc.journal_entry_id && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onInspectJournalEntry(vc.journal_entry_id!)
+                                }
+                                className="inline-flex items-center gap-0.5 text-[11px] text-slate-400 hover:text-emerald-300"
+                              >
+                                JE <ArrowUpRight className="w-3 h-3" />
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -2379,7 +3715,35 @@ export const VendorsApView: React.FC<Props> = ({
                       <td className="py-2 px-3 text-right font-mono font-bold text-slate-100">
                         {formatCents(d.total_cents)}
                       </td>
-                      <td className="py-2 px-3 text-right">
+                      <td className="py-2 px-3 text-right space-x-2">
+                        {d.disbursement_type === "CHECK" && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const v = vendors.find(
+                                (x) => x.id === d.vendor_id
+                              );
+                              setPrintableDoc({
+                                kind: "CHECK",
+                                checkNumber: d.doc_number,
+                                checkDate: d.disbursement_date,
+                                bankAccountName: `${d.payment_account_code} · ${d.payment_account_name}`,
+                                payeeName: d.payee_name,
+                                payeeAddress: v?.address,
+                                amountCents: d.total_cents,
+                                memo: d.memo,
+                                stubLines: d.lines.map((l) => ({
+                                  refNumber: `${l.expense_account_code} · ${l.expense_account_name}`,
+                                  description: l.description,
+                                  amountCents: l.amount_cents,
+                                })),
+                              });
+                            }}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px]"
+                          >
+                            <Printer className="w-3 h-3" /> Print Check
+                          </button>
+                        )}
                         <button
                           onClick={() =>
                             onInspectJournalEntry(d.journal_entry_id)
@@ -2397,6 +3761,11 @@ export const VendorsApView: React.FC<Props> = ({
           </div>
         </div>
       )}
+
+      <PrintableDocumentModal
+        doc={printableDoc}
+        onClose={() => setPrintableDoc(null)}
+      />
 
       {/* + NEW VENDOR MODAL */}
       {showNewVendorModal && (

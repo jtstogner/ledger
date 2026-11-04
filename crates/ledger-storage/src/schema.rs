@@ -462,6 +462,163 @@ CREATE TABLE IF NOT EXISTS audit_log (
     summary TEXT NOT NULL,
     created_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS estimates (
+    id TEXT PRIMARY KEY,
+    estimate_number TEXT NOT NULL UNIQUE,
+    customer_id TEXT NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+    customer_name TEXT NOT NULL,
+    estimate_date TEXT NOT NULL,
+    expiration_date TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE', 'ACCEPTED', 'CONVERTED', 'DECLINED')),
+    memo TEXT NOT NULL DEFAULT '',
+    customer_message TEXT NOT NULL DEFAULT '',
+    subtotal_cents INTEGER NOT NULL DEFAULT 0,
+    tax_rate_bps INTEGER NOT NULL DEFAULT 0,
+    tax_cents INTEGER NOT NULL DEFAULT 0,
+    total_cents INTEGER NOT NULL DEFAULT 0,
+    converted_invoice_id TEXT REFERENCES invoices(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS estimate_lines (
+    id TEXT PRIMARY KEY,
+    estimate_id TEXT NOT NULL REFERENCES estimates(id) ON DELETE CASCADE,
+    line_number INTEGER NOT NULL,
+    item_id TEXT REFERENCES items(id) ON DELETE SET NULL,
+    item_name TEXT NOT NULL DEFAULT '',
+    description TEXT NOT NULL DEFAULT '',
+    quantity_hundredths INTEGER NOT NULL DEFAULT 100,
+    unit_price_cents INTEGER NOT NULL DEFAULT 0,
+    amount_cents INTEGER NOT NULL DEFAULT 0,
+    income_account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    class_name TEXT,
+    is_taxable INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS sales_receipts (
+    id TEXT PRIMARY KEY,
+    receipt_number TEXT NOT NULL UNIQUE,
+    customer_id TEXT NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+    customer_name TEXT NOT NULL,
+    receipt_date TEXT NOT NULL,
+    payment_method TEXT NOT NULL DEFAULT 'CREDIT_CARD',
+    reference_number TEXT NOT NULL DEFAULT '',
+    deposit_to_account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    memo TEXT NOT NULL DEFAULT '',
+    subtotal_cents INTEGER NOT NULL DEFAULT 0,
+    tax_rate_bps INTEGER NOT NULL DEFAULT 0,
+    tax_cents INTEGER NOT NULL DEFAULT 0,
+    total_cents INTEGER NOT NULL DEFAULT 0,
+    journal_entry_id TEXT NOT NULL REFERENCES journal_entries(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS sales_receipt_lines (
+    id TEXT PRIMARY KEY,
+    receipt_id TEXT NOT NULL REFERENCES sales_receipts(id) ON DELETE CASCADE,
+    line_number INTEGER NOT NULL,
+    item_id TEXT REFERENCES items(id) ON DELETE SET NULL,
+    item_name TEXT NOT NULL DEFAULT '',
+    description TEXT NOT NULL DEFAULT '',
+    quantity_hundredths INTEGER NOT NULL DEFAULT 100,
+    unit_price_cents INTEGER NOT NULL DEFAULT 0,
+    amount_cents INTEGER NOT NULL DEFAULT 0,
+    income_account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    class_name TEXT,
+    is_taxable INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS credit_memos (
+    id TEXT PRIMARY KEY,
+    credit_memo_number TEXT NOT NULL UNIQUE,
+    customer_id TEXT NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+    customer_name TEXT NOT NULL,
+    credit_date TEXT NOT NULL,
+    ar_account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    memo TEXT NOT NULL DEFAULT '',
+    subtotal_cents INTEGER NOT NULL DEFAULT 0,
+    tax_rate_bps INTEGER NOT NULL DEFAULT 0,
+    tax_cents INTEGER NOT NULL DEFAULT 0,
+    total_cents INTEGER NOT NULL DEFAULT 0,
+    remaining_credit_cents INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'OPEN' CHECK (status IN ('OPEN', 'APPLIED')),
+    applied_invoice_id TEXT REFERENCES invoices(id) ON DELETE SET NULL,
+    journal_entry_id TEXT NOT NULL REFERENCES journal_entries(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS credit_memo_lines (
+    id TEXT PRIMARY KEY,
+    credit_memo_id TEXT NOT NULL REFERENCES credit_memos(id) ON DELETE CASCADE,
+    line_number INTEGER NOT NULL,
+    item_id TEXT REFERENCES items(id) ON DELETE SET NULL,
+    item_name TEXT NOT NULL DEFAULT '',
+    description TEXT NOT NULL DEFAULT '',
+    quantity_hundredths INTEGER NOT NULL DEFAULT 100,
+    unit_price_cents INTEGER NOT NULL DEFAULT 0,
+    amount_cents INTEGER NOT NULL DEFAULT 0,
+    income_account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    class_name TEXT,
+    is_taxable INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS purchase_orders (
+    id TEXT PRIMARY KEY,
+    po_number TEXT NOT NULL UNIQUE,
+    vendor_id TEXT NOT NULL REFERENCES vendors(id) ON DELETE CASCADE,
+    vendor_name TEXT NOT NULL,
+    po_date TEXT NOT NULL,
+    expected_date TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'OPEN' CHECK (status IN ('OPEN', 'RECEIVED', 'CLOSED')),
+    memo TEXT NOT NULL DEFAULT '',
+    total_cents INTEGER NOT NULL DEFAULT 0,
+    converted_bill_id TEXT REFERENCES vendor_bills(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS purchase_order_lines (
+    id TEXT PRIMARY KEY,
+    po_id TEXT NOT NULL REFERENCES purchase_orders(id) ON DELETE CASCADE,
+    line_number INTEGER NOT NULL,
+    expense_account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    item_id TEXT REFERENCES items(id) ON DELETE SET NULL,
+    item_name TEXT,
+    description TEXT NOT NULL DEFAULT '',
+    quantity INTEGER NOT NULL DEFAULT 1,
+    unit_cost_cents INTEGER NOT NULL DEFAULT 0,
+    amount_cents INTEGER NOT NULL DEFAULT 0,
+    customer_job_id TEXT REFERENCES customers(id) ON DELETE SET NULL,
+    customer_job_name TEXT,
+    class_name TEXT
+);
+
+CREATE TABLE IF NOT EXISTS vendor_credits (
+    id TEXT PRIMARY KEY,
+    credit_number TEXT NOT NULL UNIQUE,
+    vendor_id TEXT NOT NULL REFERENCES vendors(id) ON DELETE CASCADE,
+    vendor_name TEXT NOT NULL,
+    ref_no TEXT NOT NULL DEFAULT '',
+    credit_date TEXT NOT NULL,
+    ap_account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    memo TEXT NOT NULL DEFAULT '',
+    total_cents INTEGER NOT NULL DEFAULT 0,
+    remaining_credit_cents INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'OPEN' CHECK (status IN ('OPEN', 'APPLIED')),
+    applied_bill_id TEXT REFERENCES vendor_bills(id) ON DELETE SET NULL,
+    journal_entry_id TEXT NOT NULL REFERENCES journal_entries(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS vendor_credit_lines (
+    id TEXT PRIMARY KEY,
+    vendor_credit_id TEXT NOT NULL REFERENCES vendor_credits(id) ON DELETE CASCADE,
+    line_number INTEGER NOT NULL,
+    expense_account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    description TEXT NOT NULL DEFAULT '',
+    amount_cents INTEGER NOT NULL DEFAULT 0,
+    class_name TEXT
+);
 "#;
 
 pub const DUCKDB_SCHEMA_DDL: &str = r#"

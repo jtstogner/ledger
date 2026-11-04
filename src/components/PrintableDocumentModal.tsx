@@ -1,0 +1,654 @@
+import React from "react";
+import { Printer, X, FileCheck2, Building2 } from "lucide-react";
+import { formatCents } from "../types/ledger";
+
+export interface PrintableLineItem {
+  item: string;
+  description: string;
+  qty?: string;
+  rateCents?: number;
+  amountCents: number;
+}
+
+export type PrintableDocPayload =
+  | {
+      kind: "VOUCHER";
+      docTypeTitle:
+        | "INVOICE"
+        | "ESTIMATE"
+        | "SALES RECEIPT"
+        | "CREDIT MEMO"
+        | "PURCHASE ORDER"
+        | "VENDOR BILL";
+      docNumber: string;
+      docDate: string;
+      dueOrExpDate?: string;
+      dueOrExpLabel?: string;
+      termsOrMethod?: string;
+      termsOrMethodLabel?: string;
+      partyLabel: string;
+      partyName: string;
+      partyAddress?: string;
+      statusBadge?: string;
+      memo?: string;
+      customerMessage?: string;
+      subtotalCents: number;
+      taxCents?: number;
+      totalCents: number;
+      paidOrAppliedCents?: number;
+      balanceDueCents?: number;
+      lines: PrintableLineItem[];
+    }
+  | {
+      kind: "CHECK";
+      checkNumber: string;
+      checkDate: string;
+      bankAccountName: string;
+      payeeName: string;
+      payeeAddress?: string;
+      amountCents: number;
+      memo: string;
+      stubLines: {
+        refNumber: string;
+        description: string;
+        amountCents: number;
+      }[];
+    }
+  | {
+      kind: "STATEMENT";
+      statementDate: string;
+      customerName: string;
+      customerCompany?: string;
+      customerAddress?: string;
+      totalBalanceDueCents: number;
+      rows: {
+        date: string;
+        docType: string;
+        docNumber: string;
+        description: string;
+        chargeCents: number;
+        creditCents: number;
+        balanceDueCents: number;
+      }[];
+    };
+
+interface PrintableDocumentModalProps {
+  companyName?: string;
+  companyLegalName?: string;
+  currencyCode?: string;
+  doc: PrintableDocPayload | null;
+  onClose: () => void;
+}
+
+const ONES = [
+  "",
+  "One",
+  "Two",
+  "Three",
+  "Four",
+  "Five",
+  "Six",
+  "Seven",
+  "Eight",
+  "Nine",
+  "Ten",
+  "Eleven",
+  "Twelve",
+  "Thirteen",
+  "Fourteen",
+  "Fifteen",
+  "Sixteen",
+  "Seventeen",
+  "Eighteen",
+  "Nineteen",
+];
+
+const TENS = [
+  "",
+  "",
+  "Twenty",
+  "Thirty",
+  "Forty",
+  "Fifty",
+  "Sixty",
+  "Seventy",
+  "Eighty",
+  "Ninety",
+];
+
+function convertChunkToWords(n: number): string {
+  if (n === 0) return "";
+  if (n < 20) return ONES[n];
+  if (n < 100) {
+    const t = Math.floor(n / 10);
+    const r = n % 10;
+    return r === 0 ? TENS[t] : `${TENS[t]}-${ONES[r]}`;
+  }
+  const h = Math.floor(n / 100);
+  const rem = n % 100;
+  return rem === 0
+    ? `${ONES[h]} Hundred`
+    : `${ONES[h]} Hundred ${convertChunkToWords(rem)}`;
+}
+
+export function amountCentsToCheckWords(cents: number): string {
+  const absCents = Math.max(0, Math.round(Math.abs(cents)));
+  const dollars = Math.floor(absCents / 100);
+  const remCents = absCents % 100;
+  const centsStr = `${String(remCents).padStart(2, "0")}/100`;
+
+  if (dollars === 0) {
+    return `Zero and ${centsStr} ********************************************`;
+  }
+
+  const scales = ["", "Thousand", "Million", "Billion"];
+  let remaining = dollars;
+  let scaleIdx = 0;
+  const parts: string[] = [];
+
+  while (remaining > 0 && scaleIdx < scales.length) {
+    const chunk = remaining % 1000;
+    if (chunk > 0) {
+      const chunkWords = convertChunkToWords(chunk);
+      parts.unshift(
+        scales[scaleIdx] ? `${chunkWords} ${scales[scaleIdx]}` : chunkWords
+      );
+    }
+    remaining = Math.floor(remaining / 1000);
+    scaleIdx += 1;
+  }
+
+  const base = `${parts.join(" ")} and ${centsStr}`;
+  const padStars = Math.max(4, 66 - base.length);
+  return `${base} ${"*".repeat(padStars)}`;
+}
+
+export const PrintableDocumentModal: React.FC<PrintableDocumentModalProps> = ({
+  companyName = "Apex Industrial Solutions, Inc.",
+  companyLegalName,
+  doc,
+  onClose,
+}) => {
+  if (!doc) return null;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-xs p-4 overflow-y-auto"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-4xl rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-900 shadow-2xl overflow-hidden my-auto"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Top Action Ribbon */}
+        <div className="flex items-center justify-between px-5 py-3 bg-[#1e3a5f] text-white border-b border-slate-700 print:hidden">
+          <div className="flex items-center gap-2.5">
+            <FileCheck2 className="w-4 h-4 text-emerald-300" />
+            <span className="text-xs font-bold uppercase tracking-wider">
+              QuickBooks Print Preview —{" "}
+              {doc.kind === "VOUCHER"
+                ? `${doc.docTypeTitle} #${doc.docNumber}`
+                : doc.kind === "CHECK"
+                ? `3-Part Voucher Check #${doc.checkNumber}`
+                : `Customer Billing Statement — ${doc.customerName}`}
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shadow-xs cursor-pointer"
+            >
+              <Printer className="w-3.5 h-3.5" />
+              Print / Save PDF
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-white/10 hover:bg-white/20 text-white text-xs font-medium cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+              Close
+            </button>
+          </div>
+        </div>
+
+        {/* Printable Paper Sheet */}
+        <div className="p-6 max-h-[84vh] overflow-y-auto bg-slate-200/70 dark:bg-slate-950/80">
+          <div className="mx-auto max-w-3xl bg-white text-slate-900 shadow-lg border border-slate-300 p-8 font-sans">
+            {doc.kind === "VOUCHER" && (
+              <div>
+                {/* Header */}
+                <div className="flex items-start justify-between border-b-2 border-[#1e3a5f] pb-5 mb-6">
+                  <div>
+                    <div className="flex items-center gap-2 text-[#1e3a5f] font-black text-xl tracking-tight">
+                      <Building2 className="w-5 h-5" />
+                      {companyName}
+                    </div>
+                    {companyLegalName && companyLegalName !== companyName && (
+                      <div className="text-xs text-slate-500 mt-0.5">
+                        {companyLegalName}
+                      </div>
+                    )}
+                    <div className="text-[11px] text-slate-500 mt-1">
+                      Official Accounting Document • Generated by Ledger Desktop
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    <div className="text-2xl font-black tracking-tight text-[#1e3a5f]">
+                      {doc.docTypeTitle}
+                    </div>
+                    <div className="mt-1 inline-grid grid-cols-2 border border-slate-300 text-xs">
+                      <div className="px-2.5 py-1 bg-slate-100 font-semibold border-r border-b border-slate-300">
+                        DATE
+                      </div>
+                      <div className="px-2.5 py-1 bg-slate-100 font-semibold border-b border-slate-300">
+                        NUMBER
+                      </div>
+                      <div className="px-2.5 py-1 font-mono border-r border-slate-300">
+                        {doc.docDate}
+                      </div>
+                      <div className="px-2.5 py-1 font-mono font-bold">
+                        {doc.docNumber}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Party & Terms Row */}
+                <div className="grid grid-cols-2 gap-6 mb-6">
+                  <div className="border border-slate-300 rounded-xs">
+                    <div className="bg-[#1e3a5f] text-white text-[11px] font-bold uppercase tracking-wider px-3 py-1">
+                      {doc.partyLabel}
+                    </div>
+                    <div className="p-3 text-xs space-y-1">
+                      <div className="font-bold text-sm text-slate-900">
+                        {doc.partyName}
+                      </div>
+                      {doc.partyAddress && (
+                        <div className="text-slate-600 whitespace-pre-line">
+                          {doc.partyAddress}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col justify-between">
+                    <div className="grid grid-cols-2 border border-slate-300 text-xs">
+                      <div className="px-3 py-1.5 bg-slate-100 font-bold border-r border-b border-slate-300">
+                        {doc.termsOrMethodLabel ?? "TERMS"}
+                      </div>
+                      <div className="px-3 py-1.5 bg-slate-100 font-bold border-b border-slate-300">
+                        {doc.dueOrExpLabel ?? "DUE DATE"}
+                      </div>
+                      <div className="px-3 py-1.5 border-r border-slate-300">
+                        {doc.termsOrMethod || "Net 30"}
+                      </div>
+                      <div className="px-3 py-1.5 font-mono">
+                        {doc.dueOrExpDate || doc.docDate}
+                      </div>
+                    </div>
+                    {doc.statusBadge && (
+                      <div className="text-right mt-2">
+                        <span className="inline-block px-2.5 py-0.5 rounded-xs border border-slate-400 text-[11px] font-bold uppercase tracking-wider text-slate-700">
+                          STATUS: {doc.statusBadge}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Line Items Table */}
+                <table className="w-full border border-slate-300 text-xs mb-6">
+                  <thead>
+                    <tr className="bg-[#1e3a5f] text-white uppercase text-[11px]">
+                      <th className="py-2 px-3 text-left border-r border-slate-400/40">
+                        Item / Account
+                      </th>
+                      <th className="py-2 px-3 text-left border-r border-slate-400/40">
+                        Description
+                      </th>
+                      <th className="py-2 px-3 text-right border-r border-slate-400/40 w-20">
+                        Qty
+                      </th>
+                      <th className="py-2 px-3 text-right border-r border-slate-400/40 w-28">
+                        Rate
+                      </th>
+                      <th className="py-2 px-3 text-right w-28">Amount</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200">
+                    {doc.lines.map((l, idx) => (
+                      <tr key={idx} className="align-top">
+                        <td className="py-2 px-3 font-semibold border-r border-slate-200">
+                          {l.item}
+                        </td>
+                        <td className="py-2 px-3 text-slate-700 border-r border-slate-200">
+                          {l.description}
+                        </td>
+                        <td className="py-2 px-3 text-right font-mono border-r border-slate-200">
+                          {l.qty ?? "1"}
+                        </td>
+                        <td className="py-2 px-3 text-right font-mono border-r border-slate-200">
+                          {l.rateCents !== undefined
+                            ? formatCents(l.rateCents)
+                            : formatCents(l.amountCents)}
+                        </td>
+                        <td className="py-2 px-3 text-right font-mono font-semibold">
+                          {formatCents(l.amountCents)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+
+                {/* Footer & Totals */}
+                <div className="grid grid-cols-2 gap-6 items-end pt-2 border-t border-slate-300">
+                  <div className="text-xs space-y-2">
+                    {doc.customerMessage && (
+                      <div>
+                        <div className="font-bold text-slate-700 uppercase text-[10px]">
+                          Customer Message
+                        </div>
+                        <div className="italic text-slate-600">
+                          {doc.customerMessage}
+                        </div>
+                      </div>
+                    )}
+                    {doc.memo && (
+                      <div>
+                        <div className="font-bold text-slate-700 uppercase text-[10px]">
+                          Memo
+                        </div>
+                        <div className="text-slate-600">{doc.memo}</div>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="border border-slate-300 text-xs divide-y divide-slate-200">
+                    <div className="flex justify-between px-3 py-1.5">
+                      <span className="text-slate-600">Subtotal</span>
+                      <span className="font-mono font-semibold">
+                        {formatCents(doc.subtotalCents)}
+                      </span>
+                    </div>
+                    {(doc.taxCents ?? 0) > 0 && (
+                      <div className="flex justify-between px-3 py-1.5">
+                        <span className="text-slate-600">Sales Tax</span>
+                        <span className="font-mono">
+                          {formatCents(doc.taxCents ?? 0)}
+                        </span>
+                      </div>
+                    )}
+                    <div className="flex justify-between px-3 py-2 bg-slate-100 font-bold text-sm">
+                      <span>Total</span>
+                      <span className="font-mono">
+                        {formatCents(doc.totalCents)}
+                      </span>
+                    </div>
+                    {doc.paidOrAppliedCents !== undefined && (
+                      <div className="flex justify-between px-3 py-1.5 text-slate-600">
+                        <span>Payments / Credits Applied</span>
+                        <span className="font-mono">
+                          -{formatCents(doc.paidOrAppliedCents)}
+                        </span>
+                      </div>
+                    )}
+                    {doc.balanceDueCents !== undefined && (
+                      <div className="flex justify-between px-3 py-2 bg-[#1e3a5f] text-white font-bold text-sm">
+                        <span>Balance Due</span>
+                        <span className="font-mono">
+                          {formatCents(doc.balanceDueCents)}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {doc.kind === "CHECK" && (
+              <div className="space-y-6">
+                {/* Part 1: Top Check Face */}
+                <div className="border-2 border-slate-400 bg-[#f8fafc] p-5 rounded-xs relative">
+                  <div className="flex items-start justify-between mb-4">
+                    <div>
+                      <div className="font-bold text-sm text-slate-900">
+                        {companyName}
+                      </div>
+                      <div className="text-[11px] text-slate-500">
+                        Drawn on: {doc.bankAccountName}
+                      </div>
+                    </div>
+                    <div className="text-right">
+                      <div className="font-mono font-bold text-base text-slate-900">
+                        No. {doc.checkNumber}
+                      </div>
+                      <div className="text-xs text-slate-600 mt-1">
+                        DATE:{" "}
+                        <span className="font-mono font-semibold border-b border-slate-400 px-2">
+                          {doc.checkDate}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Pay to the Order of + Numeric Box */}
+                  <div className="flex items-center gap-3 my-4">
+                    <div className="text-[11px] font-bold uppercase tracking-wider text-slate-600 w-28 shrink-0">
+                      PAY TO THE ORDER OF
+                    </div>
+                    <div className="flex-1 border-b border-slate-400 py-1 px-2 font-bold text-sm text-slate-900">
+                      {doc.payeeName}
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <span className="font-bold text-sm">$</span>
+                      <div className="border border-slate-500 bg-white px-3 py-1 font-mono font-bold text-sm min-w-[125px] text-right">
+                        {formatCents(doc.amountCents).replace(/^\$/, "")}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Amount in Words Line */}
+                  <div className="flex items-center gap-2 my-3">
+                    <div className="flex-1 border-b border-slate-400 py-1 px-2 font-mono text-xs text-slate-800 truncate">
+                      {amountCentsToCheckWords(doc.amountCents)}
+                    </div>
+                    <span className="text-[11px] font-bold uppercase text-slate-600">
+                      DOLLARS
+                    </span>
+                  </div>
+
+                  {/* Payee Address & Memo / Signature */}
+                  <div className="grid grid-cols-2 gap-6 mt-6 items-end">
+                    <div className="text-xs">
+                      {doc.payeeAddress && (
+                        <div className="text-slate-600 mb-3 pl-4">
+                          {doc.payeeAddress}
+                        </div>
+                      )}
+                      <div className="flex items-center gap-2">
+                        <span className="text-[10px] font-bold uppercase text-slate-500">
+                          MEMO:
+                        </span>
+                        <span className="flex-1 border-b border-slate-400 text-xs pb-0.5">
+                          {doc.memo}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="text-right">
+                      <div className="border-b border-slate-500 h-7 mb-1" />
+                      <div className="text-[10px] uppercase tracking-wider text-slate-500">
+                        AUTHORIZED SIGNATURE
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Simulated MICR Strip */}
+                  <div className="mt-5 pt-3 border-t border-dashed border-slate-300 text-center font-mono tracking-[0.25em] text-xs text-slate-700">
+                    ⑆{doc.checkNumber.replace(/[^0-9]/g, "").padStart(6, "0")}⑆
+                    &nbsp;&nbsp;⑈021000021⑈&nbsp;&nbsp;1000489201⑈
+                  </div>
+                </div>
+
+                {/* Part 2: Vendor Remittance Stub */}
+                {[
+                  "VENDOR REMITTANCE STUB — DETACH BEFORE DEPOSITING",
+                  "COMPANY FILE VOUCHER COPY — RETAIN FOR AUDIT TRAIL",
+                ].map((stubTitle, idx) => (
+                  <div
+                    key={idx}
+                    className="border border-dashed border-slate-400 p-4 text-xs"
+                  >
+                    <div className="flex items-center justify-between border-b border-slate-300 pb-1.5 mb-2">
+                      <span className="font-bold text-[10px] uppercase tracking-wider text-slate-500">
+                        {stubTitle}
+                      </span>
+                      <span className="font-mono text-[11px]">
+                        {companyName} • Check #{doc.checkNumber} • {doc.checkDate} • Payee:{" "}
+                        <strong>{doc.payeeName}</strong>
+                      </span>
+                    </div>
+                    <table className="w-full text-xs">
+                      <thead>
+                        <tr className="text-left text-[10px] uppercase text-slate-500 border-b border-slate-200">
+                          <th className="py-1">Account / Bill Ref</th>
+                          <th className="py-1">Description / Memo</th>
+                          <th className="py-1 text-right">Amount</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {doc.stubLines.map((sl, sIdx) => (
+                          <tr key={sIdx}>
+                            <td className="py-1 font-mono font-semibold">
+                              {sl.refNumber}
+                            </td>
+                            <td className="py-1 text-slate-600">
+                              {sl.description}
+                            </td>
+                            <td className="py-1 text-right font-mono">
+                              {formatCents(sl.amountCents)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                      <tfoot>
+                        <tr className="border-t border-slate-300 font-bold">
+                          <td colSpan={2} className="py-1.5 text-right pr-3">
+                            Total Check Amount:
+                          </td>
+                          <td className="py-1.5 text-right font-mono">
+                            {formatCents(doc.amountCents)}
+                          </td>
+                        </tr>
+                      </tfoot>
+                    </table>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {doc.kind === "STATEMENT" && (
+              <div>
+                <div className="flex items-start justify-between border-b-2 border-[#1e3a5f] pb-4 mb-5">
+                  <div>
+                    <div className="text-xl font-black text-[#1e3a5f]">
+                      {companyName}
+                    </div>
+                    <div className="text-xs text-slate-500 mt-0.5">
+                      Customer Billing Statement & Account Activity
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    <div className="text-xl font-black text-[#1e3a5f]">
+                      STATEMENT
+                    </div>
+                    <div className="text-xs font-mono mt-1">
+                      Statement Date: <strong>{doc.statementDate}</strong>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between mb-6 bg-slate-50 border border-slate-300 p-3.5 text-xs">
+                  <div>
+                    <div className="text-[10px] font-bold uppercase text-slate-500">
+                      STATEMENT FOR CUSTOMER
+                    </div>
+                    <div className="text-sm font-bold text-slate-900 mt-0.5">
+                      {doc.customerName}
+                    </div>
+                    {doc.customerCompany && (
+                      <div className="text-slate-600">{doc.customerCompany}</div>
+                    )}
+                    {doc.customerAddress && (
+                      <div className="text-slate-500">{doc.customerAddress}</div>
+                    )}
+                  </div>
+                  <div className="text-right">
+                    <div className="text-[10px] font-bold uppercase text-slate-500">
+                      TOTAL AMOUNT DUE
+                    </div>
+                    <div className="text-lg font-mono font-black text-[#1e3a5f]">
+                      {formatCents(doc.totalBalanceDueCents)}
+                    </div>
+                  </div>
+                </div>
+
+                <table className="w-full border border-slate-300 text-xs">
+                  <thead>
+                    <tr className="bg-[#1e3a5f] text-white text-[11px] uppercase">
+                      <th className="py-2 px-2.5 text-left">Date</th>
+                      <th className="py-2 px-2.5 text-left">Type</th>
+                      <th className="py-2 px-2.5 text-left">Ref #</th>
+                      <th className="py-2 px-2.5 text-left">Description</th>
+                      <th className="py-2 px-2.5 text-right">Charges</th>
+                      <th className="py-2 px-2.5 text-right">Credits / Pmts</th>
+                      <th className="py-2 px-2.5 text-right">Open Balance</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200">
+                    {doc.rows.map((r, idx) => (
+                      <tr key={idx}>
+                        <td className="py-1.5 px-2.5 font-mono">{r.date}</td>
+                        <td className="py-1.5 px-2.5 font-semibold">
+                          {r.docType}
+                        </td>
+                        <td className="py-1.5 px-2.5 font-mono">
+                          {r.docNumber}
+                        </td>
+                        <td className="py-1.5 px-2.5 text-slate-600">
+                          {r.description}
+                        </td>
+                        <td className="py-1.5 px-2.5 text-right font-mono">
+                          {r.chargeCents > 0 ? formatCents(r.chargeCents) : "—"}
+                        </td>
+                        <td className="py-1.5 px-2.5 text-right font-mono text-emerald-700">
+                          {r.creditCents > 0
+                            ? `-${formatCents(r.creditCents)}`
+                            : "—"}
+                        </td>
+                        <td className="py-1.5 px-2.5 text-right font-mono font-semibold">
+                          {formatCents(r.balanceDueCents)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                  <tfoot>
+                    <tr className="bg-slate-100 font-bold border-t-2 border-slate-400">
+                      <td colSpan={6} className="py-2 px-3 text-right">
+                        Total Ending Balance Due:
+                      </td>
+                      <td className="py-2 px-2.5 text-right font-mono text-sm">
+                        {formatCents(doc.totalBalanceDueCents)}
+                      </td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

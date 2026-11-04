@@ -260,3 +260,156 @@ pub struct ArAgingReport {
     pub grand_total_cents: i64,
 }
 
+// ============================================================================
+// Phase 8: Customer Estimates, Sales Receipts & Credit Memos
+// ============================================================================
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct EstimateLine {
+    pub id: String,
+    pub estimate_id: String,
+    pub line_number: usize,
+    pub item_id: Option<String>,
+    pub item_name: String,
+    pub description: String,
+    pub quantity_hundredths: i64,
+    pub unit_price_cents: i64,
+    pub amount_cents: i64,
+    pub income_account_id: String,
+    pub class_name: Option<String>,
+    pub is_taxable: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Estimate {
+    pub id: String,
+    pub estimate_number: String,
+    pub customer_id: String,
+    pub customer_name: String,
+    pub estimate_date: String,
+    pub expiration_date: String,
+    pub status: String, // "ACTIVE", "ACCEPTED", "CONVERTED", "DECLINED"
+    pub memo: String,
+    pub customer_message: String,
+    pub subtotal_cents: i64,
+    pub tax_rate_bps: i64,
+    pub tax_cents: i64,
+    pub total_cents: i64,
+    pub converted_invoice_id: Option<String>,
+    pub converted_invoice_number: Option<String>,
+    pub created_at: String,
+    pub lines: Vec<EstimateLine>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NewEstimateInput {
+    pub estimate_number: Option<String>,
+    pub customer_id: String,
+    pub estimate_date: String,
+    pub expiration_date: String,
+    pub memo: String,
+    pub customer_message: String,
+    pub tax_rate_bps: i64,
+    pub lines: Vec<NewInvoiceLineInput>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SalesReceiptLine {
+    pub id: String,
+    pub receipt_id: String,
+    pub line_number: usize,
+    pub item_id: Option<String>,
+    pub item_name: String,
+    pub description: String,
+    pub quantity_hundredths: i64,
+    pub unit_price_cents: i64,
+    pub amount_cents: i64,
+    pub income_account_id: String,
+    pub class_name: Option<String>,
+    pub is_taxable: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SalesReceipt {
+    pub id: String,
+    pub receipt_number: String,
+    pub customer_id: String,
+    pub customer_name: String,
+    pub receipt_date: String,
+    pub payment_method: String,
+    pub reference_number: String,
+    pub deposit_to_account_id: String,
+    pub deposit_to_account_name: String,
+    pub memo: String,
+    pub subtotal_cents: i64,
+    pub tax_rate_bps: i64,
+    pub tax_cents: i64,
+    pub total_cents: i64,
+    pub journal_entry_id: String,
+    pub created_at: String,
+    pub lines: Vec<SalesReceiptLine>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NewSalesReceiptInput {
+    pub receipt_number: Option<String>,
+    pub customer_id: String,
+    pub receipt_date: String,
+    pub payment_method: String,
+    pub reference_number: String,
+    pub deposit_to_account_id: Option<String>,
+    pub memo: String,
+    pub tax_rate_bps: i64,
+    pub lines: Vec<NewInvoiceLineInput>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CreditMemoLine {
+    pub id: String,
+    pub credit_memo_id: String,
+    pub line_number: usize,
+    pub item_id: Option<String>,
+    pub item_name: String,
+    pub description: String,
+    pub quantity_hundredths: i64,
+    pub unit_price_cents: i64,
+    pub amount_cents: i64,
+    pub income_account_id: String,
+    pub class_name: Option<String>,
+    pub is_taxable: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CreditMemo {
+    pub id: String,
+    pub credit_memo_number: String,
+    pub customer_id: String,
+    pub customer_name: String,
+    pub credit_date: String,
+    pub ar_account_id: String,
+    pub memo: String,
+    pub subtotal_cents: i64,
+    pub tax_rate_bps: i64,
+    pub tax_cents: i64,
+    pub total_cents: i64,
+    pub remaining_credit_cents: i64,
+    pub status: String, // "OPEN", "APPLIED"
+    pub applied_invoice_id: Option<String>,
+    pub applied_invoice_number: Option<String>,
+    pub journal_entry_id: String,
+    pub created_at: String,
+    pub lines: Vec<CreditMemoLine>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NewCreditMemoInput {
+    pub credit_memo_number: Option<String>,
+    pub customer_id: String,
+    pub credit_date: String,
+    pub ar_account_id: Option<String>,
+    pub memo: String,
+    pub tax_rate_bps: i64,
+    pub apply_to_invoice_id: Option<String>,
+    pub lines: Vec<NewInvoiceLineInput>,
+}
+

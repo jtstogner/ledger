@@ -281,3 +281,109 @@ pub struct Vendor1099Report {
     pub reportable_vendor_count: usize,
 }
 
+// ============================================================================
+// Phase 8: Purchase Orders & Vendor Credits
+// ============================================================================
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PurchaseOrderLine {
+    pub id: String,
+    pub po_id: String,
+    pub line_number: usize,
+    pub expense_account_id: String,
+    pub item_id: Option<String>,
+    pub item_name: Option<String>,
+    pub description: String,
+    pub quantity: i64,
+    pub unit_cost_cents: i64,
+    pub amount_cents: i64,
+    pub customer_job_id: Option<String>,
+    pub customer_job_name: Option<String>,
+    pub class_name: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PurchaseOrder {
+    pub id: String,
+    pub po_number: String,
+    pub vendor_id: String,
+    pub vendor_name: String,
+    pub po_date: String,
+    pub expected_date: String,
+    pub status: String, // "OPEN", "RECEIVED", "CLOSED"
+    pub memo: String,
+    pub total_cents: i64,
+    pub converted_bill_id: Option<String>,
+    pub converted_bill_number: Option<String>,
+    pub created_at: String,
+    pub lines: Vec<PurchaseOrderLine>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NewPurchaseOrderLineInput {
+    pub expense_account_id: String,
+    pub item_id: Option<String>,
+    pub item_name: Option<String>,
+    pub description: String,
+    pub quantity: i64,
+    pub unit_cost_cents: i64,
+    pub amount_cents: i64,
+    pub customer_job_id: Option<String>,
+    pub class_name: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NewPurchaseOrderInput {
+    pub po_number: Option<String>,
+    pub vendor_id: String,
+    pub po_date: String,
+    pub expected_date: String,
+    pub memo: String,
+    pub lines: Vec<NewPurchaseOrderLineInput>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct VendorCreditLine {
+    pub id: String,
+    pub vendor_credit_id: String,
+    pub line_number: usize,
+    pub expense_account_id: String,
+    pub expense_account_code: String,
+    pub expense_account_name: String,
+    pub description: String,
+    pub amount_cents: i64,
+    pub class_name: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct VendorCredit {
+    pub id: String,
+    pub credit_number: String,
+    pub vendor_id: String,
+    pub vendor_name: String,
+    pub ref_no: String,
+    pub credit_date: String,
+    pub ap_account_id: String,
+    pub memo: String,
+    pub total_cents: i64,
+    pub remaining_credit_cents: i64,
+    pub status: String, // "OPEN", "APPLIED"
+    pub applied_bill_id: Option<String>,
+    pub applied_bill_number: Option<String>,
+    pub journal_entry_id: String,
+    pub created_at: String,
+    pub lines: Vec<VendorCreditLine>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NewVendorCreditInput {
+    pub credit_number: Option<String>,
+    pub vendor_id: String,
+    pub ref_no: String,
+    pub credit_date: String,
+    pub ap_account_id: Option<String>,
+    pub memo: String,
+    pub apply_to_bill_id: Option<String>,
+    pub lines: Vec<NewVendorBillLineInput>,
+}
+

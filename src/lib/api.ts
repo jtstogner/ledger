@@ -19,43 +19,55 @@ import {
   CompanyMetadata,
   CompanyStatusResponse,
   ConvertTimeToInvoiceInput,
+  CreditMemo,
   Customer,
   CustomerPayment,
   DirectDisbursement,
+  Estimate,
   ExecuteYearEndCloseInput,
   FinishReconciliationInput,
   FundsTransferRecord,
   GeneralLedgerReport,
+  GlobalFindResultRow,
   ImportBankFeedInput,
   InitCompanyInput,
   InventoryAdjustmentRecord,
   InventoryValuationReport,
   Invoice,
+  JobProfitabilityReport,
   JournalEntry,
   MemorizedTransaction,
   NewAccountInput,
   NewBankDepositInput,
   NewBankFeedRuleInput,
   NewCatalogItemInput,
+  NewCreditMemoInput,
   NewCustomerInput,
   NewCustomerPaymentInput,
   NewDirectDisbursementInput,
+  NewEstimateInput,
   NewFundsTransferInput,
   NewInventoryAdjustmentInput,
   NewInvoiceInput,
   NewJournalEntryInput,
   NewMemorizedTransactionInput,
+  NewPurchaseOrderInput,
+  NewSalesReceiptInput,
   NewSalesTaxCodeInput,
   NewTimeActivityInput,
   NewVendorBillInput,
   NewVendorBillPaymentInput,
+  NewVendorCreditInput,
   NewVendorInput,
   PaySalesTaxInput,
+  ProfitAndLossByClassReport,
   ProfitAndLossReport,
+  PurchaseOrder,
   QbImportCommitResult,
   QbImportPreview,
   ReconciliationWorkspace,
   ReportEngine,
+  SalesReceipt,
   SalesTaxCode,
   SalesTaxLiabilityReport,
   SalesTaxRemittanceRecord,
@@ -67,6 +79,7 @@ import {
   Vendor1099Report,
   VendorBill,
   VendorBillPayment,
+  VendorCredit,
   YearEndClosePreview,
   YearEndClosingRecord,
 } from "../types/ledger";
@@ -506,6 +519,110 @@ export const ledgerApi = {
     input: ExecuteYearEndCloseInput
   ): Promise<YearEndClosingRecord> {
     return invoke("execute_year_end_close", { input });
+  },
+
+  listEstimates(): Promise<Estimate[]> {
+    return invoke("list_estimates");
+  },
+
+  createEstimate(input: NewEstimateInput): Promise<Estimate> {
+    return invoke("create_estimate", { input });
+  },
+
+  convertEstimateToInvoice(estimateId: string): Promise<Invoice> {
+    return invoke("convert_estimate_to_invoice", { estimateId });
+  },
+
+  listSalesReceipts(): Promise<SalesReceipt[]> {
+    return invoke("list_sales_receipts");
+  },
+
+  createSalesReceipt(input: NewSalesReceiptInput): Promise<SalesReceipt> {
+    return invoke("create_sales_receipt", { input });
+  },
+
+  listCreditMemos(): Promise<CreditMemo[]> {
+    return invoke("list_credit_memos");
+  },
+
+  createCreditMemo(input: NewCreditMemoInput): Promise<CreditMemo> {
+    return invoke("create_credit_memo", { input });
+  },
+
+  applyCreditMemoToInvoice(
+    creditMemoId: string,
+    invoiceId: string
+  ): Promise<CreditMemo> {
+    return invoke("apply_credit_memo_to_invoice", { creditMemoId, invoiceId });
+  },
+
+  listPurchaseOrders(): Promise<PurchaseOrder[]> {
+    return invoke("list_purchase_orders");
+  },
+
+  createPurchaseOrder(input: NewPurchaseOrderInput): Promise<PurchaseOrder> {
+    return invoke("create_purchase_order", { input });
+  },
+
+  receivePurchaseOrderIntoBill(poId: string): Promise<VendorBill> {
+    return invoke("receive_purchase_order_into_bill", { poId });
+  },
+
+  listVendorCredits(): Promise<VendorCredit[]> {
+    return invoke("list_vendor_credits");
+  },
+
+  createVendorCredit(input: NewVendorCreditInput): Promise<VendorCredit> {
+    return invoke("create_vendor_credit", { input });
+  },
+
+  applyVendorCreditToBill(
+    vendorCreditId: string,
+    billId: string
+  ): Promise<VendorCredit> {
+    return invoke("apply_vendor_credit_to_bill", { vendorCreditId, billId });
+  },
+
+  getProfitAndLossByClass(
+    startDate: string,
+    endDate: string,
+    engine: ReportEngine
+  ): Promise<ProfitAndLossByClassReport> {
+    return invoke("get_profit_and_loss_by_class", {
+      startDate,
+      endDate,
+      engine,
+    });
+  },
+
+  getJobProfitabilityReport(
+    startDate: string,
+    endDate: string,
+    engine: ReportEngine
+  ): Promise<JobProfitabilityReport> {
+    return invoke("get_job_profitability_report", {
+      startDate,
+      endDate,
+      engine,
+    });
+  },
+
+  globalFindTransactions(params?: {
+    query?: string;
+    sourceType?: string;
+    startDate?: string;
+    endDate?: string;
+    minCents?: number | null;
+    maxCents?: number | null;
+  }): Promise<GlobalFindResultRow[]> {
+    return invoke("global_find_transactions", {
+      query: params?.query ?? null,
+      sourceType: params?.sourceType ?? null,
+      startDate: params?.startDate ?? null,
+      endDate: params?.endDate ?? null,
+      minCents: params?.minCents ?? null,
+      maxCents: params?.maxCents ?? null,
+    });
   },
 
   previewQbImport(

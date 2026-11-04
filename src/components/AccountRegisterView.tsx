@@ -6,21 +6,30 @@ import {
   RefreshCw,
   Search,
   X,
+  PlusCircle,
+  CheckCircle2,
+  FileSearch,
+  RotateCcw,
+  Ban,
 } from "lucide-react";
 import {
   AccountRegisterReport,
   AccountWithBalance,
+  RegisterEntryRow,
   formatCents,
   formatSubtypeLabel,
+  parseDollarsToCents,
 } from "../types/ledger";
 import { ledgerApi } from "../lib/api";
 import { AccountSelect } from "./ThemedSelect";
+import { QuickBooksContextMenu } from "./QuickBooksContextMenu";
 
 interface Props {
   accounts: AccountWithBalance[];
   selectedAccountId: string;
   onSelectAccount: (accountId: string) => void;
   onInspectJournalEntry: (entryId: string) => void;
+  onDataChanged?: () => void;
 }
 
 export const AccountRegisterView: React.FC<Props> = ({
@@ -28,12 +37,45 @@ export const AccountRegisterView: React.FC<Props> = ({
   selectedAccountId,
   onSelectAccount,
   onInspectJournalEntry,
+  onDataChanged,
 }) => {
   const [startDate, setStartDate] = useState("2026-01-01");
   const [endDate, setEndDate] = useState("2026-12-31");
   const [searchQuery, setSearchQuery] = useState("");
   const [report, setReport] = useState<AccountRegisterReport | null>(null);
   const [loading, setLoading] = useState(false);
+
+  // QuickBooks 2-Line Inline Checkbook Register Entry state
+  const [entryDate, setEntryDate] = useState("2026-11-04");
+  const [refNumber, setRefNumber] = useState("");
+  const [payeeOrDesc, setPayeeOrDesc] = useState("");
+  const [memoText, setMemoText] = useState("");
+  const [offsetAccountId, setOffsetAccountId] = useState("");
+  const [debitDollars, setDebitDollars] = useState("");
+  const [creditDollars, setCreditDollars] = useState("");
+  const [recording, setRecording] = useState(false);
+  const [entryError, setEntryError] = useState<string | null>(null);
+  const [entryBanner, setEntryBanner] = useState<string | null>(null);
+
+  // Right-Click Context Menu state
+  const [contextMenu, setContextMenu] = useState<{
+    x: number;
+    y: number;
+    row: RegisterEntryRow;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!offsetAccountId && accounts.length > 0) {
+      const defaultExp = accounts.find(
+        (a) =>
+          a.account.id !== selectedAccountId &&
+          (a.account.code === "6100" || a.account.account_type === "Expense")
+      );
+      const fallback = accounts.find((a) => a.account.id !== selectedAccountId);
+      if (defaultExp) setOffsetAccountId(defaultExp.account.id);
+      else if (fallback) setOffsetAccountId(fallback.account.id);
+    }
+  }, [accounts, selectedAccountId, offsetAccountId]);
 
   const filteredRows = useMemo(() => {
     if (!report) return [];
@@ -75,19 +117,97 @@ export const AccountRegisterView: React.FC<Props> = ({
   const activeAccount = report?.account.account;
 
   const handleToggleCleared = async (
-    e: React.MouseEvent,
+    e: React.MouseEvent | null,
     lineId: string,
     currentStatus?: string
   ) => {
-    e.stopPropagation();
+    if (e) e.stopPropagation();
     if (currentStatus === "RECONCILED") return;
     const nextStatus = currentStatus === "CLEARED" ? "UNCLEARED" : "CLEARED";
     await ledgerApi.setLineClearedStatus(lineId, nextStatus);
     await loadRegister();
+    onDataChanged?.();
+  };
+
+  const handleRecordInlineTransaction = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedAccountId) return;
+    setEntryError(null);
+    setEntryBanner(null);
+
+    const debitCents = debitDollars.trim()
+      ? parseDollarsToCents(debitDollars)
+      : 0;
+    const creditCents = creditDollars.trim()
+      ? parseDollarsToCents(creditDollars)
+      : 0;
+
+    if (debitCents <= 0 && creditCents <= 0) {
+      setEntryError("Enter either a Debit or Credit amount greater than $0.00.");
+      return;
+    }
+    if (debitCents > 0 && creditCents > 0) {
+      setEntryError(
+        "Enter either a Debit OR a Credit on the register line, not both."
+      );
+      return;
+    }
+    if (!offsetAccountId || offsetAccountId === selectedAccountId) {
+      setEntryError("Select a different offset/split account.");
+      return;
+    }
+
+    const fullMemo =
+      payeeOrDesc.trim() && memoText.trim()
+        ? `${payeeOrDesc.trim()} — ${memoText.trim()}`
+        : payeeOrDesc.trim() ||
+          memoText.trim() ||
+          "Direct Checkbook Register Entry";
+
+    setRecording(true);
+    try {
+      const je = await ledgerApi.createJournalEntry({
+        entry_number: refNumber.trim() || null,
+        entry_date: entryDate,
+        memo: fullMemo,
+        post_immediately: true,
+        source_type: creditCents > 0 ? "CHECK" : "DEPOSIT",
+        lines: [
+          {
+            account_id: selectedAccountId,
+            description: payeeOrDesc.trim() || fullMemo,
+            debit_cents: debitCents,
+            credit_cents: creditCents,
+          },
+          {
+            account_id: offsetAccountId,
+            description: memoText.trim() || payeeOrDesc.trim() || fullMemo,
+            debit_cents: creditCents,
+            credit_cents: debitCents,
+          },
+        ],
+      });
+      setRefNumber("");
+      setPayeeOrDesc("");
+      setMemoText("");
+      setDebitDollars("");
+      setCreditDollars("");
+      setEntryBanner(
+        `Recorded ${je.entry_number} (${formatCents(
+          Math.max(debitCents, creditCents)
+        )}) in register.`
+      );
+      await loadRegister();
+      onDataChanged?.();
+    } catch (err) {
+      setEntryError(String(err));
+    } finally {
+      setRecording(false);
+    }
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       {/* Top Account Selector & Summary Header */}
       <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
         <div className="flex flex-wrap items-center gap-4">
@@ -96,7 +216,7 @@ export const AccountRegisterView: React.FC<Props> = ({
           </div>
           <div className="min-w-80">
             <label className="block text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1">
-              Account Register
+              Account Register (Right-Click Any Line for QuickBooks Actions)
             </label>
             <AccountSelect
               accounts={accounts}
@@ -188,15 +308,21 @@ export const AccountRegisterView: React.FC<Props> = ({
               <tr className="bg-slate-950/80 border-b border-slate-800 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
                 <th className="py-3 px-4 w-28">Date</th>
                 <th className="py-3 px-4 w-28">Ref / JE #</th>
-                <th className="py-3 px-4">Memo & Line Description</th>
+                <th className="py-3 px-4">Payee, Memo &amp; Line Description</th>
                 <th className="py-3 px-4 w-56">Account / Split</th>
                 <th className="py-3 px-4 w-32 text-right">
-                  Debit (
-                  {activeAccount?.normal_balance === "Debit" ? "+" : "−"})
+                  {activeAccount?.account_subtype === "Bank"
+                    ? "Deposit / Debit (+)"
+                    : `Debit (${
+                        activeAccount?.normal_balance === "Debit" ? "+" : "−"
+                      })`}
                 </th>
                 <th className="py-3 px-4 w-32 text-right">
-                  Credit (
-                  {activeAccount?.normal_balance === "Credit" ? "+" : "−"})
+                  {activeAccount?.account_subtype === "Bank"
+                    ? "Payment / Credit (−)"
+                    : `Credit (${
+                        activeAccount?.normal_balance === "Credit" ? "+" : "−"
+                      })`}
                 </th>
                 <th
                   className="py-3 px-2 w-14 text-center"
@@ -237,6 +363,11 @@ export const AccountRegisterView: React.FC<Props> = ({
                   <tr
                     key={row.line_id}
                     onClick={() => onInspectJournalEntry(row.journal_entry_id)}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setContextMenu({ x: e.clientX, y: e.clientY, row });
+                    }}
                     className="hover:bg-slate-800/50 transition-colors cursor-pointer"
                   >
                     <td className="py-3 px-4 font-mono text-xs text-slate-300">
@@ -339,7 +470,224 @@ export const AccountRegisterView: React.FC<Props> = ({
           </table>
         </div>
       </div>
+
+      {/* QuickBooks 2-Line Inline Checkbook Register Entry Bar */}
+      <form
+        onSubmit={handleRecordInlineTransaction}
+        className="rounded-xl border-2 border-emerald-500/40 bg-slate-900/95 p-4 shadow-lg space-y-3"
+      >
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-emerald-400">
+            <PlusCircle className="w-4 h-4" />
+            QuickBooks 2-Line Checkbook Register Entry —{" "}
+            {activeAccount
+              ? `${activeAccount.code} · ${activeAccount.name}`
+              : "Selected Account"}
+          </div>
+          {entryBanner && (
+            <span className="inline-flex items-center gap-1.5 text-xs text-emerald-400 font-medium">
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              {entryBanner}
+            </span>
+          )}
+          {entryError && (
+            <span className="text-xs text-rose-400 font-medium">
+              {entryError}
+            </span>
+          )}
+        </div>
+
+        {/* Line 1: Date | Ref/Num | Payee / Description | Debit | Credit | Record */}
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-end">
+          <div className="md:col-span-2">
+            <label className="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-1">
+              Date
+            </label>
+            <input
+              type="date"
+              required
+              value={entryDate}
+              onChange={(e) => setEntryDate(e.target.value)}
+              className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs font-mono text-slate-100"
+            />
+          </div>
+
+          <div className="md:col-span-2">
+            <label className="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-1">
+              Num / Ref #
+            </label>
+            <input
+              type="text"
+              value={refNumber}
+              onChange={(e) => setRefNumber(e.target.value)}
+              placeholder="Auto (or CHK-#)"
+              className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs font-mono text-slate-100"
+            />
+          </div>
+
+          <div className="md:col-span-4">
+            <label className="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-1">
+              Payee / Line Description
+            </label>
+            <input
+              type="text"
+              value={payeeOrDesc}
+              onChange={(e) => setPayeeOrDesc(e.target.value)}
+              placeholder="Payee name or transaction description..."
+              className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-100"
+            />
+          </div>
+
+          <div className="md:col-span-2">
+            <label className="block text-[10px] font-semibold uppercase tracking-wider text-emerald-400 mb-1">
+              {activeAccount?.account_subtype === "Bank"
+                ? "Deposit / Debit ($)"
+                : "Debit ($)"}
+            </label>
+            <input
+              type="text"
+              value={debitDollars}
+              onChange={(e) => {
+                setDebitDollars(e.target.value);
+                if (e.target.value.trim()) setCreditDollars("");
+              }}
+              placeholder="0.00"
+              className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs font-mono text-right text-emerald-300"
+            />
+          </div>
+
+          <div className="md:col-span-2">
+            <label className="block text-[10px] font-semibold uppercase tracking-wider text-sky-400 mb-1">
+              {activeAccount?.account_subtype === "Bank"
+                ? "Payment / Credit ($)"
+                : "Credit ($)"}
+            </label>
+            <input
+              type="text"
+              value={creditDollars}
+              onChange={(e) => {
+                setCreditDollars(e.target.value);
+                if (e.target.value.trim()) setDebitDollars("");
+              }}
+              placeholder="0.00"
+              className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs font-mono text-right text-sky-300"
+            />
+          </div>
+        </div>
+
+        {/* Line 2: Offset Split Account | Memo | Record / Clear Buttons */}
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-end">
+          <div className="md:col-span-5">
+            <label className="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-1">
+              Offset / Split Account
+            </label>
+            <AccountSelect
+              accounts={accounts.filter(
+                (a) => a.account.id !== selectedAccountId
+              )}
+              value={offsetAccountId}
+              onChange={setOffsetAccountId}
+            />
+          </div>
+
+          <div className="md:col-span-5">
+            <label className="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-1">
+              Memo
+            </label>
+            <input
+              type="text"
+              value={memoText}
+              onChange={(e) => setMemoText(e.target.value)}
+              placeholder="Optional memo for check stub / audit trail..."
+              className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-100"
+            />
+          </div>
+
+          <div className="md:col-span-2 flex items-center gap-2">
+            <button
+              type="submit"
+              disabled={recording}
+              className="flex-1 py-1.5 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-xs cursor-pointer"
+            >
+              {recording ? "Posting..." : "Record"}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setRefNumber("");
+                setPayeeOrDesc("");
+                setMemoText("");
+                setDebitDollars("");
+                setCreditDollars("");
+                setEntryError(null);
+              }}
+              className="py-1.5 px-2.5 rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-700 text-xs text-slate-300 cursor-pointer"
+            >
+              Clear
+            </button>
+          </div>
+        </div>
+      </form>
+
+      {/* Custom QuickBooks Right-Click Context Menu */}
+      {contextMenu && (
+        <QuickBooksContextMenu
+          x={contextMenu.x}
+          y={contextMenu.y}
+          title={`${contextMenu.row.entry_number} · ${contextMenu.row.entry_date}`}
+          onClose={() => setContextMenu(null)}
+          items={[
+            {
+              label: "Inspect / Edit Journal Entry",
+              shortcut: "Enter",
+              icon: <FileSearch className="w-3.5 h-3.5 text-indigo-500" />,
+              onClick: () =>
+                onInspectJournalEntry(contextMenu.row.journal_entry_id),
+            },
+            {
+              label:
+                contextMenu.row.cleared_status === "CLEARED"
+                  ? "Mark Uncleared (·)"
+                  : "Mark Cleared (*)",
+              disabled: contextMenu.row.cleared_status === "RECONCILED",
+              icon: <CheckCircle2 className="w-3.5 h-3.5 text-amber-500" />,
+              onClick: () => {
+                void handleToggleCleared(
+                  null,
+                  contextMenu.row.line_id,
+                  contextMenu.row.cleared_status
+                );
+              },
+            },
+            {
+              label: "Create Reversing Entry",
+              dividerBefore: true,
+              icon: <RotateCcw className="w-3.5 h-3.5 text-sky-500" />,
+              onClick: async () => {
+                await ledgerApi.reverseJournalEntry(
+                  contextMenu.row.journal_entry_id,
+                  contextMenu.row.entry_date
+                );
+                await loadRegister();
+                onDataChanged?.();
+              },
+            },
+            {
+              label: "Void Transaction",
+              danger: true,
+              icon: <Ban className="w-3.5 h-3.5" />,
+              onClick: async () => {
+                await ledgerApi.voidJournalEntry(
+                  contextMenu.row.journal_entry_id,
+                  "Voided via Account Register right-click menu"
+                );
+                await loadRegister();
+                onDataChanged?.();
+              },
+            },
+          ]}
+        />
+      )}
     </div>
   );
 };
-

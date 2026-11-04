@@ -175,7 +175,7 @@ impl LedgerStorage {
         }
     }
 
-    fn resolve_or_create_system_account(
+    pub(crate) fn resolve_or_create_system_account(
         &mut self,
         preferred_code: &str,
         fallback_name: &str,

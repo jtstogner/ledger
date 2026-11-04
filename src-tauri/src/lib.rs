@@ -2,18 +2,21 @@ use ledger_core::{
     AcceptBankFeedItemInput, AccountRegisterReport, AccountWithBalance, AccountingBasis,
     AccountingClass, ApAgingReport, ArAgingReport, BalanceSheetReport, BankDeposit, BankFeedItem,
     BankFeedRule, BankReconciliationRecord, CashFlowReport, CatalogItem, ChartTemplate,
-    CompanyMetadata, ConvertTimeToInvoiceInput, Customer, CustomerPayment, DirectDisbursement,
-    EntryStatus, ExecuteYearEndCloseInput, FinishReconciliationInput, FundsTransferRecord,
-    GeneralLedgerReport, ImportBankFeedInput, InventoryAdjustmentRecord, InventoryValuationReport,
-    Invoice, JournalEntry, MemorizedTransaction, NewAccountInput, NewBankDepositInput,
-    NewBankFeedRuleInput, NewCatalogItemInput, NewCustomerInput, NewCustomerPaymentInput,
-    NewDirectDisbursementInput, NewFundsTransferInput, NewInventoryAdjustmentInput,
-    NewInvoiceInput, NewJournalEntryInput, NewMemorizedTransactionInput, NewSalesTaxCodeInput,
-    NewTimeActivityInput, NewVendorBillInput, NewVendorBillPaymentInput, NewVendorInput,
-    PaySalesTaxInput, ProfitAndLossReport, ReconciliationWorkspace, ReportEngine, SalesTaxCode,
-    SalesTaxLiabilityReport, SalesTaxRemittanceRecord, TimeActivityEntry, TrialBalanceReport,
-    UpdateAccountInput, Vendor, Vendor1099Report, VendorBill, VendorBillPayment,
-    YearEndClosePreview, YearEndClosingRecord,
+    CompanyMetadata, ConvertTimeToInvoiceInput, CreditMemo, Customer, CustomerPayment,
+    DirectDisbursement, EntryStatus, Estimate, ExecuteYearEndCloseInput,
+    FinishReconciliationInput, FundsTransferRecord, GeneralLedgerReport, GlobalFindResultRow,
+    ImportBankFeedInput, InventoryAdjustmentRecord, InventoryValuationReport, Invoice,
+    JobProfitabilityReport, JournalEntry, MemorizedTransaction, NewAccountInput,
+    NewBankDepositInput, NewBankFeedRuleInput, NewCatalogItemInput, NewCreditMemoInput,
+    NewCustomerInput, NewCustomerPaymentInput, NewDirectDisbursementInput, NewEstimateInput,
+    NewFundsTransferInput, NewInventoryAdjustmentInput, NewInvoiceInput, NewJournalEntryInput,
+    NewMemorizedTransactionInput, NewPurchaseOrderInput, NewSalesReceiptInput,
+    NewSalesTaxCodeInput, NewTimeActivityInput, NewVendorBillInput, NewVendorBillPaymentInput,
+    NewVendorCreditInput, NewVendorInput, PaySalesTaxInput, ProfitAndLossByClassReport,
+    ProfitAndLossReport, PurchaseOrder, ReconciliationWorkspace, ReportEngine, SalesReceipt,
+    SalesTaxCode, SalesTaxLiabilityReport, SalesTaxRemittanceRecord, TimeActivityEntry,
+    TrialBalanceReport, UpdateAccountInput, Vendor, Vendor1099Report, VendorBill,
+    VendorBillPayment, VendorCredit, YearEndClosePreview, YearEndClosingRecord,
 };
 use ledger_storage::{
     AuditLogEntry, InitCompanyInput, LedgerStorage, QbImportCommitResult, QbImportPreview,
@@ -192,6 +195,7 @@ fn ensure_default_company(storage: &mut LedgerStorage) -> Result<CompanyMetadata
         {
             let _ = storage.seed_sample_operations_data();
         }
+        let _ = storage.ensure_phase8_sample_data_seeded();
         return Ok(meta);
     }
 
@@ -1459,6 +1463,230 @@ fn execute_year_end_close(
 }
 
 #[tauri::command]
+fn list_estimates(state: State<'_, AppState>) -> Result<Vec<Estimate>, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage.list_estimates().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn create_estimate(
+    state: State<'_, AppState>,
+    input: NewEstimateInput,
+) -> Result<Estimate, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage.create_estimate(input).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn convert_estimate_to_invoice(
+    state: State<'_, AppState>,
+    estimate_id: String,
+) -> Result<Invoice, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .convert_estimate_to_invoice(&estimate_id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_sales_receipts(state: State<'_, AppState>) -> Result<Vec<SalesReceipt>, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage.list_sales_receipts().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn create_sales_receipt(
+    state: State<'_, AppState>,
+    input: NewSalesReceiptInput,
+) -> Result<SalesReceipt, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .create_sales_receipt(input)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_credit_memos(state: State<'_, AppState>) -> Result<Vec<CreditMemo>, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage.list_credit_memos().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn create_credit_memo(
+    state: State<'_, AppState>,
+    input: NewCreditMemoInput,
+) -> Result<CreditMemo, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .create_credit_memo(input)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn apply_credit_memo_to_invoice(
+    state: State<'_, AppState>,
+    credit_memo_id: String,
+    invoice_id: String,
+) -> Result<CreditMemo, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .apply_credit_memo_to_invoice(&credit_memo_id, &invoice_id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_purchase_orders(state: State<'_, AppState>) -> Result<Vec<PurchaseOrder>, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage.list_purchase_orders().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn create_purchase_order(
+    state: State<'_, AppState>,
+    input: NewPurchaseOrderInput,
+) -> Result<PurchaseOrder, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .create_purchase_order(input)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn receive_purchase_order_into_bill(
+    state: State<'_, AppState>,
+    po_id: String,
+) -> Result<VendorBill, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .receive_purchase_order_into_bill(&po_id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_vendor_credits(state: State<'_, AppState>) -> Result<Vec<VendorCredit>, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage.list_vendor_credits().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn create_vendor_credit(
+    state: State<'_, AppState>,
+    input: NewVendorCreditInput,
+) -> Result<VendorCredit, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .create_vendor_credit(input)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn apply_vendor_credit_to_bill(
+    state: State<'_, AppState>,
+    vendor_credit_id: String,
+    bill_id: String,
+) -> Result<VendorCredit, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .apply_vendor_credit_to_bill(&vendor_credit_id, &bill_id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_profit_and_loss_by_class(
+    state: State<'_, AppState>,
+    start_date: String,
+    end_date: String,
+    engine: String,
+) -> Result<ProfitAndLossByClassReport, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    let parsed_engine = ReportEngine::from_str(&engine).map_err(|e| e.to_string())?;
+    storage
+        .get_profit_and_loss_by_class(&start_date, &end_date, parsed_engine)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_job_profitability_report(
+    state: State<'_, AppState>,
+    start_date: String,
+    end_date: String,
+    engine: String,
+) -> Result<JobProfitabilityReport, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    let parsed_engine = ReportEngine::from_str(&engine).map_err(|e| e.to_string())?;
+    storage
+        .get_job_profitability_report(&start_date, &end_date, parsed_engine)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn global_find_transactions(
+    state: State<'_, AppState>,
+    query: Option<String>,
+    source_type: Option<String>,
+    start_date: Option<String>,
+    end_date: Option<String>,
+    min_cents: Option<i64>,
+    max_cents: Option<i64>,
+) -> Result<Vec<GlobalFindResultRow>, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .global_find_transactions(query, source_type, start_date, end_date, min_cents, max_cents)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn get_os_theme(window: tauri::Window) -> String {
     #[cfg(target_os = "linux")]
     {
@@ -1593,6 +1821,23 @@ pub fn run() {
             convert_time_entries_to_invoice,
             preview_year_end_close,
             execute_year_end_close,
+            list_estimates,
+            create_estimate,
+            convert_estimate_to_invoice,
+            list_sales_receipts,
+            create_sales_receipt,
+            list_credit_memos,
+            create_credit_memo,
+            apply_credit_memo_to_invoice,
+            list_purchase_orders,
+            create_purchase_order,
+            receive_purchase_order_into_bill,
+            list_vendor_credits,
+            create_vendor_credit,
+            apply_vendor_credit_to_bill,
+            get_profit_and_loss_by_class,
+            get_job_profitability_report,
+            global_find_transactions,
             preview_qb_import,
             commit_qb_import,
             export_company_iif,

@@ -52,6 +52,7 @@ export interface QuickBooksMenuActionProps {
     tab:
       | "HOME"
       | "COA"
+      | "ITEMS"
       | "CUSTOMERS"
       | "VENDORS_AP"
       | "BANKING"
@@ -74,6 +75,7 @@ export interface QuickBooksMenuActionProps {
   onSelectWindow: (win: NavSection) => void;
   onCloseAllWindows: () => void;
   onOpenSettingsTab: (tab: SettingsTab) => void;
+  onOpenGlobalFind?: () => void;
   onSeedSampleData: () => Promise<void>;
   onSwitchCompany: () => void;
 }
@@ -104,6 +106,7 @@ export const QuickBooksMenuBar: React.FC<QuickBooksMenuActionProps> = ({
   onSelectWindow,
   onCloseAllWindows,
   onOpenSettingsTab,
+  onOpenGlobalFind,
   onSeedSampleData,
   onSwitchCompany,
 }) => {
@@ -183,6 +186,12 @@ export const QuickBooksMenuBar: React.FC<QuickBooksMenuActionProps> = ({
       label: "Edit",
       items: [
         {
+          label: "Find... (Multi-Criteria Transaction Search)",
+          shortcut: "Ctrl+F",
+          onClick: onOpenGlobalFind,
+        },
+        { divider: true },
+        {
           label: "Use Register",
           shortcut: "Ctrl+R",
           onClick: () => onNavigate("REGISTER"),
@@ -194,7 +203,7 @@ export const QuickBooksMenuBar: React.FC<QuickBooksMenuActionProps> = ({
         },
         { divider: true },
         {
-          label: "Find / Audit Trail Log...",
+          label: "Audit Trail Log...",
           onClick: () => onOpenSettingsTab("AUDIT"),
         },
         {
@@ -248,9 +257,8 @@ export const QuickBooksMenuBar: React.FC<QuickBooksMenuActionProps> = ({
           onClick: () => onNavigate("COA"),
         },
         {
-          label: "Item List (Inventory & Services)",
-          onClick: () =>
-            onNavigate("COMPANY_OPS", { opsSubTab: "INVENTORY" }),
+          label: "Item List (Services, Non-Inventory & Inventory Parts)",
+          onClick: () => onNavigate("ITEMS"),
         },
         {
           label: "Memorized Transaction List",
@@ -317,13 +325,26 @@ export const QuickBooksMenuBar: React.FC<QuickBooksMenuActionProps> = ({
         },
         { divider: true },
         {
+          label: "Create Estimates (Proposals / Quotes)",
+          onClick: () => onNavigate("CUSTOMERS", { arSubTab: "ESTIMATES" }),
+        },
+        {
           label: "Create Invoices",
           shortcut: "Ctrl+I",
           onClick: () => onNavigate("CUSTOMERS", { arSubTab: "INVOICES" }),
         },
         {
+          label: "Enter Sales Receipts",
+          onClick: () =>
+            onNavigate("CUSTOMERS", { arSubTab: "SALES_RECEIPTS" }),
+        },
+        {
           label: "Receive Payments",
           onClick: () => onNavigate("CUSTOMERS", { arSubTab: "PAYMENTS" }),
+        },
+        {
+          label: "Create Credit Memos/Refunds",
+          onClick: () => onNavigate("CUSTOMERS", { arSubTab: "CREDIT_MEMOS" }),
         },
         {
           label: "Record Deposits (Make Deposits)",
@@ -331,7 +352,7 @@ export const QuickBooksMenuBar: React.FC<QuickBooksMenuActionProps> = ({
         },
         { divider: true },
         {
-          label: "Enter Time → Single Activity / Billable Hours",
+          label: "Enter Time → Weekly Timesheet / Single Activity",
           onClick: () =>
             onNavigate("COMPANY_OPS", { opsSubTab: "TIME_TRACKING" }),
         },
@@ -347,6 +368,11 @@ export const QuickBooksMenuBar: React.FC<QuickBooksMenuActionProps> = ({
         },
         { divider: true },
         {
+          label: "Create Purchase Orders",
+          onClick: () =>
+            onNavigate("VENDORS_AP", { apSubTab: "PURCHASE_ORDERS" }),
+        },
+        {
           label: "Enter Bills",
           onClick: () => onNavigate("VENDORS_AP", { apSubTab: "BILLS" }),
         },
@@ -354,8 +380,17 @@ export const QuickBooksMenuBar: React.FC<QuickBooksMenuActionProps> = ({
           label: "Pay Bills",
           onClick: () => onNavigate("VENDORS_AP", { apSubTab: "PAY_BILLS" }),
         },
+        {
+          label: "Enter Vendor Credits",
+          onClick: () =>
+            onNavigate("VENDORS_AP", { apSubTab: "VENDOR_CREDITS" }),
+        },
         { divider: true },
         { header: "Inventory Activities" },
+        {
+          label: "Item List (Items & Services)",
+          onClick: () => onNavigate("ITEMS"),
+        },
         {
           label: "Inventory Valuation & Stock on Hand",
           onClick: () =>
@@ -460,16 +495,28 @@ export const QuickBooksMenuBar: React.FC<QuickBooksMenuActionProps> = ({
       items: [
         { header: "Company & Financial" },
         {
-          label: "Profit & Loss Standard",
+          label: "Profit & Loss Standard (with YoY Comparison)",
           onClick: () => onNavigate("REPORTS", { reportSubTab: "PNL" }),
         },
         {
-          label: "Balance Sheet Standard",
+          label: "Profit & Loss by Class",
+          onClick: () =>
+            onNavigate("REPORTS", { reportSubTab: "PNL_CLASS" }),
+        },
+        {
+          label: "Balance Sheet Standard (with YoY Comparison)",
           onClick: () => onNavigate("REPORTS", { reportSubTab: "BS" }),
         },
         {
           label: "Statement of Cash Flows",
           onClick: () => onNavigate("REPORTS", { reportSubTab: "CF" }),
+        },
+        { divider: true },
+        { header: "Jobs, Time & Mileage" },
+        {
+          label: "Job Profitability Summary",
+          onClick: () =>
+            onNavigate("REPORTS", { reportSubTab: "JOB_PROFITABILITY" }),
         },
         { divider: true },
         { header: "Customers & Vendors" },

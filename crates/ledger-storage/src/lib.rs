@@ -1,6 +1,7 @@
 pub mod ap_repo;
 pub mod ar_repo;
 pub mod banking_repo;
+pub mod commercial_repo;
 pub mod entities_repo;
 pub mod operations_repo;
 pub mod qbb_crypto;
@@ -221,6 +222,26 @@ impl LedgerStorage {
                 .map_err(|e| LedgerError::Storage(e.to_string()))?;
 
             tx.execute("DELETE FROM year_end_closings", [])
+                .map_err(|e| LedgerError::Storage(e.to_string()))?;
+            tx.execute("DELETE FROM vendor_credit_lines", [])
+                .map_err(|e| LedgerError::Storage(e.to_string()))?;
+            tx.execute("DELETE FROM vendor_credits", [])
+                .map_err(|e| LedgerError::Storage(e.to_string()))?;
+            tx.execute("DELETE FROM purchase_order_lines", [])
+                .map_err(|e| LedgerError::Storage(e.to_string()))?;
+            tx.execute("DELETE FROM purchase_orders", [])
+                .map_err(|e| LedgerError::Storage(e.to_string()))?;
+            tx.execute("DELETE FROM credit_memo_lines", [])
+                .map_err(|e| LedgerError::Storage(e.to_string()))?;
+            tx.execute("DELETE FROM credit_memos", [])
+                .map_err(|e| LedgerError::Storage(e.to_string()))?;
+            tx.execute("DELETE FROM sales_receipt_lines", [])
+                .map_err(|e| LedgerError::Storage(e.to_string()))?;
+            tx.execute("DELETE FROM sales_receipts", [])
+                .map_err(|e| LedgerError::Storage(e.to_string()))?;
+            tx.execute("DELETE FROM estimate_lines", [])
+                .map_err(|e| LedgerError::Storage(e.to_string()))?;
+            tx.execute("DELETE FROM estimates", [])
                 .map_err(|e| LedgerError::Storage(e.to_string()))?;
             tx.execute("DELETE FROM time_entries", [])
                 .map_err(|e| LedgerError::Storage(e.to_string()))?;
@@ -840,6 +861,7 @@ impl LedgerStorage {
 
         self.seed_sample_banking_data()?;
         self.seed_sample_operations_data()?;
+        self.seed_sample_commercial_data()?;
 
         Ok(())
     }

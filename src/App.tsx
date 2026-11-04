@@ -47,6 +47,8 @@ import { ReportSubTab, ReportsView } from "./components/ReportsView";
 import { QuickBooksImportView } from "./components/QuickBooksImportView";
 import { QuickBooksMenuBar } from "./components/QuickBooksMenuBar";
 import { CompanySplashScreen } from "./components/CompanySplashScreen";
+import { ItemsCenterView } from "./components/ItemsCenterView";
+import { GlobalFindModal } from "./components/GlobalFindModal";
 import {
   CompanySettingsModal,
   SettingsTab,
@@ -59,6 +61,7 @@ export type NavSection =
   | "BANKING"
   | "COMPANY_OPS"
   | "CHART_OF_ACCOUNTS"
+  | "ITEMS_LIST"
   | "JOURNAL_ENTRIES"
   | "ACCOUNT_REGISTER"
   | "REPORTS"
@@ -73,11 +76,11 @@ const NAV_METADATA: Record<
     shortLabel: "Home",
   },
   CUSTOMERS_AR: {
-    title: "Customers & Receivables Center (Invoicing, Payments, Deposits)",
+    title: "Customers & Receivables Center (Estimates, Invoicing, Payments, Deposits)",
     shortLabel: "Customers & A/R",
   },
   VENDORS_AP: {
-    title: "Vendors & Payables Center (Bills, Pay Bills, Write Checks, 1099s)",
+    title: "Vendors & Payables Center (POs, Bills, Pay Bills, Write Checks, 1099s)",
     shortLabel: "Vendors & A/P",
   },
   BANKING: {
@@ -92,6 +95,10 @@ const NAV_METADATA: Record<
   CHART_OF_ACCOUNTS: {
     title: "Chart of Accounts",
     shortLabel: "Chart of Accounts",
+  },
+  ITEMS_LIST: {
+    title: "Items & Services List (Services, Non-Inventory & Inventory Parts)",
+    shortLabel: "Items & Services",
   },
   JOURNAL_ENTRIES: {
     title: "General Journal Entries (Double-Entry Ledger)",
@@ -150,6 +157,7 @@ export const App: React.FC = () => {
   >("SHORTCUTS");
   const [sidebarBalanceSearch, setSidebarBalanceSearch] = useState("");
   const [splashOpen, setSplashOpen] = useState(true);
+  const [globalFindOpen, setGlobalFindOpen] = useState(false);
   const [loading, setLoading] = useState(true);
 
   const openSettingsTab = useCallback((tab: SettingsTab) => {
@@ -215,6 +223,7 @@ export const App: React.FC = () => {
       tab:
         | "HOME"
         | "COA"
+        | "ITEMS"
         | "CUSTOMERS"
         | "VENDORS_AP"
         | "BANKING"
@@ -259,6 +268,7 @@ export const App: React.FC = () => {
       const map: Record<Exclude<typeof tab, "QB_IMPORT">, NavSection> = {
         HOME: "HOME",
         COA: "CHART_OF_ACCOUNTS",
+        ITEMS: "ITEMS_LIST",
         CUSTOMERS: "CUSTOMERS_AR",
         VENDORS_AP: "VENDORS_AP",
         BANKING: "BANKING",
@@ -272,9 +282,14 @@ export const App: React.FC = () => {
     [openNavWindow, openSettingsTab]
   );
 
-  // Global QuickBooks Desktop Keyboard Shortcuts (Ctrl+I, Ctrl+W, Ctrl+A, Ctrl+J, Ctrl+T, Ctrl+R, Ctrl+G, Ctrl+O)
+  // Global QuickBooks Desktop Keyboard Shortcuts (Ctrl+F, Ctrl+I, Ctrl+W, Ctrl+A, Ctrl+J, Ctrl+T, Ctrl+R, Ctrl+G, Ctrl+O)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        setGlobalFindOpen(true);
+        return;
+      }
       const target = e.target as HTMLElement | null;
       const isEditable =
         target &&
@@ -424,6 +439,7 @@ export const App: React.FC = () => {
           setActiveNav("HOME");
         }}
         onOpenSettingsTab={openSettingsTab}
+        onOpenGlobalFind={() => setGlobalFindOpen(true)}
         onSeedSampleData={handleSeedSamples}
         onSwitchCompany={() => setSplashOpen(true)}
       />
@@ -1017,6 +1033,13 @@ export const App: React.FC = () => {
                 />
               )}
 
+              {activeNav === "ITEMS_LIST" && (
+                <ItemsCenterView
+                  accounts={accounts}
+                  onDataChanged={refreshAll}
+                />
+              )}
+
               {activeNav === "CHART_OF_ACCOUNTS" && (
                 <ChartOfAccountsView
                   accounts={accounts}
@@ -1046,6 +1069,7 @@ export const App: React.FC = () => {
                   selectedAccountId={selectedRegisterAccountId}
                   onSelectAccount={setSelectedRegisterAccountId}
                   onInspectJournalEntry={handleInspectJournalEntry}
+                  onDataChanged={refreshAll}
                 />
               )}
 
@@ -1083,6 +1107,13 @@ export const App: React.FC = () => {
           onNavigateAfterImport={(t) => handleWorkflowNavigate(t)}
         />
       )}
+
+      <GlobalFindModal
+        isOpen={globalFindOpen}
+        onClose={() => setGlobalFindOpen(false)}
+        onInspectJournalEntry={handleInspectJournalEntry}
+        onOpenAccountRegister={handleOpenRegister}
+      />
     </div>
   );
 };

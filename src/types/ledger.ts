@@ -1377,3 +1377,309 @@ export interface ExecuteYearEndCloseInput {
   memo: string;
 }
 
+// ============================================================================
+// Phase 8–11: Estimates, Sales Receipts, Credit Memos, POs, Vendor Credits,
+//             P&L by Class, Job Profitability & Global Find
+// ============================================================================
+
+export interface EstimateLine {
+  id: string;
+  estimate_id: string;
+  line_number: number;
+  item_id: string | null;
+  item_name: string;
+  description: string;
+  quantity_hundredths: number;
+  unit_price_cents: number;
+  amount_cents: number;
+  income_account_id: string;
+  class_name: string | null;
+  is_taxable: boolean;
+}
+
+export interface Estimate {
+  id: string;
+  estimate_number: string;
+  customer_id: string;
+  customer_name: string;
+  estimate_date: string;
+  expiration_date: string;
+  status: string; // "ACTIVE" | "ACCEPTED" | "CONVERTED" | "DECLINED"
+  memo: string;
+  customer_message: string;
+  subtotal_cents: number;
+  tax_rate_bps: number;
+  tax_cents: number;
+  total_cents: number;
+  converted_invoice_id: string | null;
+  converted_invoice_number: string | null;
+  created_at: string;
+  lines: EstimateLine[];
+}
+
+export interface NewEstimateInput {
+  estimate_number: string | null;
+  customer_id: string;
+  estimate_date: string;
+  expiration_date: string;
+  memo: string;
+  customer_message: string;
+  tax_rate_bps: number;
+  lines: NewInvoiceLineInput[];
+}
+
+export interface SalesReceiptLine {
+  id: string;
+  receipt_id: string;
+  line_number: number;
+  item_id: string | null;
+  item_name: string;
+  description: string;
+  quantity_hundredths: number;
+  unit_price_cents: number;
+  amount_cents: number;
+  income_account_id: string;
+  class_name: string | null;
+  is_taxable: boolean;
+}
+
+export interface SalesReceipt {
+  id: string;
+  receipt_number: string;
+  customer_id: string;
+  customer_name: string;
+  receipt_date: string;
+  payment_method: string;
+  reference_number: string;
+  deposit_to_account_id: string;
+  deposit_to_account_name: string;
+  memo: string;
+  subtotal_cents: number;
+  tax_rate_bps: number;
+  tax_cents: number;
+  total_cents: number;
+  journal_entry_id: string;
+  created_at: string;
+  lines: SalesReceiptLine[];
+}
+
+export interface NewSalesReceiptInput {
+  receipt_number: string | null;
+  customer_id: string;
+  receipt_date: string;
+  payment_method: string;
+  reference_number: string;
+  deposit_to_account_id: string | null;
+  memo: string;
+  tax_rate_bps: number;
+  lines: NewInvoiceLineInput[];
+}
+
+export interface CreditMemoLine {
+  id: string;
+  credit_memo_id: string;
+  line_number: number;
+  item_id: string | null;
+  item_name: string;
+  description: string;
+  quantity_hundredths: number;
+  unit_price_cents: number;
+  amount_cents: number;
+  income_account_id: string;
+  class_name: string | null;
+  is_taxable: boolean;
+}
+
+export interface CreditMemo {
+  id: string;
+  credit_memo_number: string;
+  customer_id: string;
+  customer_name: string;
+  credit_date: string;
+  ar_account_id: string;
+  memo: string;
+  subtotal_cents: number;
+  tax_rate_bps: number;
+  tax_cents: number;
+  total_cents: number;
+  remaining_credit_cents: number;
+  status: string; // "OPEN" | "APPLIED"
+  applied_invoice_id: string | null;
+  applied_invoice_number: string | null;
+  journal_entry_id: string;
+  created_at: string;
+  lines: CreditMemoLine[];
+}
+
+export interface NewCreditMemoInput {
+  credit_memo_number: string | null;
+  customer_id: string;
+  credit_date: string;
+  ar_account_id: string | null;
+  memo: string;
+  tax_rate_bps: number;
+  apply_to_invoice_id: string | null;
+  lines: NewInvoiceLineInput[];
+}
+
+export interface PurchaseOrderLine {
+  id: string;
+  po_id: string;
+  line_number: number;
+  expense_account_id: string;
+  item_id: string | null;
+  item_name: string | null;
+  description: string;
+  quantity: number;
+  unit_cost_cents: number;
+  amount_cents: number;
+  customer_job_id: string | null;
+  customer_job_name: string | null;
+  class_name: string | null;
+}
+
+export interface PurchaseOrder {
+  id: string;
+  po_number: string;
+  vendor_id: string;
+  vendor_name: string;
+  po_date: string;
+  expected_date: string;
+  status: string; // "OPEN" | "RECEIVED" | "CLOSED"
+  memo: string;
+  total_cents: number;
+  converted_bill_id: string | null;
+  converted_bill_number: string | null;
+  created_at: string;
+  lines: PurchaseOrderLine[];
+}
+
+export interface NewPurchaseOrderLineInput {
+  expense_account_id: string;
+  item_id: string | null;
+  item_name: string | null;
+  description: string;
+  quantity: number;
+  unit_cost_cents: number;
+  amount_cents: number;
+  customer_job_id: string | null;
+  class_name: string | null;
+}
+
+export interface NewPurchaseOrderInput {
+  po_number: string | null;
+  vendor_id: string;
+  po_date: string;
+  expected_date: string;
+  memo: string;
+  lines: NewPurchaseOrderLineInput[];
+}
+
+export interface VendorCreditLine {
+  id: string;
+  vendor_credit_id: string;
+  line_number: number;
+  expense_account_id: string;
+  expense_account_code: string;
+  expense_account_name: string;
+  description: string;
+  amount_cents: number;
+  class_name: string | null;
+}
+
+export interface VendorCredit {
+  id: string;
+  credit_number: string;
+  vendor_id: string;
+  vendor_name: string;
+  ref_no: string;
+  credit_date: string;
+  ap_account_id: string;
+  memo: string;
+  total_cents: number;
+  remaining_credit_cents: number;
+  status: string; // "OPEN" | "APPLIED"
+  applied_bill_id: string | null;
+  applied_bill_number: string | null;
+  journal_entry_id: string;
+  created_at: string;
+  lines: VendorCreditLine[];
+}
+
+export interface NewVendorCreditInput {
+  credit_number: string | null;
+  vendor_id: string;
+  ref_no: string;
+  credit_date: string;
+  ap_account_id: string | null;
+  memo: string;
+  apply_to_bill_id: string | null;
+  lines: NewVendorBillLineInput[];
+}
+
+export interface PnlByClassAccountRow {
+  account_id: string;
+  account_code: string;
+  account_name: string;
+  account_type: AccountType;
+  account_subtype: AccountSubtype;
+  class_amounts_cents: number[];
+  unclassified_cents: number;
+  total_cents: number;
+}
+
+export interface ProfitAndLossByClassReport {
+  engine: ReportEngine;
+  start_date: string;
+  end_date: string;
+  execution_time_us: number;
+  class_names: string[];
+  income_rows: PnlByClassAccountRow[];
+  expense_rows: PnlByClassAccountRow[];
+  class_income_totals_cents: number[];
+  unclassified_income_cents: number;
+  total_income_cents: number;
+  class_expense_totals_cents: number[];
+  unclassified_expense_cents: number;
+  total_expense_cents: number;
+  class_net_income_cents: number[];
+  unclassified_net_income_cents: number;
+  total_net_income_cents: number;
+}
+
+export interface JobProfitabilityRow {
+  customer_id: string;
+  customer_name: string;
+  company_name: string;
+  billed_revenue_cents: number;
+  direct_cost_cents: number;
+  billable_time_cents: number;
+  gross_profit_cents: number;
+  margin_bps: number;
+}
+
+export interface JobProfitabilityReport {
+  engine: ReportEngine;
+  start_date: string;
+  end_date: string;
+  execution_time_us: number;
+  rows: JobProfitabilityRow[];
+  total_revenue_cents: number;
+  total_cost_cents: number;
+  total_profit_cents: number;
+}
+
+export interface GlobalFindResultRow {
+  journal_entry_id: string;
+  entry_number: string;
+  entry_date: string;
+  source_type: string;
+  payee_or_entity: string;
+  account_id: string;
+  account_code: string;
+  account_name: string;
+  memo: string;
+  amount_cents: number;
+  cleared_status: string;
+}
+

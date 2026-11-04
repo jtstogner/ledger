@@ -145,6 +145,19 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
   const [convDueDate, setConvDueDate] = useState<string>("2026-12-15");
   const [convArAcctId, setConvArAcctId] = useState<string>("");
   const [convIncomeAcctId, setConvIncomeAcctId] = useState<string>("");
+  const [timesheetMode, setTimesheetMode] = useState<"SINGLE" | "WEEKLY">(
+    "WEEKLY"
+  );
+  const [weekStartMonday, setWeekStartMonday] = useState<string>("2026-11-02");
+  const [weeklyDaysHours, setWeeklyDaysHours] = useState<string[]>([
+    "4.0",
+    "3.5",
+    "5.0",
+    "4.0",
+    "3.5",
+    "0",
+    "0",
+  ]);
 
   // 5. Year-End Closing state
   const [fyEndDate, setFyEndDate] = useState<string>("2026-12-31");
@@ -511,6 +524,59 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
         `Recorded ${(entry.duration_minutes / 60).toFixed(2)} hrs for ${
           entry.customer_name
         } (${formatCents(entry.billable_amount_cents)}).`
+      );
+      await loadAllPhase6Data();
+    } catch (err: any) {
+      setBannerError(String(err));
+    }
+  };
+
+  const handleSaveWeeklyTimesheet = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBannerError(null);
+    setBannerSuccess(null);
+    const hourlyRateCents = parseDollarsToCents(timeRateStr);
+    const baseDate = new Date(`${weekStartMonday}T00:00:00Z`);
+    if (Number.isNaN(baseDate.getTime())) {
+      setBannerError("Please enter a valid Week Starting Monday date.");
+      return;
+    }
+
+    const dayLabels = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+    let createdCount = 0;
+    let totalMinutes = 0;
+
+    try {
+      for (let i = 0; i < 7; i++) {
+        const hrs = parseFloat(weeklyDaysHours[i] || "0");
+        if (Number.isNaN(hrs) || hrs <= 0) continue;
+        const d = new Date(baseDate.getTime());
+        d.setUTCDate(d.getUTCDate() + i);
+        const isoDate = d.toISOString().slice(0, 10);
+        const mins = Math.round(hrs * 60);
+        await ledgerApi.createTimeEntry({
+          activity_date: isoDate,
+          worker_name: timeWorker,
+          customer_id: timeCustomerId,
+          service_item_id: timeServiceItemId || null,
+          description: `${timeDesc} (${dayLabels[i]} ${isoDate})`,
+          duration_minutes: mins,
+          hourly_rate_cents: hourlyRateCents,
+          is_billable: timeBillable,
+        });
+        createdCount++;
+        totalMinutes += mins;
+      }
+
+      if (createdCount === 0) {
+        setBannerError(
+          "Please enter positive hours in at least one day of the Mon–Sun weekly timesheet grid."
+        );
+        return;
+      }
+
+      setBannerSuccess(
+        `Saved Weekly Timesheet (${createdCount} day entries · ${(totalMinutes / 60).toFixed(2)} total hrs) for ${timeWorker}.`
       );
       await loadAllPhase6Data();
     } catch (err: any) {
@@ -1937,29 +2003,69 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
               </div>
             </div>
 
-            {/* Right 4 Columns: Enter Single Time Activity */}
+            {/* Right 4 Columns: Weekly Timesheet Grid (Mon–Sun) OR Single Time Activity */}
             <form
-              onSubmit={handleCreateTimeEntry}
+              onSubmit={
+                timesheetMode === "WEEKLY"
+                  ? handleSaveWeeklyTimesheet
+                  : handleCreateTimeEntry
+              }
               className="xl:col-span-4 rounded-xl border border-slate-800 bg-slate-900/50 p-4 space-y-3"
             >
-              <div className="border-b border-slate-800 pb-2.5">
-                <h3 className="text-xs font-bold uppercase tracking-wider text-emerald-400">
-                  + Enter Time Activity (Timesheet)
-                </h3>
-                <p className="text-[11px] text-slate-400 mt-0.5">
-                  Log employee or contractor hours against a Customer:Job
-                </p>
+              <div className="border-b border-slate-800 pb-2.5 flex items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-emerald-400">
+                    {timesheetMode === "WEEKLY"
+                      ? "Weekly Timesheet Grid (Mon–Sun)"
+                      : "+ Single Time Activity"}
+                  </h3>
+                  <p className="text-[11px] text-slate-400 mt-0.5">
+                    Log employee or contractor hours against a Customer:Job
+                  </p>
+                </div>
+                <div className="inline-flex rounded-lg bg-slate-950 border border-slate-800 p-0.5 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => setTimesheetMode("WEEKLY")}
+                    className={`px-2 py-1 rounded font-semibold ${
+                      timesheetMode === "WEEKLY"
+                        ? "bg-emerald-500 text-slate-950"
+                        : "text-slate-400 hover:text-slate-200"
+                    }`}
+                  >
+                    Weekly Grid
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTimesheetMode("SINGLE")}
+                    className={`px-2 py-1 rounded font-semibold ${
+                      timesheetMode === "SINGLE"
+                        ? "bg-emerald-500 text-slate-950"
+                        : "text-slate-400 hover:text-slate-200"
+                    }`}
+                  >
+                    Single Day
+                  </button>
+                </div>
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-1">
-                    Activity Date
+                    {timesheetMode === "WEEKLY"
+                      ? "Week Starting (Mon)"
+                      : "Activity Date"}
                   </label>
                   <input
                     type="date"
-                    value={timeDate}
-                    onChange={(e) => setTimeDate(e.target.value)}
+                    value={
+                      timesheetMode === "WEEKLY" ? weekStartMonday : timeDate
+                    }
+                    onChange={(e) =>
+                      timesheetMode === "WEEKLY"
+                        ? setWeekStartMonday(e.target.value)
+                        : setTimeDate(e.target.value)
+                    }
                     className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white font-mono"
                   />
                 </div>
@@ -1999,30 +2105,79 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-1">
-                    Hours Worked
-                  </label>
-                  <input
-                    type="text"
-                    value={timeHoursStr}
-                    onChange={(e) => setTimeHoursStr(e.target.value)}
-                    className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white font-mono text-right"
-                  />
+              {timesheetMode === "WEEKLY" ? (
+                <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-2.5 space-y-2">
+                  <div className="flex items-center justify-between text-[10px] uppercase tracking-wider text-slate-400 font-semibold">
+                    <span>Mon–Sun Daily Hours</span>
+                    <span className="font-mono text-emerald-400">
+                      Total:{" "}
+                      {weeklyDaysHours
+                        .reduce((s, v) => s + (parseFloat(v || "0") || 0), 0)
+                        .toFixed(1)}{" "}
+                      hrs
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-7 gap-1.5">
+                    {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map(
+                      (day, idx) => (
+                        <div key={day} className="text-center">
+                          <div className="text-[10px] font-mono text-slate-400 mb-1">
+                            {day}
+                          </div>
+                          <input
+                            type="text"
+                            value={weeklyDaysHours[idx] ?? "0"}
+                            onChange={(e) =>
+                              setWeeklyDaysHours((prev) =>
+                                prev.map((v, i) =>
+                                  i === idx ? e.target.value : v
+                                )
+                              )
+                            }
+                            className="w-full px-1 py-1.5 rounded bg-slate-900 border border-slate-700 text-xs font-mono text-center text-white focus:border-emerald-500 focus:outline-none"
+                          />
+                        </div>
+                      )
+                    )}
+                  </div>
+                  <div className="flex items-center justify-between pt-1">
+                    <span className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">
+                      Hourly Rate ($/hr)
+                    </span>
+                    <input
+                      type="text"
+                      value={timeRateStr}
+                      onChange={(e) => setTimeRateStr(e.target.value)}
+                      className="w-28 px-2 py-1 rounded bg-slate-900 border border-slate-700 text-xs text-white font-mono text-right"
+                    />
+                  </div>
                 </div>
-                <div>
-                  <label className="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-1">
-                    Hourly Rate ($/hr)
-                  </label>
-                  <input
-                    type="text"
-                    value={timeRateStr}
-                    onChange={(e) => setTimeRateStr(e.target.value)}
-                    className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white font-mono text-right"
-                  />
+              ) : (
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-1">
+                      Hours Worked
+                    </label>
+                    <input
+                      type="text"
+                      value={timeHoursStr}
+                      onChange={(e) => setTimeHoursStr(e.target.value)}
+                      className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white font-mono text-right"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-1">
+                      Hourly Rate ($/hr)
+                    </label>
+                    <input
+                      type="text"
+                      value={timeRateStr}
+                      onChange={(e) => setTimeRateStr(e.target.value)}
+                      className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white font-mono text-right"
+                    />
+                  </div>
                 </div>
-              </div>
+              )}
 
               <div>
                 <label className="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-1">
@@ -2049,7 +2204,9 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                 type="submit"
                 className="w-full py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs transition cursor-pointer"
               >
-                + Record Time Activity
+                {timesheetMode === "WEEKLY"
+                  ? "+ Save Weekly Timesheet (Mon–Sun)"
+                  : "+ Record Time Activity"}
               </button>
             </form>
           </div>

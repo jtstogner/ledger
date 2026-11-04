@@ -236,3 +236,78 @@ pub struct CashFlowReport {
     pub beginning_cash_cents: i64,
     pub ending_cash_cents: i64,
 }
+
+// ============================================================================
+// Phase 11: Profit & Loss by Class, Job Profitability & Global Find
+// ============================================================================
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PnlByClassAccountRow {
+    pub account_id: String,
+    pub account_code: String,
+    pub account_name: String,
+    pub account_type: AccountType,
+    pub account_subtype: AccountSubtype,
+    pub class_amounts_cents: Vec<i64>,
+    pub unclassified_cents: i64,
+    pub total_cents: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ProfitAndLossByClassReport {
+    pub engine: ReportEngine,
+    pub start_date: String,
+    pub end_date: String,
+    pub execution_time_us: u64,
+    pub class_names: Vec<String>,
+    pub income_rows: Vec<PnlByClassAccountRow>,
+    pub expense_rows: Vec<PnlByClassAccountRow>,
+    pub class_income_totals_cents: Vec<i64>,
+    pub unclassified_income_cents: i64,
+    pub total_income_cents: i64,
+    pub class_expense_totals_cents: Vec<i64>,
+    pub unclassified_expense_cents: i64,
+    pub total_expense_cents: i64,
+    pub class_net_income_cents: Vec<i64>,
+    pub unclassified_net_income_cents: i64,
+    pub total_net_income_cents: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct JobProfitabilityRow {
+    pub customer_id: String,
+    pub customer_name: String,
+    pub company_name: String,
+    pub billed_revenue_cents: i64,
+    pub direct_cost_cents: i64,
+    pub billable_time_cents: i64,
+    pub gross_profit_cents: i64,
+    pub margin_bps: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct JobProfitabilityReport {
+    pub engine: ReportEngine,
+    pub start_date: String,
+    pub end_date: String,
+    pub execution_time_us: u64,
+    pub rows: Vec<JobProfitabilityRow>,
+    pub total_revenue_cents: i64,
+    pub total_cost_cents: i64,
+    pub total_profit_cents: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct GlobalFindResultRow {
+    pub journal_entry_id: String,
+    pub entry_number: String,
+    pub entry_date: String,
+    pub source_type: String,
+    pub payee_or_entity: String,
+    pub account_id: String,
+    pub account_code: String,
+    pub account_name: String,
+    pub memo: String,
+    pub amount_cents: i64,
+    pub cleared_status: String,
+}

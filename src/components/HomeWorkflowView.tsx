@@ -39,6 +39,7 @@ interface Props {
     tab:
       | "HOME"
       | "COA"
+      | "ITEMS"
       | "CUSTOMERS"
       | "VENDORS_AP"
       | "BANKING"
@@ -51,14 +52,29 @@ interface Props {
       accountId?: string;
       reportSubTab?:
         | "PNL"
+        | "PNL_CLASS"
+        | "JOB_PROFITABILITY"
         | "BS"
         | "CF"
         | "AR_AGING"
         | "AP_AGING"
         | "TB"
         | "GL";
-      arSubTab?: "CENTER" | "INVOICES" | "PAYMENTS" | "DEPOSITS";
-      apSubTab?: "CENTER" | "BILLS" | "PAY_BILLS" | "CHECKS_CC";
+      arSubTab?:
+        | "CENTER"
+        | "ESTIMATES"
+        | "INVOICES"
+        | "SALES_RECEIPTS"
+        | "CREDIT_MEMOS"
+        | "PAYMENTS"
+        | "DEPOSITS";
+      apSubTab?:
+        | "CENTER"
+        | "PURCHASE_ORDERS"
+        | "BILLS"
+        | "PAY_BILLS"
+        | "VENDOR_CREDITS"
+        | "CHECKS_CC";
       bankingSubTab?: "RECONCILE" | "BANK_FEEDS" | "RULES" | "TRANSFERS";
       opsSubTab?:
         | "INVENTORY"
@@ -186,6 +202,15 @@ export const HomeWorkflowView: React.FC<Props> = ({
             </div>
             <div className="p-4 flex flex-wrap items-center gap-3">
               <WorkflowNode
+                icon={<FileText className="w-5 h-5 text-amber-300" />}
+                title="Purchase Orders"
+                subtitle="Issue PO → Receive Bill"
+                onClick={() =>
+                  onNavigateTab("VENDORS_AP", { apSubTab: "PURCHASE_ORDERS" })
+                }
+              />
+              <FlowArrow />
+              <WorkflowNode
                 icon={<Receipt className="w-5 h-5 text-amber-400" />}
                 title="Enter Bills"
                 subtitle="Record Vendor A/P Bill"
@@ -206,26 +231,11 @@ export const HomeWorkflowView: React.FC<Props> = ({
               <WorkflowNode
                 icon={<CreditCard className="w-5 h-5 text-purple-400" />}
                 title="Write Checks / CC"
-                subtitle="Direct Expense Split"
+                subtitle="3-Part Voucher Checks"
                 onClick={() =>
                   onNavigateTab("VENDORS_AP", { apSubTab: "CHECKS_CC" })
                 }
               />
-              {apAccount && (
-                <>
-                  <FlowArrow />
-                  <WorkflowNode
-                    icon={<ScrollText className="w-5 h-5 text-sky-400" />}
-                    title="A/P Register"
-                    subtitle={formatCents(apAccount.balance_cents)}
-                    onClick={() =>
-                      onNavigateTab("REGISTER", {
-                        accountId: apAccount.account.id,
-                      })
-                    }
-                  />
-                </>
-              )}
             </div>
           </div>
 
@@ -248,6 +258,15 @@ export const HomeWorkflowView: React.FC<Props> = ({
               </button>
             </div>
             <div className="p-4 flex flex-wrap items-center gap-3">
+              <WorkflowNode
+                icon={<FileSpreadsheet className="w-5 h-5 text-sky-300" />}
+                title="Estimates"
+                subtitle="Quote → 1-Click Invoice"
+                onClick={() =>
+                  onNavigateTab("CUSTOMERS", { arSubTab: "ESTIMATES" })
+                }
+              />
+              <FlowArrow />
               <WorkflowNode
                 icon={<FileText className="w-5 h-5 text-emerald-400" />}
                 title="Create Invoices"
@@ -274,21 +293,14 @@ export const HomeWorkflowView: React.FC<Props> = ({
                   onNavigateTab("CUSTOMERS", { arSubTab: "DEPOSITS" })
                 }
               />
-              {arAccount && (
-                <>
-                  <FlowArrow />
-                  <WorkflowNode
-                    icon={<ScrollText className="w-5 h-5 text-emerald-400" />}
-                    title="A/R Register"
-                    subtitle={formatCents(arAccount.balance_cents)}
-                    onClick={() =>
-                      onNavigateTab("REGISTER", {
-                        accountId: arAccount.account.id,
-                      })
-                    }
-                  />
-                </>
-              )}
+              <WorkflowNode
+                icon={<Receipt className="w-5 h-5 text-purple-400" />}
+                title="Sales Receipts"
+                subtitle="Immediate Cash/Card Sale"
+                onClick={() =>
+                  onNavigateTab("CUSTOMERS", { arSubTab: "SALES_RECEIPTS" })
+                }
+              />
             </div>
           </div>
 
@@ -398,11 +410,7 @@ export const HomeWorkflowView: React.FC<Props> = ({
                   icon={<Package className="w-4 h-4 text-emerald-400" />}
                   title="Items & Services"
                   subtitle={`${items.length} Catalog Items`}
-                  onClick={() =>
-                    setActiveEntityDrawer(
-                      activeEntityDrawer === "ITEMS" ? null : "ITEMS"
-                    )
-                  }
+                  onClick={() => onNavigateTab("ITEMS")}
                 />
                 <WorkflowNode
                   icon={<Layers className="w-4 h-4 text-sky-400" />}

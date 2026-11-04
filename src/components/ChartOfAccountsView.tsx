@@ -21,6 +21,7 @@ import {
   parseDollarsToCents,
 } from "../types/ledger";
 import { AccountSelect, ThemedSelect } from "./ThemedSelect";
+import { QuickBooksContextMenu } from "./QuickBooksContextMenu";
 
 interface Props {
   accounts: AccountWithBalance[];
@@ -62,6 +63,11 @@ export const ChartOfAccountsView: React.FC<Props> = ({
   const [isActive, setIsActive] = useState(true);
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [contextMenu, setContextMenu] = useState<{
+    x: number;
+    y: number;
+    item: AccountWithBalance;
+  } | null>(null);
 
   // Compute summary metrics across active accounts
   const summary = useMemo(() => {
@@ -347,7 +353,12 @@ export const ChartOfAccountsView: React.FC<Props> = ({
                     <tr
                       key={account.id}
                       onDoubleClick={() => onOpenRegister(account.id)}
-                      className={`hover:bg-slate-800/50 transition-colors ${
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setContextMenu({ x: e.clientX, y: e.clientY, item });
+                      }}
+                      className={`hover:bg-slate-800/50 transition-colors cursor-pointer ${
                         !account.is_active ? "opacity-50" : ""
                       }`}
                     >
@@ -454,6 +465,38 @@ export const ChartOfAccountsView: React.FC<Props> = ({
       </div>
 
       {/* Create / Edit Account Modal */}
+      {contextMenu && (
+        <QuickBooksContextMenu
+          x={contextMenu.x}
+          y={contextMenu.y}
+          title={`${contextMenu.item.account.code} · ${contextMenu.item.account.name}`}
+          onClose={() => setContextMenu(null)}
+          items={[
+            {
+              label: "Use Register",
+              shortcut: "Ctrl+R",
+              icon: <BookOpen className="w-3.5 h-3.5 text-emerald-500" />,
+              onClick: () => onOpenRegister(contextMenu.item.account.id),
+            },
+            {
+              label: "Edit Account...",
+              icon: <Edit3 className="w-3.5 h-3.5 text-indigo-500" />,
+              onClick: () => openEditModal(contextMenu.item),
+            },
+            {
+              label: "New Sub-Account Under This Account...",
+              dividerBefore: true,
+              icon: <FolderTree className="w-3.5 h-3.5 text-sky-500" />,
+              onClick: () => {
+                openCreateModal();
+                setSubtype(contextMenu.item.account.account_subtype);
+                setParentId(contextMenu.item.account.id);
+              },
+            },
+          ]}
+        />
+      )}
+
       {modalOpen && (
         <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-slate-900 border border-slate-800 rounded-2xl max-w-lg w-full p-6 shadow-2xl">
