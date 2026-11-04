@@ -298,7 +298,9 @@ pub fn rc4_xor(key: &[u8], data: &[u8]) -> Vec<u8> {
 // Compression Helpers (Zlib & Raw Deflate)
 // ============================================================================
 
-const MAX_DECOMPRESS_BYTES: usize = 8 * 1024 * 1024; // 8 MB cap to prevent zip-bomb / OOM
+const MAX_DECOMPRESS_BYTES: usize = 8 * 1024 * 1024; // 8 MB cap for generic streams
+const MAX_QBW_DECOMPRESS_BYTES: usize = 32 * 1024 * 1024; // 32 MB cap (8,192 Sybase pages) for .QBW streams
+const MAX_OLE_STREAM_BYTES: u64 = 24 * 1024 * 1024; // 24 MB cap for OLE2 file_COMPANY_FILE stream
 const MAX_CRYPTO_SCAN_BYTES: usize = 2 * 1024 * 1024; // 2 MB cap for fallback stream decryption
 
 pub fn zlib_compress(data: &[u8]) -> Vec<u8> {
@@ -583,12 +585,12 @@ fn try_unpack_ole_cfb(raw: &[u8], password: Option<&str>) -> Option<QbbUnpackOut
         for path in &stream_paths {
             if let Ok(stream) = comp.open_stream(path) {
                 let mut buf = Vec::new();
-                // Cap stream read at 6 MB so a 210 MB `file_COMPANY_FILE` never exhausts memory
-                if stream.take(6 * 1024 * 1024).read_to_end(&mut buf).is_ok() && !buf.is_empty() {
+                // Cap stream read at MAX_OLE_STREAM_BYTES so a 210 MB `file_COMPANY_FILE` never exhausts memory
+                if stream.take(MAX_OLE_STREAM_BYTES).read_to_end(&mut buf).is_ok() && !buf.is_empty() {
                     if buf.len() >= 76 && buf[0..6] == QBB_MAGIC && &buf[6..10] == LQBB_TAG {
                         return Some(unpack_qbb_bytes(&buf, password));
                     }
-                    if let Some(decomp) = try_decompress_zlib_partial(&buf, MAX_DECOMPRESS_BYTES) {
+                    if let Some(decomp) = try_decompress_zlib_partial(&buf, MAX_QBW_DECOMPRESS_BYTES) {
                         if is_sybase_qbw_image(&decomp) {
                             let iif = extract_sybase_qbw_to_iif(&decomp);
                             if !iif.is_empty() {
@@ -640,7 +642,7 @@ fn try_unpack_ole_cfb(raw: &[u8], password: Option<&str>) -> Option<QbbUnpackOut
         }
     }
 
-    // 2. For large QuickBooks Desktop `.QBB` backups (or 6 MB slices where the OLE2 directory is at EOF),
+    // 2. For large QuickBooks Desktop `.QBB` backups (or slices where the OLE2 directory is at EOF),
     //    scan 512-byte / 4096-byte sector boundaries in the first 512 KB for `file_COMPANY_FILE` Zlib stream.
     let max_sector_scan = raw.len().min(512 * 1024);
     let mut offset = 512usize;
@@ -651,7 +653,7 @@ fn try_unpack_ole_cfb(raw: &[u8], password: Option<&str>) -> Option<QbbUnpackOut
             if let Some(sample) = try_decompress_zlib_partial(&raw[offset..], 16384) {
                 if is_sybase_qbw_image(&sample) {
                     if let Some(decomp) =
-                        try_decompress_zlib_partial(&raw[offset..], MAX_DECOMPRESS_BYTES)
+                        try_decompress_zlib_partial(&raw[offset..], MAX_QBW_DECOMPRESS_BYTES)
                     {
                         let iif = extract_sybase_qbw_to_iif(&decomp);
                         if !iif.is_empty() {
@@ -683,9 +685,60 @@ fn is_sybase_qbw_image(data: &[u8]) -> bool {
         || head.windows(12).any(|w| w == b"windows-1252")
 }
 
+/// Decodes a Sybase SQL Anywhere Base-100 `NUMERIC` field starting at `buf[pos..]`,
+/// returning `(signed_cents, next_pos)`.
+fn parse_sybase_numeric_cents(buf: &[u8], pos: usize) -> Option<(i64, usize)> {
+    if pos + 2 > buf.len() {
+        return None;
+    }
+    let ndigits = buf[pos] as usize;
+    let sign_exp = buf[pos + 1];
+    if ndigits == 0 && sign_exp == 0x81 {
+        return Some((0, pos + 2));
+    }
+    if !(1..=6).contains(&ndigits) || pos + 2 + ndigits > buf.len() {
+        return None;
+    }
+    let digits = &buf[pos + 2..pos + 2 + ndigits];
+    if digits.iter().any(|&d| d >= 100) {
+        return None;
+    }
+    let is_pos = (sign_exp & 0x80) != 0;
+    let exp = ((sign_exp & 0x7f) as i32) - 0x40;
+    if !(-4..=4).contains(&exp) {
+        return None;
+    }
+    let mut val_cents = 0.0f64;
+    for (k, &d) in digits.iter().enumerate() {
+        let p = (k as i32) + exp + 1;
+        val_cents += (d as f64) * 100.0f64.powi(p);
+    }
+    let cents = val_cents.round() as i64;
+    Some((if is_pos { cents } else { -cents }, pos + 2 + ndigits))
+}
+
+/// Converts a Sybase SQL Anywhere / QuickBooks 4-byte date integer (minutes since `1600-03-01`)
+/// into `"MM/DD/YYYY"`.
+fn sybase_minutes_to_mdy(minutes_le: u32) -> Option<String> {
+    let days = minutes_le / 1440;
+    if !(135_000..=165_000).contains(&days) {
+        return None;
+    }
+    let era = days / 146_097;
+    let doe = days % 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let y = yoe + era * 400 + 1600;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let yr = if m <= 2 { y + 1 } else { y };
+    Some(format!("{:02}/{:02}/{:04}", m, d, yr))
+}
+
 /// De-obfuscates a Sybase SQL Anywhere 11/12/16/17 `.QBW` database image (`SIMPLE` page encryption)
-/// and extracts the Chart of Accounts (`abmc_account_user`), Customers, Vendors, and Audit/Journal Transactions
-/// into QuickBooks `.IIF` format.
+/// and extracts the Chart of Accounts (`abmc_account_user`), Customers, Vendors, Inventory/Service Items,
+/// and Audit/Journal/Line-Item Transactions (`abmc_transaction_lineitem`) into QuickBooks `.IIF` format.
 fn extract_sybase_qbw_to_iif(dec: &[u8]) -> String {
     let num_pages = dec.len() / 4096;
     if num_pages < 2 {
@@ -758,7 +811,7 @@ fn extract_sybase_qbw_to_iif(dec: &[u8]) -> String {
         }
     }
 
-    // Pass 3: Locate `abmc_account_user` pages (pages containing >= 4 occurrences of `\x01\x30\x100000000000`)
+    // Pass 3: Locate `abmc_account_user` pages (pages containing >= 3 occurrences of `\x01\x30\x100000000000`)
     let mut acct_pages = Vec::new();
     for p in 1..num_pages {
         let page = &out[p * 4096..(p + 1) * 4096];
@@ -766,7 +819,7 @@ fn extract_sybase_qbw_to_iif(dec: &[u8]) -> String {
             .windows(13)
             .filter(|w| *w == b"\x01\x30\x100000000000")
             .count();
-        if hits >= 4 {
+        if hits >= 3 {
             acct_pages.push(p);
         }
     }
@@ -790,6 +843,29 @@ fn extract_sybase_qbw_to_iif(dec: &[u8]) -> String {
             0x0e => "EXEXP",
             0x0f => "NONPOSTING",
             _ => "EXP",
+        }
+    };
+
+    let infer_qb_type_from_name = |name: &str| -> &'static str {
+        let l = name.to_lowercase();
+        if l.contains("checking") || l.contains("savings") || l.contains("cash") {
+            "BANK"
+        } else if l.contains("receivable") {
+            "AR"
+        } else if l.contains("payable") {
+            "AP"
+        } else if l.contains("inventory") || l.contains("undeposited") {
+            "OCASSET"
+        } else if l.contains("credit card") || l.contains("amex") || l.contains("visa") {
+            "CCARD"
+        } else if l.contains("equity") || l.contains("retained") || l.contains("capital") {
+            "EQUITY"
+        } else if l.contains("income") || l.contains("sales") || l.contains("revenue") {
+            "INC"
+        } else if l.contains("cost of goods") || l.contains("cogs") {
+            "COGS"
+        } else {
+            "EXP"
         }
     };
 
@@ -851,6 +927,9 @@ fn extract_sybase_qbw_to_iif(dec: &[u8]) -> String {
     let mut seen_customers = std::collections::HashSet::new();
     let mut vendors = Vec::new();
     let mut seen_vendors = std::collections::HashSet::new();
+    // (item_sku, item_type, description, price_cents)
+    let mut items: Vec<(String, &'static str, String, i64)> = Vec::new();
+    let mut seen_items = std::collections::HashSet::new();
 
     let scan_start = (1145 * 4096).min(out.len());
     let mut idx = scan_start;
@@ -879,10 +958,10 @@ fn extract_sybase_qbw_to_iif(dec: &[u8]) -> String {
                         && !name.eq_ignore_ascii_case("Admin")
                     {
                         if role_flag == 0 {
-                            if seen_customers.insert(name.to_lowercase()) && customers.len() < 100 {
+                            if seen_customers.insert(name.to_lowercase()) && customers.len() < 1000 {
                                 customers.push(name);
                             }
-                        } else if seen_vendors.insert(name.to_lowercase()) && vendors.len() < 150 {
+                        } else if seen_vendors.insert(name.to_lowercase()) && vendors.len() < 1000 {
                             vendors.push(name);
                         }
                     }
@@ -892,20 +971,28 @@ fn extract_sybase_qbw_to_iif(dec: &[u8]) -> String {
         idx += 1;
     }
 
-    // Pass 5: Extract balanced double-entry transactions from caret-delimited audit/transaction records (`^ YYYYMMDD^ amount^ ...`)
-    struct CarvedTxn {
-        date_slash: String,
-        amount_cents: i64,
+    // Pass 5: Extract transactions & items from caret-delimited audit/transaction records (`^ YYYYMMDD^ [optional ^] amount^ ...`)
+    struct CarvedSplit {
+        acct_name: String,
+        amount_cents: i64, // positive = debit, negative = credit
         memo: String,
+        entity_name: String,
+    }
+    struct CarvedTxn {
+        doc_num: String,
+        trns_type: &'static str,
+        date_slash: String,
+        pri_acct: String,
+        pri_amount_cents: i64,
         payee: String,
-        is_invoice: bool,
+        memo: String,
+        splits: Vec<CarvedSplit>,
     }
     let mut txns: Vec<CarvedTxn> = Vec::new();
     let mut seen_txns = std::collections::HashSet::new();
 
     for i in 0..out.len().saturating_sub(48) {
         if out[i] == b'^' {
-            // Skip optional spaces after '^'
             let mut k = i + 1;
             while k < out.len() && out[k] == b' ' {
                 k += 1;
@@ -920,7 +1007,8 @@ fn extract_sybase_qbw_to_iif(dec: &[u8]) -> String {
                 let m = &out[k + 4..k + 6];
                 let d = &out[k + 6..k + 8];
                 let mut a_start = k + 9;
-                while a_start < out.len() && out[a_start] == b' ' {
+                // Allow optional empty caret field `^ ^` between date and amount
+                while a_start < out.len() && (out[a_start] == b' ' || out[a_start] == b'^') {
                     a_start += 1;
                 }
                 let mut a_end = a_start;
@@ -933,8 +1021,8 @@ fn extract_sybase_qbw_to_iif(dec: &[u8]) -> String {
                     let amt_str = String::from_utf8_lossy(&out[a_start..a_end]);
                     if let Ok(amt_f) = amt_str.parse::<f64>() {
                         let cents = (amt_f.abs() * 100.0).round() as i64;
-                        if cents > 0 {
-                            let rest_end = (a_end + 180).min(out.len());
+                        if cents > 0 && cents <= 500_000_000 {
+                            let rest_end = (a_end + 200).min(out.len());
                             let rest_bytes = &out[a_end + 1..rest_end];
                             let clean_len = rest_bytes
                                 .iter()
@@ -948,7 +1036,30 @@ fn extract_sybase_qbw_to_iif(dec: &[u8]) -> String {
                                 .collect();
                             if !parts.is_empty() {
                                 let memo = parts[0].to_string();
-                                let payee = parts.get(1).copied().unwrap_or("QuickBooks Entry").to_string();
+                                let payee = parts
+                                    .get(1)
+                                    .copied()
+                                    .filter(|p| !p.chars().all(|c| c.is_ascii_digit()))
+                                    .unwrap_or("QuickBooks Entry")
+                                    .to_string();
+                                if let Some(&sku) = parts.get(3) {
+                                    if sku.len() >= 2
+                                        && sku.len() <= 24
+                                        && !sku.contains("0000")
+                                        && !sku.eq_ignore_ascii_case("Accounts Payable")
+                                        && !sku.eq_ignore_ascii_case("Inventory Asset")
+                                        && !sku.eq_ignore_ascii_case("Sales Income")
+                                        && seen_items.insert(sku.to_lowercase())
+                                        && items.len() < 500
+                                    {
+                                        items.push((
+                                            sku.to_string(),
+                                            "INVENTORY",
+                                            memo.clone(),
+                                            cents,
+                                        ));
+                                    }
+                                }
                                 let date_slash = format!(
                                     "{}/{}/{}",
                                     String::from_utf8_lossy(m),
@@ -956,15 +1067,61 @@ fn extract_sybase_qbw_to_iif(dec: &[u8]) -> String {
                                     String::from_utf8_lossy(y)
                                 );
                                 let dedup_key = format!("{}:{}:{}", date_slash, cents, memo);
-                                if seen_txns.insert(dedup_key) && txns.len() < 40 {
+                                if seen_txns.insert(dedup_key) && txns.len() < 400 {
                                     let is_invoice = rest_str.contains("Sales Income")
+                                        || rest_str.contains("Freight Income")
                                         || rest_str.contains("Accounts Receivable");
+                                    let (trns_type, pri_acct, spl_acct, pri_sign) = if is_invoice {
+                                        let rev_acct = if rest_str.contains("Freight Income") {
+                                            "Freight Income"
+                                        } else {
+                                            "Sales Income"
+                                        };
+                                        if seen_customers.insert(payee.to_lowercase())
+                                            && customers.len() < 1000
+                                        {
+                                            customers.push(payee.clone());
+                                        }
+                                        ("INVOICE", "Accounts Receivable", rev_acct, 1i64)
+                                    } else {
+                                        let exp_acct = if rest_str.contains("Freight Inventory Asset") {
+                                            "Freight Inventory Asset"
+                                        } else if rest_str.contains("Taxes and Licenses") {
+                                            "Taxes and Licenses"
+                                        } else {
+                                            "Inventory Asset"
+                                        };
+                                        if seen_vendors.insert(payee.to_lowercase())
+                                            && vendors.len() < 1000
+                                        {
+                                            vendors.push(payee.clone());
+                                        }
+                                        ("BILL", "Accounts Payable", exp_acct, -1i64)
+                                    };
+                                    for &acct_n in &[pri_acct, spl_acct] {
+                                        if seen_accounts.insert(acct_n.to_lowercase()) {
+                                            accounts.push((
+                                                acct_n.to_string(),
+                                                String::new(),
+                                                infer_qb_type_from_name(acct_n),
+                                            ));
+                                        }
+                                    }
+                                    let doc_num = format!("QBC-{:04}", txns.len() + 1);
                                     txns.push(CarvedTxn {
+                                        doc_num,
+                                        trns_type,
                                         date_slash,
-                                        amount_cents: cents,
-                                        memo,
-                                        payee,
-                                        is_invoice,
+                                        pri_acct: pri_acct.to_string(),
+                                        pri_amount_cents: cents * pri_sign,
+                                        payee: payee.clone(),
+                                        memo: memo.clone(),
+                                        splits: vec![CarvedSplit {
+                                            acct_name: spl_acct.to_string(),
+                                            amount_cents: -cents * pri_sign,
+                                            memo,
+                                            entity_name: payee,
+                                        }],
                                     });
                                 }
                             }
@@ -973,6 +1130,249 @@ fn extract_sybase_qbw_to_iif(dec: &[u8]) -> String {
                 }
             }
         }
+    }
+
+    // Pass 6: Extract binary line-item records (`\xc4\x73\x33\xe2\x20` & `\xc4\x73\x31\xe2\x20` from `abmc_transaction_lineitem`)
+    struct RawBinaryLine {
+        acct_name: String,
+        entity_name: String,
+        amt_cents: i64,
+        item_name: String,
+        date_slash: String,
+    }
+    let mut binary_tx_order: Vec<u32> = Vec::new();
+    let mut binary_tx_groups: std::collections::HashMap<u32, Vec<RawBinaryLine>> =
+        std::collections::HashMap::new();
+
+    let mut pos = 0usize;
+    while pos + 80 < out.len() {
+        let Some(rel) = out[pos..out.len() - 80]
+            .windows(2)
+            .position(|w| w == [0xc4, 0x73])
+        else {
+            break;
+        };
+        let idx = pos + rel;
+        pos = idx + 2;
+        if (out[idx + 2] != 0x33 && out[idx + 2] != 0x31)
+            || out[idx + 3] != 0xe2
+            || out[idx + 4] != 0x20
+        {
+            continue;
+        }
+        let rec_end = (idx + 135).min(out.len());
+        let rec = &out[idx..rec_end];
+        if rec.len() < 45 {
+            continue;
+        }
+        let tx_id = u32::from_le_bytes([rec[5], rec[6], rec[7], rec[8]]);
+        if tx_id == 0 {
+            continue;
+        }
+
+        // Account name length byte is at offset 25 (standard) or offset 11 (compact)
+        let acct_offset = if (3..=36).contains(&(rec[25] as usize))
+            && 26 + (rec[25] as usize) <= rec.len()
+            && rec[26..26 + (rec[25] as usize)]
+                .iter()
+                .all(|&b| (32..127).contains(&b))
+        {
+            25usize
+        } else if (3..=36).contains(&(rec[11] as usize))
+            && 12 + (rec[11] as usize) <= rec.len()
+            && rec[12..12 + (rec[11] as usize)]
+                .iter()
+                .all(|&b| (32..127).contains(&b))
+        {
+            11usize
+        } else {
+            continue;
+        };
+
+        let alen = rec[acct_offset] as usize;
+        let acct_name = String::from_utf8_lossy(&rec[acct_offset + 1..acct_offset + 1 + alen])
+            .trim()
+            .to_string();
+        if acct_name.len() < 3 || acct_name.contains("0000") {
+            continue;
+        }
+
+        let p_ent = acct_offset + 1 + alen + 6;
+        if p_ent + 4 >= rec.len() {
+            continue;
+        }
+        let elen = rec[p_ent] as usize;
+        if !(2..=42).contains(&elen) || p_ent + 1 + elen + 6 > rec.len() {
+            continue;
+        }
+        let eb = &rec[p_ent + 1..p_ent + 1 + elen];
+        if !eb.iter().all(|&b| (32..127).contains(&b)) {
+            continue;
+        }
+        let entity_name = String::from_utf8_lossy(eb).trim().to_string();
+        if entity_name.contains("0000") {
+            continue;
+        }
+
+        let p_num = p_ent + 1 + elen;
+        let Some((amt_cents, p_num2)) = parse_sybase_numeric_cents(rec, p_num) else {
+            continue;
+        };
+        if amt_cents == 0 || amt_cents.abs() > 500_000_000 {
+            continue;
+        }
+
+        let mut item_name = String::new();
+        let mut date_slash = "12/15/2023".to_string();
+        let mut price_cents_val = amt_cents.abs();
+
+        if let Some((_qty_cents, p_num3)) = parse_sybase_numeric_cents(rec, p_num2) {
+            if let Some((price_c, p_after)) = parse_sybase_numeric_cents(rec, p_num3) {
+                if price_c != 0 {
+                    price_cents_val = price_c.abs();
+                }
+                if p_after + 5 < rec.len() {
+                    let ilen = rec[p_after + 4] as usize;
+                    if (2..=28).contains(&ilen) && p_after + 5 + ilen + 4 <= rec.len() {
+                        let ib = &rec[p_after + 5..p_after + 5 + ilen];
+                        if ib.iter().all(|&b| (32..127).contains(&b)) {
+                            let s = String::from_utf8_lossy(ib).trim().to_string();
+                            if !s.contains("0000") {
+                                item_name = s;
+                            }
+                            let d_pos = p_after + 5 + ilen;
+                            let d_val = u32::from_le_bytes([
+                                rec[d_pos],
+                                rec[d_pos + 1],
+                                rec[d_pos + 2],
+                                rec[d_pos + 3],
+                            ]);
+                            if let Some(mdy) = sybase_minutes_to_mdy(d_val) {
+                                date_slash = mdy;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if seen_accounts.insert(acct_name.to_lowercase()) {
+            accounts.push((
+                acct_name.clone(),
+                String::new(),
+                infer_qb_type_from_name(&acct_name),
+            ));
+        }
+
+        if !item_name.is_empty()
+            && seen_items.insert(item_name.to_lowercase())
+            && items.len() < 500
+        {
+            items.push((
+                item_name.clone(),
+                "INVENTORY",
+                format!("QuickBooks Item ({})", acct_name),
+                price_cents_val,
+            ));
+        }
+
+        let group = binary_tx_groups.entry(tx_id).or_insert_with(|| {
+            binary_tx_order.push(tx_id);
+            Vec::new()
+        });
+        if group.len() < 25 {
+            group.push(RawBinaryLine {
+                acct_name,
+                entity_name,
+                amt_cents,
+                item_name,
+                date_slash,
+            });
+        }
+        if binary_tx_order.len() >= 450 && group.len() >= 25 {
+            break;
+        }
+    }
+
+    for tx_id in binary_tx_order {
+        if txns.len() >= 600 {
+            break;
+        }
+        let Some(lines) = binary_tx_groups.remove(&tx_id) else {
+            continue;
+        };
+        if lines.is_empty() {
+            continue;
+        }
+        let first = &lines[0];
+        let is_invoice = lines.iter().any(|l| {
+            let a = l.acct_name.to_lowercase();
+            a.contains("income") || a.contains("sales") || a.contains("revenue")
+        });
+        let (trns_type, pri_acct) = if is_invoice {
+            if seen_customers.insert(first.entity_name.to_lowercase()) && customers.len() < 1000 {
+                customers.push(first.entity_name.clone());
+            }
+            ("INVOICE", "Accounts Receivable")
+        } else {
+            if seen_vendors.insert(first.entity_name.to_lowercase()) && vendors.len() < 1000 {
+                vendors.push(first.entity_name.clone());
+            }
+            ("BILL", "Accounts Payable")
+        };
+        if seen_accounts.insert(pri_acct.to_lowercase()) {
+            accounts.push((
+                pri_acct.to_string(),
+                String::new(),
+                infer_qb_type_from_name(pri_acct),
+            ));
+        }
+
+        let mut splits = Vec::with_capacity(lines.len());
+        let mut net_splits_cents = 0i64;
+        for l in &lines {
+            let line_cents = if is_invoice {
+                -l.amt_cents.abs() // Credit revenue on Invoice
+            } else {
+                l.amt_cents.abs() // Debit inventory/expense on Bill
+            };
+            net_splits_cents += line_cents;
+            let memo = if l.item_name.is_empty() {
+                format!("{} — {}", l.acct_name, l.entity_name)
+            } else {
+                format!("Item {} — {}", l.item_name, l.entity_name)
+            };
+            splits.push(CarvedSplit {
+                acct_name: l.acct_name.clone(),
+                amount_cents: line_cents,
+                memo,
+                entity_name: l.entity_name.clone(),
+            });
+        }
+        if net_splits_cents == 0 {
+            continue;
+        }
+        let doc_num = format!("QBB-{}", tx_id);
+        let summary_memo = if first.item_name.is_empty() {
+            format!("{} ({} lines)", first.entity_name, splits.len())
+        } else {
+            format!(
+                "{} — Item {} ({} lines)",
+                first.entity_name,
+                first.item_name,
+                splits.len()
+            )
+        };
+        txns.push(CarvedTxn {
+            doc_num,
+            trns_type,
+            date_slash: first.date_slash.clone(),
+            pri_acct: pri_acct.to_string(),
+            pri_amount_cents: -net_splits_cents,
+            payee: first.entity_name.clone(),
+            memo: summary_memo,
+            splits,
+        });
     }
 
     if accounts.is_empty() && customers.is_empty() && vendors.is_empty() {
@@ -1004,38 +1404,48 @@ fn extract_sybase_qbw_to_iif(dec: &[u8]) -> String {
         }
     }
 
+    if !items.is_empty() {
+        iif.push_str("!INVITEM\tNAME\tINVITEMTYPE\tDESC\tPRICE\n");
+        for (sku, itype, desc, price_c) in &items {
+            iif.push_str(&format!(
+                "INVITEM\t{}\t{}\t{}\t{:.2}\n",
+                sku.replace('\t', " "),
+                itype,
+                desc.replace('\t', " "),
+                (*price_c as f64) / 100.0
+            ));
+        }
+    }
+
     if !txns.is_empty() {
         iif.push_str("!TRNS\tTRNSTYPE\tDATE\tACCNT\tNAME\tAMOUNT\tDOCNUM\tMEMO\n");
         iif.push_str("!SPL\tTRNSTYPE\tDATE\tACCNT\tNAME\tAMOUNT\tDOCNUM\tMEMO\n");
         iif.push_str("!ENDTRNS\n");
-        for (idx, t) in txns.iter().enumerate() {
-            let dollars = (t.amount_cents as f64) / 100.0;
-            let doc = format!("QBB-{:04}", idx + 1);
-            let (trns_type, pri_acct, spl_acct) = if t.is_invoice {
-                ("INVOICE", "Accounts Receivable", "Freight Income")
-            } else {
-                ("BILL", "Inventory Asset", "Accounts Payable")
-            };
+        for t in &txns {
+            let pri_dollars = (t.pri_amount_cents as f64) / 100.0;
             iif.push_str(&format!(
                 "TRNS\t{}\t{}\t{}\t{}\t{:.2}\t{}\t{}\n",
-                trns_type,
+                t.trns_type,
                 t.date_slash,
-                pri_acct,
+                t.pri_acct,
                 t.payee.replace('\t', " "),
-                dollars,
-                doc,
+                pri_dollars,
+                t.doc_num,
                 t.memo.replace('\t', " ")
             ));
-            iif.push_str(&format!(
-                "SPL\t{}\t{}\t{}\t{}\t-{:.2}\t{}\t{}\n",
-                trns_type,
-                t.date_slash,
-                spl_acct,
-                t.payee.replace('\t', " "),
-                dollars,
-                doc,
-                t.memo.replace('\t', " ")
-            ));
+            for s in &t.splits {
+                let spl_dollars = (s.amount_cents as f64) / 100.0;
+                iif.push_str(&format!(
+                    "SPL\t{}\t{}\t{}\t{}\t{:.2}\t{}\t{}\n",
+                    t.trns_type,
+                    t.date_slash,
+                    s.acct_name.replace('\t', " "),
+                    s.entity_name.replace('\t', " "),
+                    spl_dollars,
+                    t.doc_num,
+                    s.memo.replace('\t', " ")
+                ));
+            }
             iif.push_str("ENDTRNS\n");
         }
     }
@@ -1109,7 +1519,7 @@ fn try_carve_or_decrypt_external_qbb(raw: &[u8], password: Option<&str>) -> QbbU
 
     // 0. Check if input is directly a Sybase SQL Anywhere `.QBW` database image
     if is_sybase_qbw_image(raw) {
-        let capped = &raw[..raw.len().min(MAX_DECOMPRESS_BYTES)];
+        let capped = &raw[..raw.len().min(MAX_QBW_DECOMPRESS_BYTES)];
         let iif = extract_sybase_qbw_to_iif(capped);
         if !iif.is_empty() {
             return QbbUnpackOutcome::Unlocked {
@@ -1132,7 +1542,7 @@ fn try_carve_or_decrypt_external_qbb(raw: &[u8], password: Option<&str>) -> QbbU
             if let Some(sample) = try_decompress_zlib_partial(&raw[i..], 32768) {
                 if is_sybase_qbw_image(&sample) {
                     if let Some(decomp) =
-                        try_decompress_zlib_partial(&raw[i..], MAX_DECOMPRESS_BYTES)
+                        try_decompress_zlib_partial(&raw[i..], MAX_QBW_DECOMPRESS_BYTES)
                     {
                         let iif = extract_sybase_qbw_to_iif(&decomp);
                         if !iif.is_empty() {

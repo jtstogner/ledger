@@ -3105,6 +3105,14 @@ mod tests {
                 .commit_qb_import(eq_preview, true, Some("Equadent Inc.".to_string()))
                 .expect("Equadent QBB new company commit should succeed");
             assert!(eq_new.is_trial_balance_verified);
+            assert!(eq_new.imported_accounts >= 90);
+            assert!(eq_new.imported_entities >= 200);
+            assert!(eq_new.imported_transactions >= 25);
+            assert!(!storage.list_invoices(None, None).unwrap().is_empty());
+            assert!(!storage.list_vendor_bills(None, None).unwrap().is_empty());
+            assert!(!storage.list_items().unwrap().is_empty());
+            assert!(storage.list_customers().unwrap().len() >= 15);
+            assert!(storage.list_vendors().unwrap().len() >= 100);
         }
     }
 

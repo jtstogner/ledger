@@ -119,7 +119,7 @@ export const QuickBooksImportView: React.FC<Props> = ({
     if (!file) return;
     const lower = file.name.toLowerCase();
     if (lower.endsWith(".qbb") || lower.endsWith(".qbw")) {
-      const MAX_QBB_SLICE_BYTES = 6 * 1024 * 1024;
+      const MAX_QBB_SLICE_BYTES = 24 * 1024 * 1024;
       const slice =
         file.size > MAX_QBB_SLICE_BYTES
           ? file.slice(0, MAX_QBB_SLICE_BYTES)
@@ -128,7 +128,7 @@ export const QuickBooksImportView: React.FC<Props> = ({
       const b64 = arrayBufferToBase64(buf);
       await runPreview(file.name, `QBB_BASE64:${b64}`);
     } else {
-      const MAX_TEXT_SLICE_BYTES = 8 * 1024 * 1024;
+      const MAX_TEXT_SLICE_BYTES = 24 * 1024 * 1024;
       const slice =
         file.size > MAX_TEXT_SLICE_BYTES
           ? file.slice(0, MAX_TEXT_SLICE_BYTES)
