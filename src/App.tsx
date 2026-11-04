@@ -1,0 +1,1088 @@
+import React, { useCallback, useEffect, useState } from "react";
+import {
+  BarChart3,
+  BookOpen,
+  Building2,
+  Database,
+  FolderTree,
+  Home,
+  Landmark,
+  Layers,
+  Lock,
+  Monitor,
+  Moon,
+  Package,
+  Scale,
+  Search,
+  Settings,
+  ShieldCheck,
+  Sun,
+  Upload,
+  Users,
+  Wallet,
+  X,
+  Zap,
+} from "lucide-react";
+import {
+  AccountWithBalance,
+  CompanyMetadata,
+  formatCents,
+  InitCompanyInput,
+  JournalEntry,
+  NewAccountInput,
+  NewJournalEntryInput,
+  UpdateAccountInput,
+} from "./types/ledger";
+import { ledgerApi } from "./lib/api";
+import { useTheme } from "./lib/theme";
+import { HomeWorkflowView } from "./components/HomeWorkflowView";
+import { ChartOfAccountsView } from "./components/ChartOfAccountsView";
+import { ArSubTab, CustomersArView } from "./components/CustomersArView";
+import { ApSubTab, VendorsApView } from "./components/VendorsApView";
+import { BankingSubTab, BankingView } from "./components/BankingView";
+import { CompanyOpsSubTab, OperationsView } from "./components/OperationsView";
+import { JournalEntriesView } from "./components/JournalEntriesView";
+import { AccountRegisterView } from "./components/AccountRegisterView";
+import { ReportSubTab, ReportsView } from "./components/ReportsView";
+import { QuickBooksImportView } from "./components/QuickBooksImportView";
+import { QuickBooksMenuBar } from "./components/QuickBooksMenuBar";
+import { CompanySplashScreen } from "./components/CompanySplashScreen";
+import {
+  CompanySettingsModal,
+  SettingsTab,
+} from "./components/CompanySettingsModal";
+
+export type NavSection =
+  | "HOME"
+  | "CUSTOMERS_AR"
+  | "VENDORS_AP"
+  | "BANKING"
+  | "COMPANY_OPS"
+  | "CHART_OF_ACCOUNTS"
+  | "JOURNAL_ENTRIES"
+  | "ACCOUNT_REGISTER"
+  | "REPORTS"
+  | "QB_IMPORT";
+
+const NAV_METADATA: Record<
+  NavSection,
+  { title: string; shortLabel: string }
+> = {
+  HOME: {
+    title: "Home Page — QuickBooks Workflow Map",
+    shortLabel: "Home",
+  },
+  CUSTOMERS_AR: {
+    title: "Customers & Receivables Center (Invoicing, Payments, Deposits)",
+    shortLabel: "Customers & A/R",
+  },
+  VENDORS_AP: {
+    title: "Vendors & Payables Center (Bills, Pay Bills, Write Checks, 1099s)",
+    shortLabel: "Vendors & A/P",
+  },
+  BANKING: {
+    title: "Banking Center, Bank Feeds & Split-Pane Reconciliation",
+    shortLabel: "Banking & Reconcile",
+  },
+  COMPANY_OPS: {
+    title:
+      "Inventory, Memorized Transactions, Sales Tax, Time & Year-End Closing",
+    shortLabel: "Inventory, Tax & Closing",
+  },
+  CHART_OF_ACCOUNTS: {
+    title: "Chart of Accounts",
+    shortLabel: "Chart of Accounts",
+  },
+  JOURNAL_ENTRIES: {
+    title: "General Journal Entries (Double-Entry Ledger)",
+    shortLabel: "General Journal",
+  },
+  ACCOUNT_REGISTER: {
+    title: "Chronological Account Register",
+    shortLabel: "Account Register",
+  },
+  REPORTS: {
+    title: "Financial Statements & Reports (SQLite + DuckDB)",
+    shortLabel: "Reports & Financials",
+  },
+  QB_IMPORT: {
+    title: "QuickBooks File Import, Staging & Migration Wizard",
+    shortLabel: "QuickBooks Import / Export",
+  },
+};
+
+export const App: React.FC = () => {
+  const { mode, resolvedTheme, setMode } = useTheme();
+  const [activeNav, setActiveNav] = useState<NavSection>("HOME");
+  const [openWindows, setOpenWindows] = useState<NavSection[]>([
+    "HOME",
+    "CUSTOMERS_AR",
+    "VENDORS_AP",
+    "BANKING",
+    "COMPANY_OPS",
+    "CHART_OF_ACCOUNTS",
+    "REPORTS",
+  ]);
+  const [arSubTab, setArSubTab] = useState<ArSubTab>("CENTER");
+  const [apSubTab, setApSubTab] = useState<ApSubTab>("CENTER");
+  const [bankingSubTab, setBankingSubTab] =
+    useState<BankingSubTab>("RECONCILE");
+  const [opsSubTab, setOpsSubTab] = useState<CompanyOpsSubTab>("INVENTORY");
+  const [reportSubTab, setReportSubTab] = useState<ReportSubTab>("PNL");
+  const [company, setCompany] = useState<CompanyMetadata | null>(null);
+  const [dbPath, setDbPath] = useState<string>("");
+  const [accounts, setAccounts] = useState<AccountWithBalance[]>([]);
+  const [entries, setEntries] = useState<JournalEntry[]>([]);
+  const [nextJeNumber, setNextJeNumber] = useState<string>("JE-0001");
+  const [selectedRegisterAccountId, setSelectedRegisterAccountId] =
+    useState<string>("");
+  const [selectedJournalEntryId, setSelectedJournalEntryId] = useState<
+    string | null
+  >(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsInitialTab, setSettingsInitialTab] =
+    useState<SettingsTab>("SETTINGS");
+  const [settingsMenuOpen, setSettingsMenuOpen] = useState(false);
+  const [showTopIconBar, setShowTopIconBar] = useState(true);
+  const [showLeftSideBar, setShowLeftSideBar] = useState(true);
+  const [leftBarTab, setLeftBarTab] = useState<
+    "SHORTCUTS" | "BALANCES" | "WINDOWS"
+  >("SHORTCUTS");
+  const [sidebarBalanceSearch, setSidebarBalanceSearch] = useState("");
+  const [splashOpen, setSplashOpen] = useState(true);
+  const [loading, setLoading] = useState(true);
+
+  const openSettingsTab = useCallback((tab: SettingsTab) => {
+    setSettingsInitialTab(tab);
+    setSettingsMenuOpen(false);
+    setSettingsOpen(true);
+  }, []);
+
+  const openNavWindow = useCallback((section: NavSection) => {
+    setOpenWindows((prev) =>
+      prev.includes(section) ? prev : [...prev, section]
+    );
+    setActiveNav(section);
+  }, []);
+
+  const closeNavWindow = (section: NavSection, e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (section === "HOME") return; // Keep Home anchored
+    setOpenWindows((prev) => {
+      const next = prev.filter((item) => item !== section);
+      if (activeNav === section) {
+        setActiveNav(next[next.length - 1] ?? "HOME");
+      }
+      return next.length > 0 ? next : ["HOME"];
+    });
+  };
+
+  const refreshAll = useCallback(async () => {
+    const [status, accs, jes, nextNum] = await Promise.all([
+      ledgerApi.getCompanyStatus(),
+      ledgerApi.listAccounts(true),
+      ledgerApi.listJournalEntries("ALL"),
+      ledgerApi.nextEntryNumber(),
+    ]);
+    setCompany(status.company);
+    setDbPath(status.db_path);
+    setAccounts(accs);
+    setEntries(jes);
+    setNextJeNumber(nextNum);
+    setSelectedRegisterAccountId((prev) => {
+      if (prev && accs.some((a) => a.account.id === prev)) return prev;
+      const defaultBank = accs.find((a) => a.account.code === "1000");
+      return defaultBank?.account.id ?? accs[0]?.account.id ?? "";
+    });
+  }, []);
+
+  useEffect(() => {
+    refreshAll().finally(() => setLoading(false));
+  }, [refreshAll]);
+
+  const handleOpenRegister = (accountId: string) => {
+    setSelectedRegisterAccountId(accountId);
+    openNavWindow("ACCOUNT_REGISTER");
+  };
+
+  const handleInspectJournalEntry = (entryId: string) => {
+    setSelectedJournalEntryId(entryId);
+    openNavWindow("JOURNAL_ENTRIES");
+  };
+
+  const handleWorkflowNavigate = useCallback(
+    (
+      tab:
+        | "HOME"
+        | "COA"
+        | "CUSTOMERS"
+        | "VENDORS_AP"
+        | "BANKING"
+        | "COMPANY_OPS"
+        | "JOURNAL"
+        | "REGISTER"
+        | "REPORTS"
+        | "QB_IMPORT",
+      options?: {
+        accountId?: string;
+        reportSubTab?: ReportSubTab;
+        arSubTab?: ArSubTab;
+        apSubTab?: ApSubTab;
+        bankingSubTab?: BankingSubTab;
+        opsSubTab?: CompanyOpsSubTab;
+        journalPresetMemo?: string;
+        journalPresetSource?: string;
+      }
+    ) => {
+      if (options?.accountId) {
+        setSelectedRegisterAccountId(options.accountId);
+      }
+      if (options?.reportSubTab) {
+        setReportSubTab(options.reportSubTab);
+      }
+      if (options?.arSubTab) {
+        setArSubTab(options.arSubTab);
+      }
+      if (options?.apSubTab) {
+        setApSubTab(options.apSubTab);
+      }
+      if (options?.bankingSubTab) {
+        setBankingSubTab(options.bankingSubTab);
+      }
+      if (options?.opsSubTab) {
+        setOpsSubTab(options.opsSubTab);
+      }
+      if (tab === "QB_IMPORT") {
+        openSettingsTab("QB_IMPORT_EXPORT");
+        return;
+      }
+      const map: Record<Exclude<typeof tab, "QB_IMPORT">, NavSection> = {
+        HOME: "HOME",
+        COA: "CHART_OF_ACCOUNTS",
+        CUSTOMERS: "CUSTOMERS_AR",
+        VENDORS_AP: "VENDORS_AP",
+        BANKING: "BANKING",
+        COMPANY_OPS: "COMPANY_OPS",
+        JOURNAL: "JOURNAL_ENTRIES",
+        REGISTER: "ACCOUNT_REGISTER",
+        REPORTS: "REPORTS",
+      };
+      openNavWindow(map[tab]);
+    },
+    [openNavWindow, openSettingsTab]
+  );
+
+  // Global QuickBooks Desktop Keyboard Shortcuts (Ctrl+I, Ctrl+W, Ctrl+A, Ctrl+J, Ctrl+T, Ctrl+R, Ctrl+G, Ctrl+O)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isEditable =
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.isContentEditable);
+      if (isEditable) return;
+
+      if (e.ctrlKey || e.metaKey) {
+        const key = e.key.toLowerCase();
+        if (key === "i") {
+          e.preventDefault();
+          handleWorkflowNavigate("CUSTOMERS", { arSubTab: "INVOICES" });
+        } else if (key === "w") {
+          e.preventDefault();
+          handleWorkflowNavigate("VENDORS_AP", { apSubTab: "CHECKS_CC" });
+        } else if (key === "a") {
+          e.preventDefault();
+          handleWorkflowNavigate("COA");
+        } else if (key === "j") {
+          e.preventDefault();
+          handleWorkflowNavigate("CUSTOMERS", { arSubTab: "CENTER" });
+        } else if (key === "t") {
+          e.preventDefault();
+          handleWorkflowNavigate("COMPANY_OPS", { opsSubTab: "MEMORIZED" });
+        } else if (key === "r") {
+          e.preventDefault();
+          handleWorkflowNavigate("REGISTER");
+        } else if (key === "g") {
+          e.preventDefault();
+          handleWorkflowNavigate("JOURNAL");
+        } else if (key === "o") {
+          e.preventDefault();
+          openSettingsTab("QB_IMPORT_EXPORT");
+        } else if (key === "n") {
+          e.preventDefault();
+          setSplashOpen(true);
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [handleWorkflowNavigate, openSettingsTab]);
+
+  const handleCreateAccount = async (input: NewAccountInput) => {
+    await ledgerApi.createAccount(input);
+    await refreshAll();
+  };
+
+  const handleUpdateAccount = async (input: UpdateAccountInput) => {
+    await ledgerApi.updateAccount(input);
+    await refreshAll();
+  };
+
+  const handleCreateJournalEntry = async (input: NewJournalEntryInput) => {
+    await ledgerApi.createJournalEntry(input);
+    await refreshAll();
+  };
+
+  const handlePostDraft = async (entryId: string) => {
+    await ledgerApi.postDraftEntry(entryId);
+    await refreshAll();
+  };
+
+  const handleReverseEntry = async (entryId: string, reversalDate: string) => {
+    await ledgerApi.reverseJournalEntry(entryId, reversalDate);
+    await refreshAll();
+  };
+
+  const handleVoidEntry = async (entryId: string, reason: string) => {
+    await ledgerApi.voidJournalEntry(entryId, reason);
+    await refreshAll();
+  };
+
+  const handleReinitializeCompany = async (input: InitCompanyInput) => {
+    await ledgerApi.initCompany(input);
+    await refreshAll();
+  };
+
+  const handleUpdateClosingDate = async (closingDate: string | null) => {
+    await ledgerApi.updateClosingDate(closingDate);
+    await refreshAll();
+  };
+
+  const handleSeedSamples = async () => {
+    await ledgerApi.seedSampleTransactions();
+    await refreshAll();
+  };
+
+  // Key balance sheet accounts for QuickBooks "View Balances" panel
+  const balanceAccounts = accounts.filter(
+    (a) =>
+      a.account.is_active &&
+      (a.account.account_subtype === "Bank" ||
+        a.account.account_subtype === "AccountsReceivable" ||
+        a.account.account_subtype === "AccountsPayable" ||
+        a.account.account_subtype === "CreditCard" ||
+        a.account.account_subtype === "OtherCurrentAsset" ||
+        a.account.account_subtype === "OtherCurrentLiability" ||
+        a.account.account_subtype === "Inventory")
+  );
+
+  if (splashOpen) {
+    return (
+      <CompanySplashScreen
+        themeMode={mode}
+        resolvedTheme={resolvedTheme}
+        onSetThemeMode={setMode}
+        onCompanyOpened={async () => {
+          setLoading(true);
+          await refreshAll();
+          setActiveNav("HOME");
+          setLoading(false);
+          setSplashOpen(false);
+        }}
+        onOpenQbImportAfterSelect={async () => {
+          setLoading(true);
+          await refreshAll();
+          setActiveNav("HOME");
+          setLoading(false);
+          setSplashOpen(false);
+          openSettingsTab("QB_IMPORT_EXPORT");
+        }}
+      />
+    );
+  }
+
+  return (
+    <div className="h-screen bg-slate-950 text-slate-100 flex flex-col overflow-hidden">
+      {/* 1. Classic QuickBooks Top Menu Bar + Top Icon Bar */}
+      <QuickBooksMenuBar
+        companyName={company?.name ?? "Ledger Desktop"}
+        activeNav={activeNav}
+        openWindows={openWindows}
+        navLabels={NAV_METADATA}
+        showTopIconBar={showTopIconBar}
+        showLeftSideBar={showLeftSideBar}
+        onToggleTopIconBar={() => setShowTopIconBar((prev) => !prev)}
+        onToggleLeftSideBar={() => setShowLeftSideBar((prev) => !prev)}
+        themeMode={mode}
+        resolvedTheme={resolvedTheme}
+        onSetThemeMode={setMode}
+        onNavigate={handleWorkflowNavigate}
+        onSelectWindow={(win) => setActiveNav(win)}
+        onCloseAllWindows={() => {
+          setOpenWindows(["HOME"]);
+          setActiveNav("HOME");
+        }}
+        onOpenSettingsTab={openSettingsTab}
+        onSeedSampleData={handleSeedSamples}
+        onSwitchCompany={() => setSplashOpen(true)}
+      />
+
+      {/* 2. Below Menu & Icon Bar: Left Icon Bar + Main Multi-Window Workspace */}
+      <div className="flex-1 flex min-h-0">
+        {/* Classic QuickBooks Left Icon Bar (My Shortcuts | View Balances | Open Windows) */}
+        {showLeftSideBar && (
+          <aside className="w-64 bg-slate-900 border-r border-slate-800 flex flex-col justify-between shrink-0 overflow-hidden">
+            <div className="flex-1 flex flex-col min-h-0">
+              {/* QuickBooks Left Bar Mode Switcher */}
+              <div className="p-2 border-b border-slate-800 bg-slate-950/60">
+                <div className="grid grid-cols-3 gap-1 p-0.5 rounded-lg bg-slate-950 border border-slate-800 text-[10px] font-semibold">
+                  <button
+                    onClick={() => setLeftBarTab("SHORTCUTS")}
+                    className={`py-1.5 px-1 rounded-md transition cursor-pointer ${
+                      leftBarTab === "SHORTCUTS"
+                        ? "bg-emerald-500 text-slate-950 font-bold"
+                        : "text-slate-400 hover:text-slate-200"
+                    }`}
+                  >
+                    Shortcuts
+                  </button>
+                  <button
+                    onClick={() => setLeftBarTab("BALANCES")}
+                    className={`py-1.5 px-1 rounded-md transition cursor-pointer ${
+                      leftBarTab === "BALANCES"
+                        ? "bg-emerald-500 text-slate-950 font-bold"
+                        : "text-slate-400 hover:text-slate-200"
+                    }`}
+                  >
+                    Balances
+                  </button>
+                  <button
+                    onClick={() => setLeftBarTab("WINDOWS")}
+                    className={`py-1.5 px-1 rounded-md transition cursor-pointer ${
+                      leftBarTab === "WINDOWS"
+                        ? "bg-emerald-500 text-slate-950 font-bold"
+                        : "text-slate-400 hover:text-slate-200"
+                    }`}
+                  >
+                    Windows ({openWindows.length})
+                  </button>
+                </div>
+              </div>
+
+              {/* Active Company Status Strip */}
+              {company && (
+                <div className="mx-2.5 mt-2.5 px-3 py-2 rounded-xl bg-slate-950/90 border border-slate-800">
+                  <div className="flex items-center justify-between text-[10px]">
+                    <span className="font-semibold text-slate-200 truncate">
+                      {company.name}
+                    </span>
+                    <span className="font-mono text-slate-400 shrink-0 ml-1">
+                      {company.currency_code}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between mt-1 text-[10px] text-slate-400">
+                    <span>Accounting Period</span>
+                    {company.closing_date ? (
+                      <span className="inline-flex items-center gap-1 text-amber-400 font-mono">
+                        <Lock className="w-2.5 h-2.5" />≤ {company.closing_date}
+                      </span>
+                    ) : (
+                      <span className="text-emerald-400 font-medium">
+                        Open Period
+                      </span>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* Tab 1: My Shortcuts + Compact View Balances Preview */}
+              {leftBarTab === "SHORTCUTS" && (
+                <div className="flex-1 overflow-y-auto px-2.5 py-2.5 space-y-1">
+                  <div className="px-2 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                    My Shortcuts
+                  </div>
+
+                  <button
+                    onClick={() => openNavWindow("HOME")}
+                    className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                      activeNav === "HOME"
+                        ? "bg-emerald-500 text-slate-950 shadow-sm"
+                        : "text-slate-300 hover:bg-slate-800/80"
+                    }`}
+                  >
+                    <span className="flex items-center gap-2">
+                      <Home className="w-3.5 h-3.5" />
+                      Home Page
+                    </span>
+                  </button>
+
+                  <button
+                    onClick={() => openNavWindow("CUSTOMERS_AR")}
+                    className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                      activeNav === "CUSTOMERS_AR"
+                        ? "bg-emerald-500 text-slate-950 shadow-sm"
+                        : "text-slate-300 hover:bg-slate-800/80"
+                    }`}
+                  >
+                    <span className="flex items-center gap-2">
+                      <Users className="w-3.5 h-3.5" />
+                      Customer Center
+                    </span>
+                    <span
+                      className={`text-[9px] font-mono px-1.5 py-0.5 rounded ${
+                        activeNav === "CUSTOMERS_AR"
+                          ? "bg-slate-950/20 text-slate-950"
+                          : "bg-emerald-500/15 text-emerald-400"
+                      }`}
+                    >
+                      Ctrl+J
+                    </span>
+                  </button>
+
+                  <button
+                    onClick={() => openNavWindow("VENDORS_AP")}
+                    className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                      activeNav === "VENDORS_AP"
+                        ? "bg-emerald-500 text-slate-950 shadow-sm"
+                        : "text-slate-300 hover:bg-slate-800/80"
+                    }`}
+                  >
+                    <span className="flex items-center gap-2">
+                      <Building2 className="w-3.5 h-3.5" />
+                      Vendor Center
+                    </span>
+                    <span
+                      className={`text-[9px] font-mono px-1.5 py-0.5 rounded ${
+                        activeNav === "VENDORS_AP"
+                          ? "bg-slate-950/20 text-slate-950"
+                          : "bg-amber-500/15 text-amber-400"
+                      }`}
+                    >
+                      A/P
+                    </span>
+                  </button>
+
+                  <button
+                    onClick={() => openNavWindow("BANKING")}
+                    className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                      activeNav === "BANKING"
+                        ? "bg-emerald-500 text-slate-950 shadow-sm"
+                        : "text-slate-300 hover:bg-slate-800/80"
+                    }`}
+                  >
+                    <span className="flex items-center gap-2">
+                      <Landmark className="w-3.5 h-3.5" />
+                      Banking &amp; Reconcile
+                    </span>
+                    <span
+                      className={`text-[9px] font-mono px-1.5 py-0.5 rounded ${
+                        activeNav === "BANKING"
+                          ? "bg-slate-950/20 text-slate-950"
+                          : "bg-sky-500/15 text-sky-400"
+                      }`}
+                    >
+                      Feeds
+                    </span>
+                  </button>
+
+                  <button
+                    onClick={() => openNavWindow("COMPANY_OPS")}
+                    className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                      activeNav === "COMPANY_OPS"
+                        ? "bg-emerald-500 text-slate-950 shadow-sm"
+                        : "text-slate-300 hover:bg-slate-800/80"
+                    }`}
+                  >
+                    <span className="flex items-center gap-2">
+                      <Package className="w-3.5 h-3.5" />
+                      Inventory, Tax &amp; Closing
+                    </span>
+                    <span
+                      className={`text-[9px] font-mono px-1.5 py-0.5 rounded ${
+                        activeNav === "COMPANY_OPS"
+                          ? "bg-slate-950/20 text-slate-950"
+                          : "bg-purple-500/15 text-purple-400"
+                      }`}
+                    >
+                      Ctrl+T
+                    </span>
+                  </button>
+
+                  <button
+                    onClick={() => openNavWindow("CHART_OF_ACCOUNTS")}
+                    className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                      activeNav === "CHART_OF_ACCOUNTS"
+                        ? "bg-emerald-500 text-slate-950 shadow-sm"
+                        : "text-slate-300 hover:bg-slate-800/80"
+                    }`}
+                  >
+                    <span className="flex items-center gap-2">
+                      <FolderTree className="w-3.5 h-3.5" />
+                      Chart of Accounts
+                    </span>
+                    <span
+                      className={`text-[9px] font-mono px-1.5 py-0.5 rounded ${
+                        activeNav === "CHART_OF_ACCOUNTS"
+                          ? "bg-slate-950/20 text-slate-950"
+                          : "bg-slate-800 text-slate-400"
+                      }`}
+                    >
+                      Ctrl+A
+                    </span>
+                  </button>
+
+                  <button
+                    onClick={() => openNavWindow("ACCOUNT_REGISTER")}
+                    className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                      activeNav === "ACCOUNT_REGISTER"
+                        ? "bg-emerald-500 text-slate-950 shadow-sm"
+                        : "text-slate-300 hover:bg-slate-800/80"
+                    }`}
+                  >
+                    <span className="flex items-center gap-2">
+                      <BookOpen className="w-3.5 h-3.5" />
+                      Account Register
+                    </span>
+                    <span
+                      className={`text-[9px] font-mono px-1.5 py-0.5 rounded ${
+                        activeNav === "ACCOUNT_REGISTER"
+                          ? "bg-slate-950/20 text-slate-950"
+                          : "bg-slate-800 text-slate-400"
+                      }`}
+                    >
+                      Ctrl+R
+                    </span>
+                  </button>
+
+                  <button
+                    onClick={() => openNavWindow("JOURNAL_ENTRIES")}
+                    className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                      activeNav === "JOURNAL_ENTRIES"
+                        ? "bg-emerald-500 text-slate-950 shadow-sm"
+                        : "text-slate-300 hover:bg-slate-800/80"
+                    }`}
+                  >
+                    <span className="flex items-center gap-2">
+                      <Scale className="w-3.5 h-3.5" />
+                      General Journal
+                    </span>
+                    <span
+                      className={`text-[9px] font-mono px-1.5 py-0.5 rounded ${
+                        activeNav === "JOURNAL_ENTRIES"
+                          ? "bg-slate-950/20 text-slate-950"
+                          : "bg-slate-800 text-slate-400"
+                      }`}
+                    >
+                      Ctrl+G
+                    </span>
+                  </button>
+
+                  <button
+                    onClick={() => openNavWindow("REPORTS")}
+                    className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                      activeNav === "REPORTS"
+                        ? "bg-emerald-500 text-slate-950 shadow-sm"
+                        : "text-slate-300 hover:bg-slate-800/80"
+                    }`}
+                  >
+                    <span className="flex items-center gap-2">
+                      <BarChart3 className="w-3.5 h-3.5" />
+                      Report Center
+                    </span>
+                  </button>
+
+                  {/* Compact QuickBooks "View Balances" Mini-Panel */}
+                  <div className="pt-3 mt-2 border-t border-slate-800/80">
+                    <div className="px-2 pb-1.5 flex items-center justify-between">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                        View Balances
+                      </span>
+                      <button
+                        onClick={() => setLeftBarTab("BALANCES")}
+                        className="text-[10px] text-emerald-400 hover:underline cursor-pointer"
+                      >
+                        All ({balanceAccounts.length})
+                      </button>
+                    </div>
+                    <div className="space-y-1">
+                      {balanceAccounts.slice(0, 5).map((acc) => (
+                        <button
+                          key={acc.account.id}
+                          onClick={() => handleOpenRegister(acc.account.id)}
+                          title="Click to open Account Register"
+                          className="w-full px-2 py-1.5 rounded-lg bg-slate-950/70 hover:bg-slate-800/80 border border-slate-800/60 flex items-center justify-between text-[11px] cursor-pointer transition"
+                        >
+                          <span className="truncate text-slate-300 pr-2">
+                            {acc.account.name}
+                          </span>
+                          <span className="font-mono font-semibold text-emerald-300 shrink-0">
+                            {formatCents(acc.balance_cents)}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Tab 2: Full QuickBooks "View Balances" List */}
+              {leftBarTab === "BALANCES" && (
+                <div className="flex-1 overflow-y-auto px-2.5 py-2.5 space-y-1.5">
+                  <div className="px-2 pb-1 flex items-center justify-between">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                      Key Account Balances
+                    </span>
+                    <Wallet className="w-3.5 h-3.5 text-emerald-400" />
+                  </div>
+                  <div className="relative mb-2">
+                    <Search className="w-3 h-3 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={sidebarBalanceSearch}
+                      onChange={(e) => setSidebarBalanceSearch(e.target.value)}
+                      placeholder="Filter accounts..."
+                      className="w-full pl-7 pr-6 py-1 rounded-lg bg-slate-950 border border-slate-800 text-[11px] text-slate-200 placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                    />
+                    {sidebarBalanceSearch && (
+                      <button
+                        type="button"
+                        onClick={() => setSidebarBalanceSearch("")}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300 cursor-pointer"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    )}
+                  </div>
+                  {balanceAccounts
+                    .filter((acc) => {
+                      const q = sidebarBalanceSearch.trim().toLowerCase();
+                      if (!q) return true;
+                      return (
+                        acc.account.name.toLowerCase().includes(q) ||
+                        acc.account.code.toLowerCase().includes(q) ||
+                        acc.account.description.toLowerCase().includes(q) ||
+                        acc.account.account_subtype.toLowerCase().includes(q) ||
+                        formatCents(acc.balance_cents).toLowerCase().includes(q)
+                      );
+                    })
+                    .map((acc) => (
+                      <button
+                        key={acc.account.id}
+                        onClick={() => handleOpenRegister(acc.account.id)}
+                        className="w-full p-2 rounded-lg bg-slate-950/80 hover:bg-slate-800 border border-slate-800 text-left cursor-pointer transition"
+                      >
+                        <div className="flex items-center justify-between text-xs font-medium text-slate-200">
+                          <span className="truncate">{acc.account.name}</span>
+                          <span className="font-mono font-semibold text-emerald-300 ml-2 shrink-0">
+                            {formatCents(acc.balance_cents)}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between mt-0.5 text-[10px] text-slate-500">
+                          <span className="font-mono">#{acc.account.code}</span>
+                          <span>{acc.account.account_subtype}</span>
+                        </div>
+                      </button>
+                    ))}
+                </div>
+              )}
+
+              {/* Tab 3: QuickBooks Vertical "Open Window List" */}
+              {leftBarTab === "WINDOWS" && (
+                <div className="flex-1 overflow-y-auto px-2.5 py-2.5 space-y-1">
+                  <div className="px-2 pb-1 flex items-center justify-between">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                      Open Window List
+                    </span>
+                    <Layers className="w-3.5 h-3.5 text-sky-400" />
+                  </div>
+                  {openWindows.map((win) => {
+                    const active = activeNav === win;
+                    return (
+                      <div
+                        key={win}
+                        onClick={() => setActiveNav(win)}
+                        className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs font-medium cursor-pointer transition ${
+                          active
+                            ? "bg-emerald-500 text-slate-950 font-semibold"
+                            : "text-slate-300 hover:bg-slate-800"
+                        }`}
+                      >
+                        <span className="truncate">
+                          {NAV_METADATA[win].shortLabel}
+                        </span>
+                        {win !== "HOME" && (
+                          <button
+                            onClick={(e) => closeNavWindow(win, e)}
+                            className={`p-0.5 rounded ${
+                              active
+                                ? "hover:bg-slate-950/20 text-slate-950"
+                                : "hover:text-rose-400 text-slate-400"
+                            }`}
+                            title="Close Window"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Bottom Storage Engine Telemetry & Settings Button */}
+            <div className="p-2.5 border-t border-slate-800 space-y-2">
+              <div className="p-2 rounded-xl bg-slate-950/80 border border-slate-800/80 space-y-1 text-[10px]">
+                <div className="flex items-center justify-between text-slate-400">
+                  <span className="inline-flex items-center gap-1">
+                    <Database className="w-3 h-3 text-sky-400" />
+                    OLTP Store
+                  </span>
+                  <span className="font-mono text-sky-300">SQLite WAL</span>
+                </div>
+                <div className="flex items-center justify-between text-slate-400">
+                  <span className="inline-flex items-center gap-1">
+                    <Zap className="w-3 h-3 text-amber-400" />
+                    OLAP Reports
+                  </span>
+                  <span className="font-mono text-amber-300">DuckDB Engine</span>
+                </div>
+              </div>
+
+              <button
+                onClick={() => openSettingsTab("QB_IMPORT_EXPORT")}
+                className="w-full flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200 transition-colors cursor-pointer"
+              >
+                <Settings className="w-3.5 h-3.5 text-emerald-400" />
+                Settings &amp; QB Import/Export
+              </button>
+            </div>
+          </aside>
+        )}
+
+        {/* Main Content Area */}
+        <main className="flex-1 flex flex-col min-w-0 min-h-0">
+          {/* QuickBooks Open Window Tab Bar */}
+          <div className="h-9 px-3 bg-slate-950 border-b border-slate-800 flex items-center justify-between gap-2 overflow-x-auto shrink-0">
+            <div className="flex items-center gap-1.5">
+              <span className="text-[10px] font-mono uppercase tracking-wider text-slate-500 mr-1">
+                Open Windows:
+              </span>
+              {openWindows.map((win) => {
+                const active = activeNav === win;
+                return (
+                  <div
+                    key={win}
+                    onClick={() => setActiveNav(win)}
+                    className={`group inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded text-xs font-medium cursor-pointer transition ${
+                      active
+                        ? "bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
+                        : "bg-slate-900 text-slate-400 hover:text-slate-200 border border-slate-800"
+                    }`}
+                  >
+                    <span>{NAV_METADATA[win].shortLabel}</span>
+                    {win !== "HOME" && (
+                      <button
+                        onClick={(e) => closeNavWindow(win, e)}
+                        className="opacity-60 hover:opacity-100 hover:text-rose-400"
+                        title="Close Window"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0 relative">
+              {settingsMenuOpen && (
+                <div className="absolute right-0 top-7 w-64 rounded-xl bg-slate-900 border border-slate-700 shadow-2xl py-1.5 z-50 text-xs">
+                  <button
+                    onClick={() => openSettingsTab("QB_IMPORT_EXPORT")}
+                    className="w-full px-3.5 py-2 text-left text-slate-200 hover:bg-slate-800 flex items-center gap-2 cursor-pointer"
+                  >
+                    <Upload className="w-3.5 h-3.5 text-emerald-400" />
+                    <div>
+                      <div className="font-semibold text-white">
+                        QuickBooks Import / Export
+                      </div>
+                      <div className="text-[10px] text-slate-400">
+                        Open .QBB, .QBW, .IIF, .QBO, .QBJ
+                      </div>
+                    </div>
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Workspace Subheader */}
+          {activeNav !== "HOME" &&
+            activeNav !== "QB_IMPORT" &&
+            activeNav !== "BANKING" &&
+            activeNav !== "COMPANY_OPS" && (
+              <header className="h-12 px-6 bg-slate-900/60 border-b border-slate-800 flex items-center justify-between shrink-0">
+                <div>
+                  <h1 className="text-sm font-bold text-slate-100">
+                    {NAV_METADATA[activeNav].title}
+                  </h1>
+                  <p className="text-[10px] text-slate-400">
+                    {dbPath || "Local Company Database"}
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => openNavWindow("JOURNAL_ENTRIES")}
+                    className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200 cursor-pointer"
+                  >
+                    + Make Journal Entry (Ctrl+G)
+                  </button>
+                  <button
+                    onClick={() => {
+                      setReportSubTab("PNL");
+                      openNavWindow("REPORTS");
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/30 hover:bg-emerald-500/25 text-xs font-semibold text-emerald-300 cursor-pointer"
+                  >
+                    Profit &amp; Loss / Balance Sheet
+                  </button>
+                </div>
+              </header>
+            )}
+
+        {/* Scrollable Workspace Content */}
+        <div
+          className={`flex-1 overflow-y-auto ${
+            activeNav === "HOME" ||
+            activeNav === "QB_IMPORT" ||
+            activeNav === "BANKING" ||
+            activeNav === "COMPANY_OPS"
+              ? ""
+              : "p-6"
+          }`}
+        >
+          {loading ? (
+            <div className="py-20 text-center text-sm text-slate-400">
+              Loading offline SQLite &amp; DuckDB engines...
+            </div>
+          ) : (
+            <>
+              {activeNav === "HOME" && (
+                <HomeWorkflowView
+                  company={company}
+                  accounts={accounts}
+                  onNavigateTab={handleWorkflowNavigate}
+                  onRefresh={refreshAll}
+                />
+              )}
+
+              {activeNav === "CUSTOMERS_AR" && (
+                <CustomersArView
+                  accounts={accounts}
+                  initialSubTab={arSubTab}
+                  onRefreshLedger={refreshAll}
+                  onOpenRegister={handleOpenRegister}
+                  onInspectJournalEntry={handleInspectJournalEntry}
+                />
+              )}
+
+              {activeNav === "VENDORS_AP" && (
+                <VendorsApView
+                  accounts={accounts}
+                  initialSubTab={apSubTab}
+                  onRefreshLedger={refreshAll}
+                  onOpenRegister={handleOpenRegister}
+                  onInspectJournalEntry={handleInspectJournalEntry}
+                />
+              )}
+
+              {activeNav === "BANKING" && (
+                <BankingView
+                  accounts={accounts}
+                  initialSubTab={bankingSubTab}
+                  onDataChanged={refreshAll}
+                  onOpenRegisterAccount={handleOpenRegister}
+                />
+              )}
+
+              {activeNav === "COMPANY_OPS" && (
+                <OperationsView
+                  accounts={accounts}
+                  initialSubTab={opsSubTab}
+                  onDataChanged={refreshAll}
+                  onInspectJournalEntry={handleInspectJournalEntry}
+                />
+              )}
+
+              {activeNav === "CHART_OF_ACCOUNTS" && (
+                <ChartOfAccountsView
+                  accounts={accounts}
+                  onCreateAccount={handleCreateAccount}
+                  onUpdateAccount={handleUpdateAccount}
+                  onOpenRegister={handleOpenRegister}
+                />
+              )}
+
+              {activeNav === "JOURNAL_ENTRIES" && (
+                <JournalEntriesView
+                  accounts={accounts}
+                  entries={entries}
+                  nextEntryNumber={nextJeNumber}
+                  selectedEntryId={selectedJournalEntryId}
+                  onCreateEntry={handleCreateJournalEntry}
+                  onPostDraft={handlePostDraft}
+                  onReverseEntry={handleReverseEntry}
+                  onVoidEntry={handleVoidEntry}
+                  onOpenRegister={handleOpenRegister}
+                />
+              )}
+
+              {activeNav === "ACCOUNT_REGISTER" && (
+                <AccountRegisterView
+                  accounts={accounts}
+                  selectedAccountId={selectedRegisterAccountId}
+                  onSelectAccount={setSelectedRegisterAccountId}
+                  onInspectJournalEntry={handleInspectJournalEntry}
+                />
+              )}
+
+              {activeNav === "REPORTS" && (
+                <ReportsView
+                  initialSubTab={reportSubTab}
+                  onOpenRegister={handleOpenRegister}
+                  onInspectJournalEntry={handleInspectJournalEntry}
+                />
+              )}
+
+              {activeNav === "QB_IMPORT" && (
+                <QuickBooksImportView
+                  currentCompanyName={company?.name || "ledger_company"}
+                  onImportCommitted={refreshAll}
+                  onNavigateTab={(t) => handleWorkflowNavigate(t)}
+                />
+              )}
+            </>
+          )}
+        </div>
+        </main>
+      </div>
+
+      {settingsOpen && company && (
+        <CompanySettingsModal
+          company={company}
+          dbPath={dbPath}
+          initialTab={settingsInitialTab}
+          onClose={() => setSettingsOpen(false)}
+          onReinitializeCompany={handleReinitializeCompany}
+          onUpdateClosingDate={handleUpdateClosingDate}
+          onSeedSampleTransactions={handleSeedSamples}
+          onImportCommitted={refreshAll}
+          onNavigateAfterImport={(t) => handleWorkflowNavigate(t)}
+        />
+      )}
+    </div>
+  );
+};

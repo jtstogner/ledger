@@ -1,0 +1,262 @@
+use crate::error::LedgerError;
+use crate::reports::ReportEngine;
+use serde::{Deserialize, Serialize};
+use std::fmt;
+use std::str::FromStr;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum InvoiceStatus {
+    Draft,
+    Open,
+    Partial,
+    Paid,
+    Voided,
+}
+
+impl InvoiceStatus {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            InvoiceStatus::Draft => "DRAFT",
+            InvoiceStatus::Open => "OPEN",
+            InvoiceStatus::Partial => "PARTIAL",
+            InvoiceStatus::Paid => "PAID",
+            InvoiceStatus::Voided => "VOIDED",
+        }
+    }
+}
+
+impl fmt::Display for InvoiceStatus {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.as_str())
+    }
+}
+
+impl FromStr for InvoiceStatus {
+    type Err = LedgerError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s.trim().to_uppercase().as_str() {
+            "DRAFT" => Ok(InvoiceStatus::Draft),
+            "OPEN" => Ok(InvoiceStatus::Open),
+            "PARTIAL" => Ok(InvoiceStatus::Partial),
+            "PAID" => Ok(InvoiceStatus::Paid),
+            "VOIDED" | "VOID" => Ok(InvoiceStatus::Voided),
+            other => Err(LedgerError::Validation(format!(
+                "Unknown invoice status '{}'",
+                other
+            ))),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct InvoiceLine {
+    pub id: String,
+    pub invoice_id: String,
+    pub line_number: usize,
+    pub item_id: Option<String>,
+    pub item_name: String,
+    pub description: String,
+    /// Quantity scaled by 100 (e.g. 100 = 1.00 unit, 250 = 2.50 hours)
+    pub quantity_hundredths: i64,
+    pub unit_price_cents: i64,
+    pub amount_cents: i64,
+    pub income_account_id: String,
+    pub income_account_code: String,
+    pub income_account_name: String,
+    pub class_name: Option<String>,
+    pub is_taxable: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Invoice {
+    pub id: String,
+    pub invoice_number: String,
+    pub customer_id: String,
+    pub customer_name: String,
+    pub invoice_date: String,
+    pub due_date: String,
+    pub terms: String,
+    pub status: InvoiceStatus,
+    pub ar_account_id: String,
+    pub memo: String,
+    pub customer_message: String,
+    pub subtotal_cents: i64,
+    /// Sales tax rate in basis points (e.g., 825 = 8.25%)
+    pub tax_rate_bps: i64,
+    pub tax_cents: i64,
+    pub total_cents: i64,
+    pub amount_paid_cents: i64,
+    pub balance_due_cents: i64,
+    pub journal_entry_id: Option<String>,
+    pub created_at: String,
+    pub lines: Vec<InvoiceLine>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NewInvoiceLineInput {
+    pub item_id: Option<String>,
+    pub item_name: String,
+    pub description: String,
+    pub quantity_hundredths: i64,
+    pub unit_price_cents: i64,
+    pub amount_cents: i64,
+    pub income_account_id: Option<String>,
+    pub class_name: Option<String>,
+    pub is_taxable: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NewInvoiceInput {
+    pub invoice_number: Option<String>,
+    pub customer_id: String,
+    pub invoice_date: String,
+    pub due_date: String,
+    pub terms: String,
+    pub ar_account_id: Option<String>,
+    pub memo: String,
+    pub customer_message: String,
+    pub tax_rate_bps: i64,
+    pub post_immediately: bool,
+    pub lines: Vec<NewInvoiceLineInput>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PaymentAllocation {
+    pub id: String,
+    pub payment_id: String,
+    pub invoice_id: String,
+    pub invoice_number: String,
+    pub amount_cents: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CustomerPayment {
+    pub id: String,
+    pub payment_number: String,
+    pub customer_id: String,
+    pub customer_name: String,
+    pub payment_date: String,
+    pub payment_method: String, // "CHECK", "ACH", "CREDIT_CARD", "WIRE", "CASH"
+    pub reference_number: String,
+    pub deposit_to_account_id: String,
+    pub deposit_to_account_name: String,
+    pub total_amount_cents: i64,
+    pub memo: String,
+    pub journal_entry_id: String,
+    /// Set once a payment sitting in Undeposited Funds is batched into a BankDeposit
+    pub bank_deposit_id: Option<String>,
+    pub created_at: String,
+    pub allocations: Vec<PaymentAllocation>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NewPaymentAllocationInput {
+    pub invoice_id: String,
+    pub amount_cents: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NewCustomerPaymentInput {
+    pub customer_id: String,
+    pub payment_date: String,
+    pub payment_method: String,
+    pub reference_number: String,
+    /// If None, defaults to `1200 · Undeposited Funds` (standard QuickBooks workflow)
+    pub deposit_to_account_id: Option<String>,
+    pub memo: String,
+    pub allocations: Vec<NewPaymentAllocationInput>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct BankDeposit {
+    pub id: String,
+    pub deposit_number: String,
+    pub deposit_date: String,
+    pub bank_account_id: String,
+    pub bank_account_name: String,
+    pub memo: String,
+    pub gross_deposit_cents: i64,
+    pub fee_account_id: Option<String>,
+    pub fee_cents: i64,
+    pub net_deposit_cents: i64,
+    pub journal_entry_id: String,
+    pub payment_ids: Vec<String>,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NewBankDepositInput {
+    pub deposit_date: String,
+    pub bank_account_id: String,
+    pub memo: String,
+    pub payment_ids: Vec<String>,
+    pub fee_account_id: Option<String>,
+    pub fee_cents: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NewCustomerInput {
+    pub name: String,
+    pub company_name: String,
+    pub parent_id: Option<String>,
+    pub email: String,
+    pub phone: String,
+    pub billing_address: String,
+    pub terms: String,
+    pub credit_limit_cents: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NewCatalogItemInput {
+    pub name: String,
+    pub item_type: String,
+    pub description: String,
+    pub sales_price_cents: i64,
+    pub purchase_cost_cents: i64,
+    pub income_account_id: Option<String>,
+    pub expense_account_id: Option<String>,
+    pub is_taxable: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ArAgingInvoiceRow {
+    pub invoice_id: String,
+    pub invoice_number: String,
+    pub customer_id: String,
+    pub customer_name: String,
+    pub invoice_date: String,
+    pub due_date: String,
+    pub days_past_due: i64,
+    pub bucket: String, // "CURRENT", "1_30", "31_60", "61_90", "OVER_90"
+    pub total_cents: i64,
+    pub balance_due_cents: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ArAgingCustomerRow {
+    pub customer_id: String,
+    pub customer_name: String,
+    pub current_cents: i64,
+    pub days_1_30_cents: i64,
+    pub days_31_60_cents: i64,
+    pub days_61_90_cents: i64,
+    pub over_90_cents: i64,
+    pub total_balance_cents: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ArAgingReport {
+    pub engine: ReportEngine,
+    pub as_of_date: String,
+    pub execution_time_us: u64,
+    pub customer_rows: Vec<ArAgingCustomerRow>,
+    pub invoice_rows: Vec<ArAgingInvoiceRow>,
+    pub total_current_cents: i64,
+    pub total_1_30_cents: i64,
+    pub total_31_60_cents: i64,
+    pub total_61_90_cents: i64,
+    pub total_over_90_cents: i64,
+    pub grand_total_cents: i64,
+}
+

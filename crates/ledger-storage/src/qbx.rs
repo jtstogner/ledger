@@ -1,0 +1,1682 @@
+use crate::{
+    qbb_crypto::{decode_input_bytes, pack_qbb_container, unpack_qbb_bytes, QbbUnpackOutcome},
+    InitCompanyInput, LedgerStorage,
+};
+use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
+use chrono::NaiveDate;
+use ledger_core::{
+    AccountSubtype, AccountType, ChartTemplate, LedgerError, LedgerResult, Money, NewAccountInput,
+    NewJournalEntryInput, NewJournalLineInput, NormalBalance, ReportEngine,
+};
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct StagedQbAccount {
+    pub code: String,
+    pub name: String,
+    pub subtype: AccountSubtype,
+    pub account_type: AccountType,
+    pub normal_balance: NormalBalance,
+    pub description: String,
+    pub opening_balance_cents: i64,
+    pub exists_in_ledger: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct StagedQbEntity {
+    pub entity_kind: String, // "CUSTOMER", "VENDOR", "ITEM", "CLASS"
+    pub name: String,
+    pub company_name: String,
+    pub details: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct StagedQbLine {
+    pub account_code: String,
+    pub account_name: String,
+    pub description: String,
+    pub entity_name: Option<String>,
+    pub class_name: Option<String>,
+    pub debit_cents: i64,
+    pub credit_cents: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct StagedQbTransaction {
+    pub entry_number: String,
+    pub entry_date: String,
+    pub trns_type: String,
+    pub memo: String,
+    pub lines: Vec<StagedQbLine>,
+    pub total_debit_cents: i64,
+    pub total_credit_cents: i64,
+    pub is_balanced: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct QbImportPreview {
+    pub file_name: String,
+    pub detected_format: String, // "IIF", "QBO_OFX", "QBJ", "QB_CSV", "QBB_QBW", "QBB_ENCRYPTED"
+    pub accounts: Vec<StagedQbAccount>,
+    pub entities: Vec<StagedQbEntity>,
+    pub transactions: Vec<StagedQbTransaction>,
+    pub total_debit_cents: i64,
+    pub total_credit_cents: i64,
+    pub trial_balance_discrepancy_cents: i64,
+    pub is_balanced: bool,
+    pub warnings: Vec<String>,
+    #[serde(default)]
+    pub is_encrypted: bool,
+    #[serde(default)]
+    pub encryption_status: String, // "NONE", "UNLOCKED", "PASSWORD_REQUIRED", "INVALID_PASSWORD"
+    #[serde(default)]
+    pub encryption_cipher: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct QbImportCommitResult {
+    pub imported_accounts: usize,
+    pub imported_entities: usize,
+    pub imported_transactions: usize,
+    pub trial_balance_total_debits_cents: i64,
+    pub trial_balance_total_credits_cents: i64,
+    pub is_trial_balance_verified: bool,
+}
+
+fn map_qb_accnttype(qb_type: &str) -> AccountSubtype {
+    match qb_type.trim().to_uppercase().as_str() {
+        "BANK" | "CHECKING" | "SAVINGS" => AccountSubtype::Bank,
+        "AR" | "ACCOUNTS RECEIVABLE" => AccountSubtype::AccountsReceivable,
+        "OCASSET" | "OTHER CURRENT ASSET" => AccountSubtype::OtherCurrentAsset,
+        "INV" | "INVENTORY" | "INVENTORY ASSET" => AccountSubtype::Inventory,
+        "FIXASSET" | "FIXED ASSET" => AccountSubtype::FixedAsset,
+        "OASSET" | "OTHER ASSET" => AccountSubtype::OtherAsset,
+        "AP" | "ACCOUNTS PAYABLE" => AccountSubtype::AccountsPayable,
+        "CCARD" | "CREDIT CARD" => AccountSubtype::CreditCard,
+        "OCLIAB" | "OTHER CURRENT LIABILITY" => AccountSubtype::OtherCurrentLiability,
+        "LTLIAB" | "LONG TERM LIABILITY" => AccountSubtype::LongTermLiability,
+        "EQUITY" | "OWNERS EQUITY" => AccountSubtype::OwnersEquity,
+        "RET EARNINGS" | "RETAINED EARNINGS" => AccountSubtype::RetainedEarnings,
+        "INC" | "INCOME" | "REVENUE" => AccountSubtype::Income,
+        "EXINC" | "OTHER INCOME" => AccountSubtype::OtherIncome,
+        "COGS" | "COST OF GOODS SOLD" => AccountSubtype::CostOfGoodsSold,
+        "EXP" | "EXPENSE" => AccountSubtype::Expense,
+        "EXEXP" | "OTHER EXPENSE" => AccountSubtype::OtherExpense,
+        _ => AccountSubtype::Expense,
+    }
+}
+
+fn infer_subtype_from_name(name: &str) -> AccountSubtype {
+    let lower = name.to_lowercase();
+    if lower.contains("checking") || lower.contains("savings") || lower.contains("bank") || lower.contains("cash") {
+        AccountSubtype::Bank
+    } else if lower.contains("receivable") {
+        AccountSubtype::AccountsReceivable
+    } else if lower.contains("undeposited") || lower.contains("prepaid") {
+        AccountSubtype::OtherCurrentAsset
+    } else if lower.contains("inventory") {
+        AccountSubtype::Inventory
+    } else if lower.contains("equipment") || lower.contains("depreciation") || lower.contains("furniture") || lower.contains("vehicle") {
+        AccountSubtype::FixedAsset
+    } else if lower.contains("payable") {
+        AccountSubtype::AccountsPayable
+    } else if lower.contains("credit card") || lower.contains("visa") || lower.contains("amex") || lower.contains("mastercard") {
+        AccountSubtype::CreditCard
+    } else if lower.contains("tax payable") || lower.contains("payroll liab") || lower.contains("unearned") {
+        AccountSubtype::OtherCurrentLiability
+    } else if lower.contains("loan") || lower.contains("note payable") || lower.contains("mortgage") {
+        AccountSubtype::LongTermLiability
+    } else if lower.contains("retained earnings") {
+        AccountSubtype::RetainedEarnings
+    } else if lower.contains("opening balance") {
+        AccountSubtype::OpeningBalanceEquity
+    } else if lower.contains("equity") || lower.contains("capital") || lower.contains("draw") || lower.contains("distribution") {
+        AccountSubtype::OwnersEquity
+    } else if lower.contains("revenue") || lower.contains("sales") || lower.contains("income") || lower.contains("consulting") || lower.contains("retainer") {
+        AccountSubtype::Income
+    } else if lower.contains("cogs") || lower.contains("cost of goods") || lower.contains("freight") {
+        AccountSubtype::CostOfGoodsSold
+    } else {
+        AccountSubtype::Expense
+    }
+}
+
+fn parse_qb_date(raw: &str) -> String {
+    let s = raw.trim();
+    if s.is_empty() {
+        return "2026-10-01".to_string();
+    }
+    if NaiveDate::parse_from_str(s, "%Y-%m-%d").is_ok() {
+        return s.to_string();
+    }
+    for fmt in ["%m/%d/%Y", "%m/%d/%y", "%m-%d-%Y", "%Y%m%d"] {
+        if let Ok(d) = NaiveDate::parse_from_str(s, fmt) {
+            return d.format("%Y-%m-%d").to_string();
+        }
+    }
+    // OFX date format e.g. 20261015120000[-5:EST]
+    if s.len() >= 8 && s.chars().take(8).all(|c| c.is_ascii_digit()) {
+        if let Ok(d) = NaiveDate::parse_from_str(&s[0..8], "%Y%m%d") {
+            return d.format("%Y-%m-%d").to_string();
+        }
+    }
+    "2026-10-01".to_string()
+}
+
+struct CodeGenerator {
+    used_codes: HashSet<String>,
+    next_by_prefix: HashMap<u32, u32>,
+}
+
+impl CodeGenerator {
+    fn new(existing_codes: HashSet<String>) -> Self {
+        let mut next_by_prefix = HashMap::new();
+        next_by_prefix.insert(1000, 1010);
+        next_by_prefix.insert(2000, 2010);
+        next_by_prefix.insert(3000, 3010);
+        next_by_prefix.insert(4000, 4010);
+        next_by_prefix.insert(5000, 5010);
+        next_by_prefix.insert(6000, 6010);
+        Self {
+            used_codes: existing_codes,
+            next_by_prefix,
+        }
+    }
+
+    fn assign_code(&mut self, explicit_code: Option<&str>, subtype: AccountSubtype) -> String {
+        if let Some(c) = explicit_code {
+            let trimmed = c.trim();
+            if !trimmed.is_empty() && !self.used_codes.contains(trimmed) {
+                self.used_codes.insert(trimmed.to_string());
+                return trimmed.to_string();
+            }
+        }
+
+        let base = match subtype {
+            AccountSubtype::CostOfGoodsSold => 5000,
+            _ => match subtype.account_type() {
+                AccountType::Asset => 1000,
+                AccountType::Liability => 2000,
+                AccountType::Equity => 3000,
+                AccountType::Revenue => 4000,
+                AccountType::Expense => 6000,
+            },
+        };
+
+        let counter = self.next_by_prefix.entry(base).or_insert(base + 10);
+        loop {
+            let candidate = counter.to_string();
+            *counter += 10;
+            if !self.used_codes.contains(&candidate) {
+                self.used_codes.insert(candidate.clone());
+                return candidate;
+            }
+        }
+    }
+}
+
+impl LedgerStorage {
+    /// Parses a QuickBooks file (.iif, .qbo/.ofx/.qfx, .qbj, .csv, or .qbb/.qbw) into an interactive staging preview.
+    pub fn preview_qb_import(
+        &self,
+        file_name: &str,
+        content: &str,
+    ) -> LedgerResult<QbImportPreview> {
+        self.preview_qb_import_with_password(file_name, content, None)
+    }
+
+    /// Parses a QuickBooks file (.iif, .qbo/.ofx/.qfx, .qbj, .csv, or encrypted/unencrypted .qbb/.qbw)
+    /// into an interactive staging preview, unlocking encrypted `.qbb` containers with `password`.
+    pub fn preview_qb_import_with_password(
+        &self,
+        file_name: &str,
+        content: &str,
+        password: Option<&str>,
+    ) -> LedgerResult<QbImportPreview> {
+        let existing_accounts = self.list_accounts_with_balances(true, None)?;
+        let mut existing_by_name: HashMap<String, (String, AccountSubtype)> = HashMap::new();
+        let mut existing_by_code: HashMap<String, (String, AccountSubtype)> = HashMap::new();
+        let mut used_codes: HashSet<String> = HashSet::new();
+
+        for acc in &existing_accounts {
+            let lower = acc.account.name.to_lowercase();
+            existing_by_name.insert(
+                lower.clone(),
+                (acc.account.code.clone(), acc.account.account_subtype),
+            );
+            if lower == "accounts receivable (a/r)" {
+                existing_by_name.insert(
+                    "accounts receivable".to_string(),
+                    (acc.account.code.clone(), acc.account.account_subtype),
+                );
+            } else if lower == "accounts payable (a/p)" {
+                existing_by_name.insert(
+                    "accounts payable".to_string(),
+                    (acc.account.code.clone(), acc.account.account_subtype),
+                );
+            }
+            existing_by_code.insert(
+                acc.account.code.clone(),
+                (acc.account.name.clone(), acc.account.account_subtype),
+            );
+            used_codes.insert(acc.account.code.clone());
+        }
+
+        let lower_name = file_name.trim().to_lowercase();
+        let trimmed_content = content.trim();
+
+        if lower_name.ends_with(".qbb")
+            || lower_name.ends_with(".qbw")
+            || trimmed_content.starts_with("QBB_BASE64:")
+        {
+            self.parse_qbb_qbw_preview(
+                file_name,
+                content,
+                password,
+                &existing_by_name,
+                &existing_by_code,
+                used_codes,
+            )
+        } else if lower_name.ends_with(".iif")
+            || trimmed_content.starts_with("!ACCNT")
+            || trimmed_content.starts_with("!TRNS")
+            || trimmed_content.starts_with("!HDR")
+        {
+            self.parse_iif_preview(
+                file_name,
+                content,
+                &existing_by_name,
+                &existing_by_code,
+                used_codes,
+            )
+        } else if lower_name.ends_with(".qbo")
+            || lower_name.ends_with(".ofx")
+            || lower_name.ends_with(".qfx")
+            || trimmed_content.contains("<OFX>")
+            || trimmed_content.contains("<STMTTRN>")
+        {
+            self.parse_qbo_ofx_preview(
+                file_name,
+                content,
+                &existing_by_name,
+                &existing_by_code,
+                used_codes,
+            )
+        } else if lower_name.ends_with(".qbj") || trimmed_content.starts_with('{') {
+            self.parse_qbj_preview(
+                file_name,
+                content,
+                &existing_by_name,
+                &existing_by_code,
+                used_codes,
+            )
+        } else {
+            self.parse_csv_preview(
+                file_name,
+                content,
+                &existing_by_name,
+                &existing_by_code,
+                used_codes,
+            )
+        }
+    }
+
+    fn parse_iif_preview(
+        &self,
+        file_name: &str,
+        content: &str,
+        existing_by_name: &HashMap<String, (String, AccountSubtype)>,
+        existing_by_code: &HashMap<String, (String, AccountSubtype)>,
+        used_codes: HashSet<String>,
+    ) -> LedgerResult<QbImportPreview> {
+        let mut code_gen = CodeGenerator::new(used_codes);
+        let mut accounts_map: HashMap<String, StagedQbAccount> = HashMap::new();
+        let mut entities: Vec<StagedQbEntity> = Vec::new();
+        let mut transactions: Vec<StagedQbTransaction> = Vec::new();
+        let mut warnings: Vec<String> = Vec::new();
+
+        let mut accnt_cols: Vec<String> = Vec::new();
+        let mut cust_cols: Vec<String> = Vec::new();
+        let mut vend_cols: Vec<String> = Vec::new();
+        let mut item_cols: Vec<String> = Vec::new();
+        let mut class_cols: Vec<String> = Vec::new();
+        let mut trns_cols: Vec<String> = Vec::new();
+        let mut spl_cols: Vec<String> = Vec::new();
+
+        let mut current_trns: Option<StagedQbTransaction> = None;
+        let mut auto_je_seq = 1usize;
+
+        for raw_line in content.lines() {
+            let line = raw_line.trim_end_matches(['\r', '\n']);
+            if line.trim().is_empty() {
+                continue;
+            }
+            let fields: Vec<&str> = line.split('\t').collect();
+            let tag = fields[0].trim().to_uppercase();
+
+            match tag.as_str() {
+                "!ACCNT" => {
+                    accnt_cols = fields.iter().map(|s| s.trim().to_uppercase()).collect();
+                }
+                "!CUST" => {
+                    cust_cols = fields.iter().map(|s| s.trim().to_uppercase()).collect();
+                }
+                "!VEND" => {
+                    vend_cols = fields.iter().map(|s| s.trim().to_uppercase()).collect();
+                }
+                "!INVITEM" => {
+                    item_cols = fields.iter().map(|s| s.trim().to_uppercase()).collect();
+                }
+                "!CLASS" => {
+                    class_cols = fields.iter().map(|s| s.trim().to_uppercase()).collect();
+                }
+                "!TRNS" => {
+                    trns_cols = fields.iter().map(|s| s.trim().to_uppercase()).collect();
+                }
+                "!SPL" => {
+                    spl_cols = fields.iter().map(|s| s.trim().to_uppercase()).collect();
+                }
+                "ACCNT" => {
+                    let get_f = |col: &str| -> String {
+                        accnt_cols
+                            .iter()
+                            .position(|c| c == col)
+                            .and_then(|i| fields.get(i))
+                            .map(|s| s.trim().to_string())
+                            .unwrap_or_default()
+                    };
+                    let name = get_f("NAME");
+                    if name.is_empty() {
+                        continue;
+                    }
+                    let qb_type = get_f("ACCNTTYPE");
+                    let accnum = get_f("ACCNUM");
+                    let desc = get_f("DESC");
+                    let subtype = if !qb_type.is_empty() {
+                        map_qb_accnttype(&qb_type)
+                    } else {
+                        infer_subtype_from_name(&name)
+                    };
+                    let acc_type = subtype.account_type();
+                    let normal_balance = acc_type.normal_balance();
+
+                    let (code, exists) = if let Some((existing_code, _)) =
+                        existing_by_name.get(&name.to_lowercase())
+                    {
+                        (existing_code.clone(), true)
+                    } else if !accnum.is_empty()
+                        && existing_by_code
+                            .get(&accnum)
+                            .map(|(_, ex_sub)| *ex_sub == subtype)
+                            .unwrap_or(false)
+                        && !accounts_map.values().any(|a| a.code == accnum)
+                    {
+                        (accnum, true)
+                    } else {
+                        (
+                            code_gen.assign_code(
+                                if accnum.is_empty() {
+                                    None
+                                } else {
+                                    Some(accnum.as_str())
+                                },
+                                subtype,
+                            ),
+                            false,
+                        )
+                    };
+
+                    accounts_map.insert(
+                        name.to_lowercase(),
+                        StagedQbAccount {
+                            code,
+                            name,
+                            subtype,
+                            account_type: acc_type,
+                            normal_balance,
+                            description: desc,
+                            opening_balance_cents: 0,
+                            exists_in_ledger: exists,
+                        },
+                    );
+                }
+                "CUST" => {
+                    let get_f = |col: &str| -> String {
+                        cust_cols
+                            .iter()
+                            .position(|c| c == col)
+                            .and_then(|i| fields.get(i))
+                            .map(|s| s.trim().to_string())
+                            .unwrap_or_default()
+                    };
+                    let name = get_f("NAME");
+                    if !name.is_empty() {
+                        entities.push(StagedQbEntity {
+                            entity_kind: "CUSTOMER".to_string(),
+                            name,
+                            company_name: get_f("COMPANYNAME"),
+                            details: get_f("BADDR1"),
+                        });
+                    }
+                }
+                "VEND" => {
+                    let get_f = |col: &str| -> String {
+                        vend_cols
+                            .iter()
+                            .position(|c| c == col)
+                            .and_then(|i| fields.get(i))
+                            .map(|s| s.trim().to_string())
+                            .unwrap_or_default()
+                    };
+                    let name = get_f("NAME");
+                    if !name.is_empty() {
+                        entities.push(StagedQbEntity {
+                            entity_kind: "VENDOR".to_string(),
+                            name,
+                            company_name: get_f("COMPANYNAME"),
+                            details: get_f("ADDR1"),
+                        });
+                    }
+                }
+                "INVITEM" => {
+                    let get_f = |col: &str| -> String {
+                        item_cols
+                            .iter()
+                            .position(|c| c == col)
+                            .and_then(|i| fields.get(i))
+                            .map(|s| s.trim().to_string())
+                            .unwrap_or_default()
+                    };
+                    let name = get_f("NAME");
+                    if !name.is_empty() {
+                        entities.push(StagedQbEntity {
+                            entity_kind: "ITEM".to_string(),
+                            name,
+                            company_name: get_f("INVITEMTYPE"),
+                            details: get_f("DESC"),
+                        });
+                    }
+                }
+                "CLASS" => {
+                    let get_f = |col: &str| -> String {
+                        class_cols
+                            .iter()
+                            .position(|c| c == col)
+                            .and_then(|i| fields.get(i))
+                            .map(|s| s.trim().to_string())
+                            .unwrap_or_default()
+                    };
+                    let name = get_f("NAME");
+                    if !name.is_empty() {
+                        entities.push(StagedQbEntity {
+                            entity_kind: "CLASS".to_string(),
+                            name,
+                            company_name: String::new(),
+                            details: "QuickBooks Class".to_string(),
+                        });
+                    }
+                }
+                "TRNS" => {
+                    if let Some(prev) = current_trns.take() {
+                        transactions.push(prev);
+                    }
+                    let get_f = |col: &str| -> String {
+                        trns_cols
+                            .iter()
+                            .position(|c| c == col)
+                            .and_then(|i| fields.get(i))
+                            .map(|s| s.trim().to_string())
+                            .unwrap_or_default()
+                    };
+                    let trns_type = {
+                        let t = get_f("TRNSTYPE");
+                        if t.is_empty() {
+                            "GENERAL_JOURNAL".to_string()
+                        } else {
+                            t
+                        }
+                    };
+                    let date = parse_qb_date(&get_f("DATE"));
+                    let accnt_name = get_f("ACCNT");
+                    let name_entity = get_f("NAME");
+                    let class_name = get_f("CLASS");
+                    let amount_cents = Money::parse_decimal(&get_f("AMOUNT"))
+                        .map(|m| m.cents())
+                        .unwrap_or(0);
+                    let docnum = get_f("DOCNUM");
+                    let memo = get_f("MEMO");
+
+                    let entry_number = if !docnum.is_empty() {
+                        format!("QB-{}", docnum)
+                    } else {
+                        let n = format!("QB-{:04}", auto_je_seq);
+                        auto_je_seq += 1;
+                        n
+                    };
+
+                    let mut tx = StagedQbTransaction {
+                        entry_number,
+                        entry_date: date,
+                        trns_type,
+                        memo: if memo.is_empty() {
+                            name_entity.clone()
+                        } else {
+                            memo.clone()
+                        },
+                        lines: Vec::new(),
+                        total_debit_cents: 0,
+                        total_credit_cents: 0,
+                        is_balanced: false,
+                    };
+
+                    if !accnt_name.is_empty() && amount_cents != 0 {
+                        let acc_info = Self::resolve_or_stage_account(
+                            &accnt_name,
+                            None,
+                            &mut accounts_map,
+                            existing_by_name,
+                            existing_by_code,
+                            &mut code_gen,
+                        );
+                        let (dr, cr) = if amount_cents > 0 {
+                            (amount_cents, 0)
+                        } else {
+                            (0, amount_cents.abs())
+                        };
+                        tx.lines.push(StagedQbLine {
+                            account_code: acc_info.code,
+                            account_name: acc_info.name,
+                            description: if memo.is_empty() {
+                                name_entity.clone()
+                            } else {
+                                memo
+                            },
+                            entity_name: if name_entity.is_empty() {
+                                None
+                            } else {
+                                Some(name_entity)
+                            },
+                            class_name: if class_name.is_empty() {
+                                None
+                            } else {
+                                Some(class_name)
+                            },
+                            debit_cents: dr,
+                            credit_cents: cr,
+                        });
+                    }
+                    current_trns = Some(tx);
+                }
+                "SPL" => {
+                    let get_f = |col: &str| -> String {
+                        spl_cols
+                            .iter()
+                            .position(|c| c == col)
+                            .and_then(|i| fields.get(i))
+                            .map(|s| s.trim().to_string())
+                            .unwrap_or_default()
+                    };
+                    let accnt_name = get_f("ACCNT");
+                    let name_entity = get_f("NAME");
+                    let class_name = get_f("CLASS");
+                    let memo = get_f("MEMO");
+                    let amount_cents = Money::parse_decimal(&get_f("AMOUNT"))
+                        .map(|m| m.cents())
+                        .unwrap_or(0);
+
+                    if let Some(ref mut tx) = current_trns {
+                        if !accnt_name.is_empty() && amount_cents != 0 {
+                            let acc_info = Self::resolve_or_stage_account(
+                                &accnt_name,
+                                None,
+                                &mut accounts_map,
+                                existing_by_name,
+                                existing_by_code,
+                                &mut code_gen,
+                            );
+                            let (dr, cr) = if amount_cents > 0 {
+                                (amount_cents, 0)
+                            } else {
+                                (0, amount_cents.abs())
+                            };
+                            tx.lines.push(StagedQbLine {
+                                account_code: acc_info.code,
+                                account_name: acc_info.name,
+                                description: if memo.is_empty() {
+                                    tx.memo.clone()
+                                } else {
+                                    memo
+                                },
+                                entity_name: if name_entity.is_empty() {
+                                    None
+                                } else {
+                                    Some(name_entity)
+                                },
+                                class_name: if class_name.is_empty() {
+                                    None
+                                } else {
+                                    Some(class_name)
+                                },
+                                debit_cents: dr,
+                                credit_cents: cr,
+                            });
+                        }
+                    }
+                }
+                "ENDTRNS" => {
+                    if let Some(mut tx) = current_trns.take() {
+                        tx.total_debit_cents = tx.lines.iter().map(|l| l.debit_cents).sum();
+                        tx.total_credit_cents = tx.lines.iter().map(|l| l.credit_cents).sum();
+                        tx.is_balanced = tx.lines.len() >= 2
+                            && tx.total_debit_cents > 0
+                            && tx.total_debit_cents == tx.total_credit_cents;
+                        if !tx.is_balanced {
+                            warnings.push(format!(
+                                "Transaction {} Debits ({}) != Credits ({})",
+                                tx.entry_number, tx.total_debit_cents, tx.total_credit_cents
+                            ));
+                        }
+                        transactions.push(tx);
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        if let Some(mut tx) = current_trns.take() {
+            tx.total_debit_cents = tx.lines.iter().map(|l| l.debit_cents).sum();
+            tx.total_credit_cents = tx.lines.iter().map(|l| l.credit_cents).sum();
+            tx.is_balanced = tx.lines.len() >= 2
+                && tx.total_debit_cents > 0
+                && tx.total_debit_cents == tx.total_credit_cents;
+            transactions.push(tx);
+        }
+
+        let mut accounts: Vec<StagedQbAccount> = accounts_map.into_values().collect();
+        accounts.sort_by(|a, b| a.code.cmp(&b.code));
+
+        let total_debit_cents: i64 = transactions.iter().map(|t| t.total_debit_cents).sum();
+        let total_credit_cents: i64 = transactions.iter().map(|t| t.total_credit_cents).sum();
+        let diff = (total_debit_cents - total_credit_cents).abs();
+
+        Ok(QbImportPreview {
+            file_name: file_name.to_string(),
+            detected_format: "IIF".to_string(),
+            accounts,
+            entities,
+            transactions,
+            total_debit_cents,
+            total_credit_cents,
+            trial_balance_discrepancy_cents: diff,
+            is_balanced: diff == 0,
+            warnings,
+            is_encrypted: false,
+            encryption_status: "NONE".to_string(),
+            encryption_cipher: None,
+        })
+    }
+
+    fn parse_qbo_ofx_preview(
+        &self,
+        file_name: &str,
+        content: &str,
+        existing_by_name: &HashMap<String, (String, AccountSubtype)>,
+        existing_by_code: &HashMap<String, (String, AccountSubtype)>,
+        used_codes: HashSet<String>,
+    ) -> LedgerResult<QbImportPreview> {
+        let mut code_gen = CodeGenerator::new(used_codes);
+        let mut accounts_map: HashMap<String, StagedQbAccount> = HashMap::new();
+        let mut transactions = Vec::new();
+        let mut entities = Vec::new();
+        let mut seen_payees = HashSet::new();
+
+        let bank_acc = Self::resolve_or_stage_account(
+            "Operating Checking",
+            Some(AccountSubtype::Bank),
+            &mut accounts_map,
+            existing_by_name,
+            existing_by_code,
+            &mut code_gen,
+        );
+
+        // Extract <STMTTRN> ... </STMTTRN> blocks
+        let mut seq = 1usize;
+        for block in content.split("<STMTTRN>").skip(1) {
+            let end_idx = block.find("</STMTTRN>").unwrap_or(block.len());
+            let inner = &block[..end_idx];
+
+            let extract_tag = |tag: &str| -> String {
+                let open = format!("<{}>", tag);
+                if let Some(pos) = inner.find(&open) {
+                    let rest = &inner[pos + open.len()..];
+                    let end = rest
+                        .find(['<', '\r', '\n'])
+                        .unwrap_or(rest.len());
+                    rest[..end].trim().to_string()
+                } else {
+                    String::new()
+                }
+            };
+
+            let dt_posted = parse_qb_date(&extract_tag("DTPOSTED"));
+            let trn_amt = Money::parse_decimal(&extract_tag("TRNAMT"))
+                .map(|m| m.cents())
+                .unwrap_or(0);
+            if trn_amt == 0 {
+                continue;
+            }
+            let fitid = extract_tag("FITID");
+            let payee = extract_tag("NAME");
+            let memo = extract_tag("MEMO");
+
+            if !payee.is_empty() && seen_payees.insert(payee.clone()) {
+                entities.push(StagedQbEntity {
+                    entity_kind: if trn_amt > 0 {
+                        "CUSTOMER".to_string()
+                    } else {
+                        "VENDOR".to_string()
+                    },
+                    name: payee.clone(),
+                    company_name: payee.clone(),
+                    details: "Imported from QBO/OFX Web Connect".to_string(),
+                });
+            }
+
+            let offset_name = if trn_amt > 0 {
+                "Service & Consulting Revenue"
+            } else if payee.to_lowercase().contains("aws")
+                || payee.to_lowercase().contains("github")
+                || payee.to_lowercase().contains("cloud")
+            {
+                "Software & Cloud Subscriptions"
+            } else if payee.to_lowercase().contains("rent")
+                || payee.to_lowercase().contains("properties")
+            {
+                "Rent & Lease"
+            } else {
+                "Office Supplies & Postage"
+            };
+
+            let offset_subtype = if trn_amt > 0 {
+                AccountSubtype::Income
+            } else {
+                AccountSubtype::Expense
+            };
+
+            let offset_acc = Self::resolve_or_stage_account(
+                offset_name,
+                Some(offset_subtype),
+                &mut accounts_map,
+                existing_by_name,
+                existing_by_code,
+                &mut code_gen,
+            );
+
+            let abs_amt = trn_amt.abs();
+            let (bank_dr, bank_cr, off_dr, off_cr) = if trn_amt > 0 {
+                (abs_amt, 0, 0, abs_amt)
+            } else {
+                (0, abs_amt, abs_amt, 0)
+            };
+
+            let entry_number = if !fitid.is_empty() {
+                format!("QBO-{}", &fitid[..fitid.len().min(8)])
+            } else {
+                let s = format!("QBO-{:04}", seq);
+                seq += 1;
+                s
+            };
+
+            let full_memo = if memo.is_empty() {
+                payee.clone()
+            } else if payee.is_empty() {
+                memo
+            } else {
+                format!("{} — {}", payee, memo)
+            };
+
+            transactions.push(StagedQbTransaction {
+                entry_number,
+                entry_date: dt_posted,
+                trns_type: if trn_amt > 0 {
+                    "DEPOSIT".to_string()
+                } else {
+                    "CHECK".to_string()
+                },
+                memo: full_memo.clone(),
+                lines: vec![
+                    StagedQbLine {
+                        account_code: bank_acc.code.clone(),
+                        account_name: bank_acc.name.clone(),
+                        description: full_memo.clone(),
+                        entity_name: if payee.is_empty() {
+                            None
+                        } else {
+                            Some(payee.clone())
+                        },
+                        class_name: None,
+                        debit_cents: bank_dr,
+                        credit_cents: bank_cr,
+                    },
+                    StagedQbLine {
+                        account_code: offset_acc.code,
+                        account_name: offset_acc.name,
+                        description: full_memo,
+                        entity_name: if payee.is_empty() { None } else { Some(payee) },
+                        class_name: None,
+                        debit_cents: off_dr,
+                        credit_cents: off_cr,
+                    },
+                ],
+                total_debit_cents: abs_amt,
+                total_credit_cents: abs_amt,
+                is_balanced: true,
+            });
+        }
+
+        let mut accounts: Vec<StagedQbAccount> = accounts_map.into_values().collect();
+        accounts.sort_by(|a, b| a.code.cmp(&b.code));
+        let total_debit_cents: i64 = transactions.iter().map(|t| t.total_debit_cents).sum();
+        let total_credit_cents: i64 = transactions.iter().map(|t| t.total_credit_cents).sum();
+
+        Ok(QbImportPreview {
+            file_name: file_name.to_string(),
+            detected_format: "QBO_OFX".to_string(),
+            accounts,
+            entities,
+            transactions,
+            total_debit_cents,
+            total_credit_cents,
+            trial_balance_discrepancy_cents: 0,
+            is_balanced: true,
+            warnings: Vec::new(),
+            is_encrypted: false,
+            encryption_status: "NONE".to_string(),
+            encryption_cipher: None,
+        })
+    }
+
+    fn parse_qbj_preview(
+        &self,
+        file_name: &str,
+        content: &str,
+        existing_by_name: &HashMap<String, (String, AccountSubtype)>,
+        existing_by_code: &HashMap<String, (String, AccountSubtype)>,
+        used_codes: HashSet<String>,
+    ) -> LedgerResult<QbImportPreview> {
+        #[derive(Deserialize)]
+        struct QbjLine {
+            account_name: String,
+            #[serde(default)]
+            account_code: String,
+            #[serde(default)]
+            description: String,
+            #[serde(default)]
+            debit_cents: i64,
+            #[serde(default)]
+            credit_cents: i64,
+        }
+        #[derive(Deserialize)]
+        struct QbjEntry {
+            entry_number: String,
+            entry_date: String,
+            memo: String,
+            lines: Vec<QbjLine>,
+        }
+        #[derive(Deserialize)]
+        struct QbjRoot {
+            entries: Vec<QbjEntry>,
+        }
+
+        let parsed: QbjRoot = serde_json::from_str(content).map_err(|e| {
+            LedgerError::Validation(format!("Invalid QBJ JSON structure: {}", e))
+        })?;
+
+        let mut code_gen = CodeGenerator::new(used_codes);
+        let mut accounts_map: HashMap<String, StagedQbAccount> = HashMap::new();
+        let mut transactions = Vec::new();
+
+        for je in parsed.entries {
+            let mut staged_lines = Vec::new();
+            for l in je.lines {
+                let acc = Self::resolve_or_stage_account_with_code(
+                    &l.account_name,
+                    if l.account_code.is_empty() {
+                        None
+                    } else {
+                        Some(l.account_code.as_str())
+                    },
+                    None,
+                    &mut accounts_map,
+                    existing_by_name,
+                    existing_by_code,
+                    &mut code_gen,
+                );
+                staged_lines.push(StagedQbLine {
+                    account_code: acc.code,
+                    account_name: acc.name,
+                    description: l.description,
+                    entity_name: None,
+                    class_name: None,
+                    debit_cents: l.debit_cents,
+                    credit_cents: l.credit_cents,
+                });
+            }
+            let dr: i64 = staged_lines.iter().map(|l| l.debit_cents).sum();
+            let cr: i64 = staged_lines.iter().map(|l| l.credit_cents).sum();
+            transactions.push(StagedQbTransaction {
+                entry_number: je.entry_number,
+                entry_date: parse_qb_date(&je.entry_date),
+                trns_type: "GENERAL_JOURNAL".to_string(),
+                memo: je.memo,
+                lines: staged_lines,
+                total_debit_cents: dr,
+                total_credit_cents: cr,
+                is_balanced: dr > 0 && dr == cr,
+            });
+        }
+
+        let mut accounts: Vec<StagedQbAccount> = accounts_map.into_values().collect();
+        accounts.sort_by(|a, b| a.code.cmp(&b.code));
+        let total_debit_cents: i64 = transactions.iter().map(|t| t.total_debit_cents).sum();
+        let total_credit_cents: i64 = transactions.iter().map(|t| t.total_credit_cents).sum();
+        let diff = (total_debit_cents - total_credit_cents).abs();
+
+        Ok(QbImportPreview {
+            file_name: file_name.to_string(),
+            detected_format: "QBJ".to_string(),
+            accounts,
+            entities: Vec::new(),
+            transactions,
+            total_debit_cents,
+            total_credit_cents,
+            trial_balance_discrepancy_cents: diff,
+            is_balanced: diff == 0,
+            warnings: Vec::new(),
+            is_encrypted: false,
+            encryption_status: "NONE".to_string(),
+            encryption_cipher: None,
+        })
+    }
+
+    fn parse_csv_preview(
+        &self,
+        file_name: &str,
+        content: &str,
+        existing_by_name: &HashMap<String, (String, AccountSubtype)>,
+        existing_by_code: &HashMap<String, (String, AccountSubtype)>,
+        used_codes: HashSet<String>,
+    ) -> LedgerResult<QbImportPreview> {
+        let mut code_gen = CodeGenerator::new(used_codes);
+        let mut accounts_map: HashMap<String, StagedQbAccount> = HashMap::new();
+        let mut by_entry_num: HashMap<String, StagedQbTransaction> = HashMap::new();
+        let mut entry_order: Vec<String> = Vec::new();
+
+        for (idx, raw_line) in content.lines().enumerate() {
+            let line = raw_line.trim();
+            if line.is_empty() {
+                continue;
+            }
+            let cols: Vec<String> = line
+                .split(',')
+                .map(|c| c.trim().trim_matches('"').to_string())
+                .collect();
+            if idx == 0 && cols.iter().any(|c| c.to_lowercase().contains("account") || c.to_lowercase().contains("date")) {
+                continue;
+            }
+            // Expected columns: EntryNumber, Date, AccountName, Memo, Debit, Credit
+            if cols.len() >= 6 {
+                let entry_num = if cols[0].is_empty() {
+                    format!("CSV-{:04}", idx)
+                } else {
+                    cols[0].clone()
+                };
+                let date = parse_qb_date(&cols[1]);
+                let acc_name = &cols[2];
+                let memo = &cols[3];
+                let dr = Money::parse_decimal(&cols[4]).map(|m| m.cents()).unwrap_or(0);
+                let cr = Money::parse_decimal(&cols[5]).map(|m| m.cents()).unwrap_or(0);
+                if acc_name.is_empty() || (dr == 0 && cr == 0) {
+                    continue;
+                }
+                let acc = Self::resolve_or_stage_account(
+                    acc_name,
+                    None,
+                    &mut accounts_map,
+                    existing_by_name,
+                    existing_by_code,
+                    &mut code_gen,
+                );
+                let tx = by_entry_num.entry(entry_num.clone()).or_insert_with(|| {
+                    entry_order.push(entry_num.clone());
+                    StagedQbTransaction {
+                        entry_number: entry_num,
+                        entry_date: date,
+                        trns_type: "GENERAL_JOURNAL".to_string(),
+                        memo: memo.clone(),
+                        lines: Vec::new(),
+                        total_debit_cents: 0,
+                        total_credit_cents: 0,
+                        is_balanced: false,
+                    }
+                });
+                tx.lines.push(StagedQbLine {
+                    account_code: acc.code,
+                    account_name: acc.name,
+                    description: memo.clone(),
+                    entity_name: None,
+                    class_name: None,
+                    debit_cents: dr,
+                    credit_cents: cr,
+                });
+            }
+        }
+
+        let mut transactions = Vec::new();
+        for num in entry_order {
+            if let Some(mut tx) = by_entry_num.remove(&num) {
+                tx.total_debit_cents = tx.lines.iter().map(|l| l.debit_cents).sum();
+                tx.total_credit_cents = tx.lines.iter().map(|l| l.credit_cents).sum();
+                tx.is_balanced = tx.lines.len() >= 2
+                    && tx.total_debit_cents > 0
+                    && tx.total_debit_cents == tx.total_credit_cents;
+                transactions.push(tx);
+            }
+        }
+
+        let mut accounts: Vec<StagedQbAccount> = accounts_map.into_values().collect();
+        accounts.sort_by(|a, b| a.code.cmp(&b.code));
+        let total_debit_cents: i64 = transactions.iter().map(|t| t.total_debit_cents).sum();
+        let total_credit_cents: i64 = transactions.iter().map(|t| t.total_credit_cents).sum();
+        let diff = (total_debit_cents - total_credit_cents).abs();
+
+        Ok(QbImportPreview {
+            file_name: file_name.to_string(),
+            detected_format: "QB_CSV".to_string(),
+            accounts,
+            entities: Vec::new(),
+            transactions,
+            total_debit_cents,
+            total_credit_cents,
+            trial_balance_discrepancy_cents: diff,
+            is_balanced: diff == 0,
+            warnings: Vec::new(),
+            is_encrypted: false,
+            encryption_status: "NONE".to_string(),
+            encryption_cipher: None,
+        })
+    }
+
+    fn parse_qbb_qbw_preview(
+        &self,
+        file_name: &str,
+        content: &str,
+        password: Option<&str>,
+        existing_by_name: &HashMap<String, (String, AccountSubtype)>,
+        existing_by_code: &HashMap<String, (String, AccountSubtype)>,
+        used_codes: HashSet<String>,
+    ) -> LedgerResult<QbImportPreview> {
+        let raw_bytes = decode_input_bytes(content);
+        match unpack_qbb_bytes(&raw_bytes, password) {
+            QbbUnpackOutcome::PasswordRequired {
+                container_summary,
+                cipher_name,
+            } => Ok(QbImportPreview {
+                file_name: file_name.to_string(),
+                detected_format: "QBB_ENCRYPTED".to_string(),
+                accounts: Vec::new(),
+                entities: Vec::new(),
+                transactions: Vec::new(),
+                total_debit_cents: 0,
+                total_credit_cents: 0,
+                trial_balance_discrepancy_cents: 0,
+                is_balanced: true,
+                warnings: vec![
+                    format!(
+                        "Encrypted QuickBooks Backup (.QBB) detected: {} [Cipher: {}].",
+                        container_summary, cipher_name
+                    ),
+                    "Enter the QuickBooks Backup Password / Decryption Key above and click 'Unlock & Decrypt .QBB' to decrypt and stage all lists and transactions.".to_string(),
+                ],
+                is_encrypted: true,
+                encryption_status: "PASSWORD_REQUIRED".to_string(),
+                encryption_cipher: Some(cipher_name),
+            }),
+            QbbUnpackOutcome::InvalidPassword {
+                container_summary,
+                cipher_name,
+            } => Ok(QbImportPreview {
+                file_name: file_name.to_string(),
+                detected_format: "QBB_ENCRYPTED".to_string(),
+                accounts: Vec::new(),
+                entities: Vec::new(),
+                transactions: Vec::new(),
+                total_debit_cents: 0,
+                total_credit_cents: 0,
+                trial_balance_discrepancy_cents: 0,
+                is_balanced: true,
+                warnings: vec![
+                    format!(
+                        "Decryption authentication failed for {}: the supplied backup password did not match the HMAC-SHA256 verification tag [{}].",
+                        container_summary, cipher_name
+                    ),
+                    "Please check your QuickBooks Backup Password and try again.".to_string(),
+                ],
+                is_encrypted: true,
+                encryption_status: "INVALID_PASSWORD".to_string(),
+                encryption_cipher: Some(cipher_name),
+            }),
+            QbbUnpackOutcome::Unlocked {
+                extracted_text,
+                container_summary,
+                was_encrypted,
+                cipher_name,
+            } => {
+                let trimmed = extracted_text.trim();
+                let mut preview = if trimmed.contains("!ACCNT") || trimmed.contains("!TRNS") {
+                    self.parse_iif_preview(
+                        file_name,
+                        &extracted_text,
+                        existing_by_name,
+                        existing_by_code,
+                        used_codes,
+                    )?
+                } else if trimmed.contains("<OFX>") || trimmed.contains("<STMTTRN>") {
+                    self.parse_qbo_ofx_preview(
+                        file_name,
+                        &extracted_text,
+                        existing_by_name,
+                        existing_by_code,
+                        used_codes,
+                    )?
+                } else if trimmed.starts_with('{') {
+                    self.parse_qbj_preview(
+                        file_name,
+                        &extracted_text,
+                        existing_by_name,
+                        existing_by_code,
+                        used_codes,
+                    )?
+                } else if !trimmed.is_empty() {
+                    self.parse_csv_preview(
+                        file_name,
+                        &extracted_text,
+                        existing_by_name,
+                        existing_by_code,
+                        used_codes,
+                    )?
+                } else {
+                    QbImportPreview {
+                        file_name: file_name.to_string(),
+                        detected_format: "QBB_QBW".to_string(),
+                        accounts: Vec::new(),
+                        entities: Vec::new(),
+                        transactions: Vec::new(),
+                        total_debit_cents: 0,
+                        total_credit_cents: 0,
+                        trial_balance_discrepancy_cents: 0,
+                        is_balanced: true,
+                        warnings: vec![format!(
+                            "Inspected {} ({}). No unencrypted IIF/QBJ stream found; enter backup password if encrypted.",
+                            container_summary, cipher_name
+                        )],
+                        is_encrypted: was_encrypted,
+                        encryption_status: if was_encrypted {
+                            "UNLOCKED".to_string()
+                        } else {
+                            "NONE".to_string()
+                        },
+                        encryption_cipher: Some(cipher_name.clone()),
+                    }
+                };
+
+                preview.detected_format = if was_encrypted {
+                    "QBB_ENCRYPTED".to_string()
+                } else {
+                    "QBB_QBW".to_string()
+                };
+                preview.is_encrypted = was_encrypted;
+                preview.encryption_status = if was_encrypted {
+                    "UNLOCKED".to_string()
+                } else {
+                    "NONE".to_string()
+                };
+                preview.encryption_cipher = Some(cipher_name.clone());
+                preview.warnings.insert(
+                    0,
+                    format!(
+                        "Successfully unpacked {} using {}.",
+                        container_summary, cipher_name
+                    ),
+                );
+                Ok(preview)
+            }
+        }
+    }
+
+    fn resolve_or_stage_account(
+        name: &str,
+        hint_subtype: Option<AccountSubtype>,
+        accounts_map: &mut HashMap<String, StagedQbAccount>,
+        existing_by_name: &HashMap<String, (String, AccountSubtype)>,
+        existing_by_code: &HashMap<String, (String, AccountSubtype)>,
+        code_gen: &mut CodeGenerator,
+    ) -> StagedQbAccount {
+        Self::resolve_or_stage_account_with_code(
+            name,
+            None,
+            hint_subtype,
+            accounts_map,
+            existing_by_name,
+            existing_by_code,
+            code_gen,
+        )
+    }
+
+    fn resolve_or_stage_account_with_code(
+        name: &str,
+        explicit_code: Option<&str>,
+        hint_subtype: Option<AccountSubtype>,
+        accounts_map: &mut HashMap<String, StagedQbAccount>,
+        existing_by_name: &HashMap<String, (String, AccountSubtype)>,
+        existing_by_code: &HashMap<String, (String, AccountSubtype)>,
+        code_gen: &mut CodeGenerator,
+    ) -> StagedQbAccount {
+        let key = name.trim().to_lowercase();
+        if let Some(existing_staged) = accounts_map.get(&key) {
+            return existing_staged.clone();
+        }
+
+        if let Some((code, subtype)) = existing_by_name.get(&key) {
+            let acc_type = subtype.account_type();
+            let staged = StagedQbAccount {
+                code: code.clone(),
+                name: name.trim().to_string(),
+                subtype: *subtype,
+                account_type: acc_type,
+                normal_balance: acc_type.normal_balance(),
+                description: "Matched existing Ledger account".to_string(),
+                opening_balance_cents: 0,
+                exists_in_ledger: true,
+            };
+            accounts_map.insert(key, staged.clone());
+            return staged;
+        }
+
+        let subtype = hint_subtype.unwrap_or_else(|| infer_subtype_from_name(name));
+
+        if let Some(c) = explicit_code {
+            let trimmed_code = c.trim();
+            if let Some((existing_name, ex_subtype)) = existing_by_code.get(trimmed_code) {
+                if *ex_subtype == subtype
+                    && !accounts_map.values().any(|a| a.code == trimmed_code)
+                {
+                    let acc_type = ex_subtype.account_type();
+                    let staged = StagedQbAccount {
+                        code: trimmed_code.to_string(),
+                        name: existing_name.clone(),
+                        subtype: *ex_subtype,
+                        account_type: acc_type,
+                        normal_balance: acc_type.normal_balance(),
+                        description: "Matched existing Ledger account by code".to_string(),
+                        opening_balance_cents: 0,
+                        exists_in_ledger: true,
+                    };
+                    accounts_map.insert(key, staged.clone());
+                    return staged;
+                }
+            }
+        }
+
+        let acc_type = subtype.account_type();
+        let code = code_gen.assign_code(explicit_code, subtype);
+
+        let staged = StagedQbAccount {
+            code,
+            name: name.trim().to_string(),
+            subtype,
+            account_type: acc_type,
+            normal_balance: acc_type.normal_balance(),
+            description: "Imported from QuickBooks".to_string(),
+            opening_balance_cents: 0,
+            exists_in_ledger: false,
+        };
+        accounts_map.insert(key, staged.clone());
+        staged
+    }
+
+    /// Commits a staged QuickBooks import preview into SQLite & DuckDB and verifies the post-import Trial Balance.
+    pub fn commit_qb_import(
+        &mut self,
+        preview: QbImportPreview,
+        create_new_company: bool,
+        company_name: Option<String>,
+    ) -> LedgerResult<QbImportCommitResult> {
+        if !preview.is_balanced {
+            return Err(LedgerError::Validation(format!(
+                "Cannot commit unbalanced QuickBooks import (discrepancy: {} cents)",
+                preview.trial_balance_discrepancy_cents
+            )));
+        }
+
+        if create_new_company {
+            let new_name = company_name
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| format!("Imported — {}", preview.file_name));
+            self.init_company(InitCompanyInput {
+                name: new_name.clone(),
+                legal_name: new_name,
+                currency_code: "USD".to_string(),
+                fiscal_year_start_month: 1,
+                template: ChartTemplate::Blank,
+                seed_sample_data: false,
+            })?;
+        }
+
+        let mut imported_accounts = 0usize;
+        for acc in &preview.accounts {
+            let existing = self.get_account_code_to_id_map()?;
+            if !existing.contains_key(&acc.code) {
+                self.create_account(NewAccountInput {
+                    code: acc.code.clone(),
+                    name: acc.name.clone(),
+                    account_subtype: acc.subtype,
+                    parent_id: None,
+                    description: acc.description.clone(),
+                    opening_balance_cents: 0,
+                    opening_balance_date: None,
+                })?;
+                imported_accounts += 1;
+            }
+        }
+
+        let mut imported_entities = 0usize;
+        for ent in &preview.entities {
+            match ent.entity_kind.as_str() {
+                "CUSTOMER" => {
+                    self.upsert_customer(
+                        &ent.name,
+                        &ent.company_name,
+                        "",
+                        "",
+                        &ent.details,
+                        "Net 30",
+                        0,
+                    )?;
+                    imported_entities += 1;
+                }
+                "VENDOR" => {
+                    self.upsert_vendor(
+                        &ent.name,
+                        &ent.company_name,
+                        "",
+                        "",
+                        &ent.details,
+                        "Net 30",
+                        "",
+                        false,
+                    )?;
+                    imported_entities += 1;
+                }
+                "ITEM" => {
+                    self.upsert_item(&ent.name, &ent.company_name, &ent.details, 0, 0)?;
+                    imported_entities += 1;
+                }
+                "CLASS" => {
+                    self.upsert_class(&ent.name)?;
+                    imported_entities += 1;
+                }
+                _ => {}
+            }
+        }
+
+        let code_to_id = self.get_account_code_to_id_map()?;
+        let mut imported_transactions = 0usize;
+
+        for tx in &preview.transactions {
+            if !tx.is_balanced || tx.lines.len() < 2 {
+                continue;
+            }
+            let mut lines = Vec::with_capacity(tx.lines.len());
+            for l in &tx.lines {
+                let acc_id = code_to_id.get(&l.account_code).cloned().ok_or_else(|| {
+                    LedgerError::NotFound(format!(
+                        "Account code '{}' missing during QuickBooks import commit",
+                        l.account_code
+                    ))
+                })?;
+                lines.push(NewJournalLineInput {
+                    account_id: acc_id,
+                    description: l.description.clone(),
+                    debit_cents: l.debit_cents,
+                    credit_cents: l.credit_cents,
+                });
+            }
+
+            // Ensure unique entry number
+            let candidate_number =
+                if self.list_journal_entries(None, Some(&tx.entry_number))?.is_empty() {
+                    Some(tx.entry_number.clone())
+                } else {
+                    None
+                };
+
+            self.create_journal_entry(NewJournalEntryInput {
+                entry_number: candidate_number,
+                entry_date: tx.entry_date.clone(),
+                memo: tx.memo.clone(),
+                post_immediately: true,
+                source_type: Some(tx.trns_type.clone()),
+                lines,
+            })?;
+            imported_transactions += 1;
+        }
+
+        let tb = self.get_trial_balance("2099-12-31", ReportEngine::DuckDb)?;
+
+        Ok(QbImportCommitResult {
+            imported_accounts,
+            imported_entities,
+            imported_transactions,
+            trial_balance_total_debits_cents: tb.total_debit_cents,
+            trial_balance_total_credits_cents: tb.total_credit_cents,
+            is_trial_balance_verified: tb.is_balanced,
+        })
+    }
+
+    /// Exports the current Ledger company (Accounts, Customers, Vendors, Classes, and Posted Transactions)
+    /// to a standard QuickBooks Desktop `.iif` text string.
+    pub fn export_company_to_iif(&self) -> LedgerResult<String> {
+        let mut out = String::new();
+        out.push_str("!ACCNT\tNAME\tACCNTTYPE\tACCNUM\tDESC\n");
+        let accounts = self.list_accounts_with_balances(true, None)?;
+        for a in &accounts {
+            let qb_type = match a.account.account_subtype {
+                AccountSubtype::Bank => "BANK",
+                AccountSubtype::AccountsReceivable => "AR",
+                AccountSubtype::OtherCurrentAsset => "OCASSET",
+                AccountSubtype::Inventory => "INV",
+                AccountSubtype::FixedAsset => "FIXASSET",
+                AccountSubtype::OtherAsset => "OASSET",
+                AccountSubtype::AccountsPayable => "AP",
+                AccountSubtype::CreditCard => "CCARD",
+                AccountSubtype::OtherCurrentLiability => "OCLIAB",
+                AccountSubtype::LongTermLiability => "LTLIAB",
+                AccountSubtype::OwnersEquity
+                | AccountSubtype::RetainedEarnings
+                | AccountSubtype::OpeningBalanceEquity => "EQUITY",
+                AccountSubtype::Income => "INC",
+                AccountSubtype::OtherIncome => "EXINC",
+                AccountSubtype::CostOfGoodsSold => "COGS",
+                AccountSubtype::Expense => "EXP",
+                AccountSubtype::OtherExpense => "EXEXP",
+            };
+            out.push_str(&format!(
+                "ACCNT\t{}\t{}\t{}\t{}\n",
+                a.account.name, qb_type, a.account.code, a.account.description
+            ));
+        }
+
+        let customers = self.list_customers()?;
+        if !customers.is_empty() {
+            out.push_str("!CUST\tNAME\tCOMPANYNAME\tBADDR1\n");
+            for c in customers {
+                out.push_str(&format!(
+                    "CUST\t{}\t{}\t{}\n",
+                    c.name, c.company_name, c.billing_address
+                ));
+            }
+        }
+
+        let vendors = self.list_vendors()?;
+        if !vendors.is_empty() {
+            out.push_str("!VEND\tNAME\tCOMPANYNAME\tADDR1\n");
+            for v in vendors {
+                out.push_str(&format!(
+                    "VEND\t{}\t{}\t{}\n",
+                    v.name, v.company_name, v.address
+                ));
+            }
+        }
+
+        out.push_str("!TRNS\tTRNSTYPE\tDATE\tACCNT\tNAME\tAMOUNT\tDOCNUM\tMEMO\n");
+        out.push_str("!SPL\tTRNSTYPE\tDATE\tACCNT\tNAME\tAMOUNT\tDOCNUM\tMEMO\n");
+        out.push_str("!ENDTRNS\n");
+
+        let entries = self.list_journal_entries(None, None)?;
+        for je in entries.into_iter().rev() {
+            if je.lines.len() < 2 {
+                continue;
+            }
+            for (idx, line) in je.lines.iter().enumerate() {
+                let signed_cents = line.debit_cents - line.credit_cents;
+                let amt_str = format!("{:.2}", (signed_cents as f64) / 100.0);
+                let row_tag = if idx == 0 { "TRNS" } else { "SPL" };
+                out.push_str(&format!(
+                    "{}\t{}\t{}\t{}\t\t{}\t{}\t{}\n",
+                    row_tag,
+                    je.source_type,
+                    je.entry_date,
+                    line.account_name,
+                    amt_str,
+                    je.entry_number,
+                    line.description
+                ));
+            }
+            out.push_str("ENDTRNS\n");
+        }
+
+        Ok(out)
+    }
+
+    /// Exports the current Ledger company into a binary QuickBooks Backup (`.qbb`) container
+    /// starting with magic bytes `45 86 00 00 06 00`, compressed with Zlib and optionally
+    /// encrypted with `AES-256-CTR + PBKDF2-HMAC-SHA256`, encoded as Base64.
+    pub fn export_company_to_qbb(&self, password: Option<&str>) -> LedgerResult<String> {
+        let iif = self.export_company_to_iif()?;
+        let qbb_bytes = pack_qbb_container(&iif, password);
+        Ok(BASE64.encode(qbb_bytes))
+    }
+
+    /// Generates a realistic sample QuickBooks file (.iif, .qbo, or encrypted .qbb) for testing the QuickBooks Migration Wizard.
+    pub fn generate_sample_qb_file(format: &str) -> (String, String) {
+        let iif_sample = "!ACCNT\tNAME\tACCNTTYPE\tACCNUM\tDESC\n\
+ACCNT\tOperating Checking\tBANK\t1000\tPrimary Business Checking\n\
+ACCNT\tAccounts Receivable (A/R)\tAR\t1100\tTrade Receivables\n\
+ACCNT\tInventory Asset\tINV\t1400\tHardware & Components Inventory\n\
+ACCNT\tAccounts Payable (A/P)\tAP\t2000\tTrade Payables\n\
+ACCNT\tService & Consulting Revenue\tINC\t4000\tEngineering Services\n\
+ACCNT\tHardware Product Sales\tINC\t4100\tProduct Revenue\n\
+ACCNT\tCost of Goods Sold\tCOGS\t5000\tDirect Hardware Cost\n\
+ACCNT\tSoftware & Cloud Subscriptions\tEXP\t6700\tSaaS & Cloud Infrastructure\n\
+!CUST\tNAME\tCOMPANYNAME\tBADDR1\n\
+CUST\tCascade Robotics Inc\tCascade Robotics Inc\t400 Westlake Ave N, Seattle, WA\n\
+CUST\tVertex Aerospace LLC\tVertex Aerospace LLC\t1200 Aviation Blvd, El Segundo, CA\n\
+!VEND\tNAME\tCOMPANYNAME\tADDR1\n\
+VEND\tSilicon Foundry Corp\tSilicon Foundry Corp\t2500 Augustine Dr, Santa Clara, CA\n\
+VEND\tAWS Cloud Services\tAmazon Web Services\t410 Terry Ave N, Seattle, WA\n\
+!INVITEM\tNAME\tINVITEMTYPE\tDESC\n\
+INVITEM\tEmbedded Controller Rev4\tINVENTORY\tIndustrial ARM Controller Unit\n\
+INVITEM\tFirmware Engineering\tSERV\tSenior Embedded Rust Consulting\n\
+!CLASS\tNAME\n\
+CLASS\tCommercial Division\n\
+CLASS\tDefense & Aerospace\n\
+!TRNS\tTRNSTYPE\tDATE\tACCNT\tNAME\tCLASS\tAMOUNT\tDOCNUM\tMEMO\n\
+!SPL\tTRNSTYPE\tDATE\tACCNT\tNAME\tCLASS\tAMOUNT\tDOCNUM\tMEMO\n\
+!ENDTRNS\n\
+TRNS\tINVOICE\t11/01/2026\tAccounts Receivable (A/R)\tVertex Aerospace LLC\tDefense & Aerospace\t24500.00\tINV-3001\tQ4 Avionics Telemetry Integration\n\
+SPL\tINVOICE\t11/01/2026\tService & Consulting Revenue\tVertex Aerospace LLC\tDefense & Aerospace\t-18000.00\tINV-3001\tFirmware Engineering (90 hrs @ $200/hr)\n\
+SPL\tINVOICE\t11/01/2026\tHardware Product Sales\tVertex Aerospace LLC\tDefense & Aerospace\t-6500.00\tINV-3001\t10x Embedded Controller Rev4\n\
+ENDTRNS\n\
+TRNS\tBILL\t11/02/2026\tAccounts Payable (A/P)\tSilicon Foundry Corp\tCommercial Division\t-9200.00\tBILL-801\tPCB Assembly Batch #42\n\
+SPL\tBILL\t11/02/2026\tInventory Asset\tSilicon Foundry Corp\tCommercial Division\t6400.00\tBILL-801\tInventory Stock Replenishment\n\
+SPL\tBILL\t11/02/2026\tCost of Goods Sold\tSilicon Foundry Corp\tDefense & Aerospace\t2800.00\tBILL-801\tDirect COGS for INV-3001\n\
+ENDTRNS\n\
+TRNS\tPAYMENT\t11/03/2026\tOperating Checking\tVertex Aerospace LLC\tDefense & Aerospace\t24500.00\tPMT-9001\tWire settlement for INV-3001\n\
+SPL\tPAYMENT\t11/03/2026\tAccounts Receivable (A/R)\tVertex Aerospace LLC\tDefense & Aerospace\t-24500.00\tPMT-9001\tApplied to INV-3001\n\
+ENDTRNS\n";
+
+        match format.trim().to_uppercase().as_str() {
+            "QBB_ENCRYPTED" | "QBB" => {
+                let encrypted_bytes = pack_qbb_container(iif_sample, Some("quickbooks123"));
+                (
+                    "cascade_aerospace_2026_encrypted.qbb".to_string(),
+                    format!("QBB_BASE64:{}", BASE64.encode(encrypted_bytes)),
+                )
+            }
+            "QBO" | "OFX" => (
+                "sample_chase_business_checking.qbo".to_string(),
+                r#"OFXHEADER:100
+DATA:OFXSGML
+VERSION:102
+<OFX>
+<BANKMSGSRSV1>
+<STMTTRNRS>
+<STMTRS>
+<CURDEF>USD
+<BANKACCTFROM>
+<BANKID>021000021
+<ACCTID>884920119
+<ACCTTYPE>CHECKING
+</BANKACCTFROM>
+<BANKTRANLIST>
+<STMTTRN>
+<TRNTYPE>CREDIT
+<DTPOSTED>20261101120000
+<TRNAMT>14500.00
+<FITID>20261101001
+<NAME>Cascade Robotics Inc
+<MEMO>Retainer Invoice #INV-2045 Wire Payment
+</STMTTRN>
+<STMTTRN>
+<TRNTYPE>DEBIT
+<DTPOSTED>20261102120000
+<TRNAMT>-1850.00
+<FITID>20261102002
+<NAME>AWS Cloud Services
+<MEMO>November GPU & Compute Cluster Hosting
+</STMTTRN>
+<STMTTRN>
+<TRNTYPE>DEBIT
+<DTPOSTED>20261103120000
+<TRNAMT>-3200.00
+<FITID>20261103003
+<NAME>Metro Commercial Properties
+<MEMO>November Suite 400 Lease
+</STMTTRN>
+</BANKTRANLIST>
+</STMTRS>
+</STMTTRNRS>
+</BANKMSGSRSV1>
+</OFX>"#
+                    .to_string(),
+            ),
+            _ => (
+                "quickbooks_desktop_export.iif".to_string(),
+                iif_sample.to_string(),
+            ),
+        }
+    }
+}
+

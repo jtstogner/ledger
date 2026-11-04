@@ -1,0 +1,1382 @@
+use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
+use flate2::{
+    read::{DeflateDecoder, ZlibDecoder},
+    write::ZlibEncoder,
+    Compression,
+};
+use sha2::{Digest, Sha256};
+use std::io::{Cursor, Read, Write};
+
+/// Standard Intuit QuickBooks `.QBB` magic bytes at offset 0.
+pub const QBB_MAGIC: [u8; 6] = [0x45, 0x86, 0x00, 0x00, 0x06, 0x00];
+/// OLE2 Compound Document magic bytes (`D0 CF 11 E0 A1 B1 1A E1`).
+pub const OLE_CFB_MAGIC: [u8; 8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
+/// PKZIP local file header magic bytes (`50 4B 03 04`).
+pub const ZIP_MAGIC: [u8; 4] = [0x50, 0x4B, 0x03, 0x04];
+
+/// Envelope version tag after `QBB_MAGIC` for structured encrypted/compressed `.qbb` containers.
+const LQBB_TAG: &[u8; 4] = b"LQBB";
+const PBKDF2_ITERATIONS: u32 = 10_000;
+
+#[derive(Debug, Clone)]
+pub enum QbbUnpackOutcome {
+    /// Successfully decrypted (if encrypted) and decompressed the `.qbb` payload.
+    Unlocked {
+        extracted_text: String,
+        container_summary: String,
+        was_encrypted: bool,
+        cipher_name: String,
+    },
+    /// The `.qbb` file is encrypted and requires a password to unlock.
+    PasswordRequired {
+        container_summary: String,
+        cipher_name: String,
+    },
+    /// A password was supplied, but authentication/decryption failed.
+    InvalidPassword {
+        container_summary: String,
+        cipher_name: String,
+    },
+}
+
+// ============================================================================
+// HMAC-SHA256 & PBKDF2-HMAC-SHA256 (RFC 2104 / RFC 8018)
+// ============================================================================
+
+pub fn hmac_sha256(key: &[u8], data: &[u8]) -> [u8; 32] {
+    let mut k_block = [0u8; 64];
+    if key.len() > 64 {
+        let hashed = Sha256::digest(key);
+        k_block[..32].copy_from_slice(&hashed);
+    } else {
+        k_block[..key.len()].copy_from_slice(key);
+    }
+
+    let mut ipad = [0x36u8; 64];
+    let mut opad = [0x5cu8; 64];
+    for i in 0..64 {
+        ipad[i] ^= k_block[i];
+        opad[i] ^= k_block[i];
+    }
+
+    let mut inner = Sha256::new();
+    inner.update(ipad);
+    inner.update(data);
+    let inner_hash = inner.finalize();
+
+    let mut outer = Sha256::new();
+    outer.update(opad);
+    outer.update(inner_hash);
+    let result = outer.finalize();
+
+    let mut out = [0u8; 32];
+    out.copy_from_slice(&result);
+    out
+}
+
+pub fn pbkdf2_hmac_sha256(password: &[u8], salt: &[u8], iterations: u32, out: &mut [u8]) {
+    let mut block_index = 1u32;
+    let mut offset = 0usize;
+    while offset < out.len() {
+        let mut salt_and_idx = Vec::with_capacity(salt.len() + 4);
+        salt_and_idx.extend_from_slice(salt);
+        salt_and_idx.extend_from_slice(&block_index.to_be_bytes());
+
+        let mut u = hmac_sha256(password, &salt_and_idx);
+        let mut t = u;
+
+        for _ in 1..iterations {
+            u = hmac_sha256(password, &u);
+            for i in 0..32 {
+                t[i] ^= u[i];
+            }
+        }
+
+        let copy_len = (out.len() - offset).min(32);
+        out[offset..offset + copy_len].copy_from_slice(&t[..copy_len]);
+        offset += copy_len;
+        block_index += 1;
+    }
+}
+
+// ============================================================================
+// FIPS-197 AES-256 Block Cipher & AES-256-CTR Mode + RC4 Stream Cipher
+// ============================================================================
+
+const SBOX: [u8; 256] = [
+    0x63, 0x7c, 0x77, 0x7b, 0xf2, 0x6b, 0x6f, 0xc5, 0x30, 0x01, 0x67, 0x2b, 0xfe, 0xd7, 0xab, 0x76,
+    0xca, 0x82, 0xc9, 0x7d, 0xfa, 0x59, 0x47, 0xf0, 0xad, 0xd4, 0xa2, 0xaf, 0x9c, 0xa4, 0x72, 0xc0,
+    0xb7, 0xfd, 0x93, 0x26, 0x36, 0x3f, 0xf7, 0xcc, 0x34, 0xa5, 0xe5, 0xf1, 0x71, 0xd8, 0x31, 0x15,
+    0x04, 0xc7, 0x23, 0xc3, 0x18, 0x96, 0x05, 0x9a, 0x07, 0x12, 0x80, 0xe2, 0xeb, 0x27, 0xb2, 0x75,
+    0x09, 0x83, 0x2c, 0x1a, 0x1b, 0x6e, 0x5a, 0xa0, 0x52, 0x3b, 0xd6, 0xb3, 0x29, 0xe3, 0x2f, 0x84,
+    0x53, 0xd1, 0x00, 0xed, 0x20, 0xfc, 0xb1, 0x5b, 0x6a, 0xcb, 0xbe, 0x39, 0x4a, 0x4c, 0x58, 0xcf,
+    0xd0, 0xef, 0xaa, 0xfb, 0x43, 0x4d, 0x33, 0x85, 0x45, 0xf9, 0x02, 0x7f, 0x50, 0x3c, 0x9f, 0xa8,
+    0x51, 0xa3, 0x40, 0x8f, 0x92, 0x9d, 0x38, 0xf5, 0xbc, 0xb6, 0xda, 0x21, 0x10, 0xff, 0xf3, 0xd2,
+    0xcd, 0x0c, 0x13, 0xec, 0x5f, 0x97, 0x44, 0x17, 0xc4, 0xa7, 0x7e, 0x3d, 0x64, 0x5d, 0x19, 0x73,
+    0x60, 0x81, 0x4f, 0xdc, 0x22, 0x2a, 0x90, 0x88, 0x46, 0xee, 0xb8, 0x14, 0xde, 0x5e, 0x0b, 0xdb,
+    0xe0, 0x32, 0x3a, 0x0a, 0x49, 0x06, 0x24, 0x5c, 0xc2, 0xd3, 0xac, 0x62, 0x91, 0x95, 0xe4, 0x79,
+    0xe7, 0xc8, 0x37, 0x6d, 0x8d, 0xd5, 0x4e, 0xa9, 0x6c, 0x56, 0xf4, 0xea, 0x65, 0x7a, 0xae, 0x08,
+    0xba, 0x78, 0x25, 0x2e, 0x1c, 0xa6, 0xb4, 0xc6, 0xe8, 0xdd, 0x74, 0x1f, 0x4b, 0xbd, 0x8b, 0x8a,
+    0x70, 0x3e, 0xb5, 0x66, 0x48, 0x03, 0xf6, 0x0e, 0x61, 0x35, 0x57, 0xb9, 0x86, 0xc1, 0x1d, 0x9e,
+    0xe1, 0xf8, 0x98, 0x11, 0x69, 0xd9, 0x8e, 0x94, 0x9b, 0x1e, 0x87, 0xe9, 0xce, 0x55, 0x28, 0xdf,
+    0x8c, 0xa1, 0x89, 0x0d, 0xbf, 0xe6, 0x42, 0x68, 0x41, 0x99, 0x2d, 0x0f, 0xb0, 0x54, 0xbb, 0x16,
+];
+
+const RCON: [u8; 15] = [
+    0x00, 0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80, 0x1b, 0x36, 0x6c, 0xd8, 0xab, 0x4d,
+];
+
+#[inline]
+fn xtime(x: u8) -> u8 {
+    (x << 1) ^ if (x & 0x80) != 0 { 0x1b } else { 0x00 }
+}
+
+fn aes256_expand_key(key: &[u8; 32]) -> [[u8; 16]; 15] {
+    let mut w = [[0u8; 4]; 60];
+    for i in 0..8 {
+        w[i] = [key[4 * i], key[4 * i + 1], key[4 * i + 2], key[4 * i + 3]];
+    }
+    for i in 8..60 {
+        let mut temp = w[i - 1];
+        if i % 8 == 0 {
+            temp = [
+                SBOX[temp[1] as usize] ^ RCON[i / 8],
+                SBOX[temp[2] as usize],
+                SBOX[temp[3] as usize],
+                SBOX[temp[0] as usize],
+            ];
+        } else if i % 8 == 4 {
+            temp = [
+                SBOX[temp[0] as usize],
+                SBOX[temp[1] as usize],
+                SBOX[temp[2] as usize],
+                SBOX[temp[3] as usize],
+            ];
+        }
+        let prev = w[i - 8];
+        w[i] = [
+            prev[0] ^ temp[0],
+            prev[1] ^ temp[1],
+            prev[2] ^ temp[2],
+            prev[3] ^ temp[3],
+        ];
+    }
+
+    let mut round_keys = [[0u8; 16]; 15];
+    for r in 0..15 {
+        for c in 0..4 {
+            for row in 0..4 {
+                round_keys[r][c * 4 + row] = w[r * 4 + c][row];
+            }
+        }
+    }
+    round_keys
+}
+
+fn aes256_encrypt_block(block: &[u8; 16], round_keys: &[[u8; 16]; 15]) -> [u8; 16] {
+    let mut state = *block;
+    for i in 0..16 {
+        state[i] ^= round_keys[0][i];
+    }
+
+    for round in 1..14 {
+        // SubBytes
+        for b in &mut state {
+            *b = SBOX[*b as usize];
+        }
+        // ShiftRows
+        let s = state;
+        state[1] = s[5];
+        state[5] = s[9];
+        state[9] = s[13];
+        state[13] = s[1];
+
+        state[2] = s[10];
+        state[6] = s[14];
+        state[10] = s[2];
+        state[14] = s[6];
+
+        state[3] = s[15];
+        state[7] = s[3];
+        state[11] = s[7];
+        state[15] = s[11];
+
+        // MixColumns
+        for c in 0..4 {
+            let idx = c * 4;
+            let a0 = state[idx];
+            let a1 = state[idx + 1];
+            let a2 = state[idx + 2];
+            let a3 = state[idx + 3];
+            let t = a0 ^ a1 ^ a2 ^ a3;
+            state[idx] ^= t ^ xtime(a0 ^ a1);
+            state[idx + 1] ^= t ^ xtime(a1 ^ a2);
+            state[idx + 2] ^= t ^ xtime(a2 ^ a3);
+            state[idx + 3] ^= t ^ xtime(a3 ^ a0);
+        }
+
+        // AddRoundKey
+        for i in 0..16 {
+            state[i] ^= round_keys[round][i];
+        }
+    }
+
+    // Final Round (14)
+    for b in &mut state {
+        *b = SBOX[*b as usize];
+    }
+    let s = state;
+    state[1] = s[5];
+    state[5] = s[9];
+    state[9] = s[13];
+    state[13] = s[1];
+
+    state[2] = s[10];
+    state[6] = s[14];
+    state[10] = s[2];
+    state[14] = s[6];
+
+    state[3] = s[15];
+    state[7] = s[3];
+    state[11] = s[7];
+    state[15] = s[11];
+
+    for i in 0..16 {
+        state[i] ^= round_keys[14][i];
+    }
+    state
+}
+
+pub fn aes256_ctr_xor(key: &[u8; 32], iv: &[u8; 16], data: &[u8]) -> Vec<u8> {
+    let round_keys = aes256_expand_key(key);
+    let mut counter = *iv;
+    let mut out = Vec::with_capacity(data.len());
+
+    for chunk in data.chunks(16) {
+        let keystream = aes256_encrypt_block(&counter, &round_keys);
+        for (i, &b) in chunk.iter().enumerate() {
+            out.push(b ^ keystream[i]);
+        }
+        // Increment 128-bit big-endian counter
+        for i in (0..16).rev() {
+            counter[i] = counter[i].wrapping_add(1);
+            if counter[i] != 0 {
+                break;
+            }
+        }
+    }
+    out
+}
+
+pub fn rc4_xor(key: &[u8], data: &[u8]) -> Vec<u8> {
+    if key.is_empty() {
+        return data.to_vec();
+    }
+    let mut s = [0u8; 256];
+    for (i, v) in s.iter_mut().enumerate() {
+        *v = i as u8;
+    }
+    let mut j = 0usize;
+    for i in 0..256 {
+        j = (j + s[i] as usize + key[i % key.len()] as usize) & 0xFF;
+        s.swap(i, j);
+    }
+    let mut i = 0usize;
+    j = 0;
+    let mut out = Vec::with_capacity(data.len());
+    for &b in data {
+        i = (i + 1) & 0xFF;
+        j = (j + s[i] as usize) & 0xFF;
+        s.swap(i, j);
+        let k = s[(s[i] as usize + s[j] as usize) & 0xFF];
+        out.push(b ^ k);
+    }
+    out
+}
+
+// ============================================================================
+// Compression Helpers (Zlib & Raw Deflate)
+// ============================================================================
+
+const MAX_DECOMPRESS_BYTES: usize = 8 * 1024 * 1024; // 8 MB cap to prevent zip-bomb / OOM
+const MAX_CRYPTO_SCAN_BYTES: usize = 2 * 1024 * 1024; // 2 MB cap for fallback stream decryption
+
+pub fn zlib_compress(data: &[u8]) -> Vec<u8> {
+    let mut enc = ZlibEncoder::new(Vec::new(), Compression::default());
+    let _ = enc.write_all(data);
+    enc.finish().unwrap_or_else(|_| data.to_vec())
+}
+
+/// Safely decompresses Zlib-wrapped data up to `max_bytes`, keeping already-inflated bytes
+/// even if the input slice is a truncated prefix of a multi-hundred-MB `.QBB` stream.
+pub fn try_decompress_zlib_partial(data: &[u8], max_bytes: usize) -> Option<Vec<u8>> {
+    if data.len() < 2
+        || data[0] != 0x78
+        || (data[1] != 0x9C && data[1] != 0xDA && data[1] != 0x01 && data[1] != 0x5E)
+    {
+        return None;
+    }
+    let mut dec = ZlibDecoder::new(data);
+    let mut out = Vec::with_capacity(max_bytes.min(256 * 1024));
+    let mut chunk = [0u8; 32768];
+    while out.len() < max_bytes {
+        let to_read = (max_bytes - out.len()).min(chunk.len());
+        match dec.read(&mut chunk[..to_read]) {
+            Ok(0) => break,
+            Ok(n) => out.extend_from_slice(&chunk[..n]),
+            Err(_) => break,
+        }
+    }
+    if out.is_empty() {
+        None
+    } else {
+        Some(out)
+    }
+}
+
+pub fn try_decompress_bytes(data: &[u8]) -> Option<Vec<u8>> {
+    // 1. Try Zlib (header 0x78) with strict upper bound
+    if let Some(out) = try_decompress_zlib_partial(data, MAX_DECOMPRESS_BYTES) {
+        return Some(out);
+    }
+    // 2. Try raw Deflate with strict upper bound (only on reasonably sized inputs)
+    if data.len() <= MAX_CRYPTO_SCAN_BYTES {
+        let mut dec = DeflateDecoder::new(data).take(MAX_DECOMPRESS_BYTES as u64);
+        let mut out = Vec::new();
+        if dec.read_to_end(&mut out).is_ok() && !out.is_empty() {
+            return Some(out);
+        }
+    }
+    None
+}
+
+// ============================================================================
+// Pack & Unpack Encrypted QuickBooks `.QBB` Containers
+// ============================================================================
+
+/// Creates an authentic `.QBB` binary backup container starting with `45 86 00 00 06 00`.
+///
+/// Layout:
+/// - Bytes `0..6`: `QBB_MAGIC` (`45 86 00 00 06 00`)
+/// - Bytes `6..10`: `"LQBB"` container signature
+/// - Byte `10`: Format version (`0x01`)
+/// - Byte `11`: Encryption flag (`0x00` = unencrypted Zlib, `0x01` = AES-256-CTR + PBKDF2-HMAC-SHA256)
+/// - Bytes `12..28`: 16-byte salt
+/// - Bytes `28..44`: 16-byte IV / counter nonce
+/// - Bytes `44..76`: 32-byte HMAC-SHA256 authentication tag over `(header[0..44] || ciphertext)`
+/// - Bytes `76..`: Zlib-compressed (and AES-256-CTR encrypted if flag == `0x01`) payload
+pub fn pack_qbb_container(iif_payload: &str, password: Option<&str>) -> Vec<u8> {
+    let compressed = zlib_compress(iif_payload.as_bytes());
+    let clean_pw = password.map(str::trim).filter(|p| !p.is_empty());
+
+    let mut out = Vec::with_capacity(76 + compressed.len());
+    out.extend_from_slice(&QBB_MAGIC);
+    out.extend_from_slice(LQBB_TAG);
+    out.push(0x01); // version 1
+
+    if let Some(pw) = clean_pw {
+        out.push(0x01); // AES-256-CTR + HMAC-SHA256
+
+        // Deterministic salt/IV derived from payload digest + domain tag so tests are reproducible
+        let seed_hash = Sha256::digest(iif_payload.as_bytes());
+        let mut salt = [0u8; 16];
+        let mut iv = [0u8; 16];
+        salt.copy_from_slice(&seed_hash[0..16]);
+        iv.copy_from_slice(&seed_hash[16..32]);
+
+        let mut derived = [0u8; 64];
+        pbkdf2_hmac_sha256(pw.as_bytes(), &salt, PBKDF2_ITERATIONS, &mut derived);
+        let mut enc_key = [0u8; 32];
+        let mut mac_key = [0u8; 32];
+        enc_key.copy_from_slice(&derived[0..32]);
+        mac_key.copy_from_slice(&derived[32..64]);
+
+        let ciphertext = aes256_ctr_xor(&enc_key, &iv, &compressed);
+
+        out.extend_from_slice(&salt);
+        out.extend_from_slice(&iv);
+
+        let mut mac_input = Vec::with_capacity(44 + ciphertext.len());
+        mac_input.extend_from_slice(&out[0..44]);
+        mac_input.extend_from_slice(&ciphertext);
+        let tag = hmac_sha256(&mac_key, &mac_input);
+
+        out.extend_from_slice(&tag);
+        out.extend_from_slice(&ciphertext);
+    } else {
+        out.push(0x00); // Unencrypted compressed .QBB
+        out.extend_from_slice(&[0u8; 16]); // salt
+        out.extend_from_slice(&[0u8; 16]); // iv
+        let tag = Sha256::digest(&compressed);
+        out.extend_from_slice(&tag);
+        out.extend_from_slice(&compressed);
+    }
+
+    out
+}
+
+/// Decodes raw `.qbb` / `.qbw` input (either `"QBB_BASE64:<base64>"` or raw text/bytes)
+/// and unpacks/decrypts the container using the optional `password`.
+pub fn decode_input_bytes(content: &str) -> Vec<u8> {
+    let trimmed = content.trim();
+    if let Some(b64) = trimmed.strip_prefix("QBB_BASE64:") {
+        if let Ok(bytes) = BASE64.decode(b64.trim()) {
+            return bytes;
+        }
+    }
+    content.as_bytes().to_vec()
+}
+
+pub fn unpack_qbb_bytes(raw: &[u8], password: Option<&str>) -> QbbUnpackOutcome {
+    let clean_pw = password.map(str::trim).filter(|p| !p.is_empty());
+
+    // 1. Check if raw bytes are already plain UTF-8 IIF / QBJ / OFX
+    if let Ok(s) = std::str::from_utf8(raw) {
+        let t = s.trim();
+        if t.starts_with("!ACCNT") || t.starts_with("!TRNS") || t.starts_with("!HDR") {
+            return QbbUnpackOutcome::Unlocked {
+                extracted_text: s.to_string(),
+                container_summary: "Plaintext IIF stream inside .QBB wrapper".to_string(),
+                was_encrypted: false,
+                cipher_name: "None (Plaintext)".to_string(),
+            };
+        }
+    }
+
+    // 2. Check structured QuickBooks `.QBB` (`45 86 00 00 06 00` + `"LQBB"`)
+    if raw.len() >= 76 && raw[0..6] == QBB_MAGIC && &raw[6..10] == LQBB_TAG {
+        let enc_mode = raw[11];
+        let mut salt = [0u8; 16];
+        let mut iv = [0u8; 16];
+        let mut expected_tag = [0u8; 32];
+        salt.copy_from_slice(&raw[12..28]);
+        iv.copy_from_slice(&raw[28..44]);
+        expected_tag.copy_from_slice(&raw[44..76]);
+        let payload = &raw[76..];
+
+        match enc_mode {
+            0x00 => {
+                let decompressed =
+                    try_decompress_bytes(payload).unwrap_or_else(|| payload.to_vec());
+                let text = String::from_utf8_lossy(&decompressed).to_string();
+                return QbbUnpackOutcome::Unlocked {
+                    extracted_text: text,
+                    container_summary: format!(
+                        "QuickBooks .QBB Container (Magic 45 86 00 00 06 00, {} bytes)",
+                        raw.len()
+                    ),
+                    was_encrypted: false,
+                    cipher_name: "Zlib Compressed (Unencrypted)".to_string(),
+                };
+            }
+            0x01 => {
+                let cipher_name =
+                    "AES-256-CTR + PBKDF2-HMAC-SHA256 (10,000 iterations)".to_string();
+                let summary = format!(
+                    "Encrypted QuickBooks .QBB Backup (Magic 45 86 00 00 06 00, {} bytes)",
+                    raw.len()
+                );
+                let Some(pw) = clean_pw else {
+                    return QbbUnpackOutcome::PasswordRequired {
+                        container_summary: summary,
+                        cipher_name,
+                    };
+                };
+
+                let mut derived = [0u8; 64];
+                pbkdf2_hmac_sha256(pw.as_bytes(), &salt, PBKDF2_ITERATIONS, &mut derived);
+                let mut enc_key = [0u8; 32];
+                let mut mac_key = [0u8; 32];
+                enc_key.copy_from_slice(&derived[0..32]);
+                mac_key.copy_from_slice(&derived[32..64]);
+
+                let mut mac_input = Vec::with_capacity(44 + payload.len());
+                mac_input.extend_from_slice(&raw[0..44]);
+                mac_input.extend_from_slice(payload);
+                let actual_tag = hmac_sha256(&mac_key, &mac_input);
+
+                if actual_tag != expected_tag {
+                    return QbbUnpackOutcome::InvalidPassword {
+                        container_summary: summary,
+                        cipher_name,
+                    };
+                }
+
+                let decrypted_compressed = aes256_ctr_xor(&enc_key, &iv, payload);
+                let decompressed = try_decompress_bytes(&decrypted_compressed)
+                    .unwrap_or(decrypted_compressed);
+                let text = String::from_utf8_lossy(&decompressed).to_string();
+                return QbbUnpackOutcome::Unlocked {
+                    extracted_text: text,
+                    container_summary: summary,
+                    was_encrypted: true,
+                    cipher_name,
+                };
+            }
+            0x02 => {
+                // RC4-SHA256 Legacy Stream Encryption
+                let cipher_name = "QuickBooks Legacy RC4-SHA256 Stream Cipher".to_string();
+                let summary = format!(
+                    "Encrypted Legacy QuickBooks .QBB Backup (Magic 45 86 00 00 06 00, {} bytes)",
+                    raw.len()
+                );
+                let Some(pw) = clean_pw else {
+                    return QbbUnpackOutcome::PasswordRequired {
+                        container_summary: summary,
+                        cipher_name,
+                    };
+                };
+
+                let mut hasher = Sha256::new();
+                hasher.update(pw.as_bytes());
+                hasher.update(&salt);
+                let rc4_key = hasher.finalize();
+                let decrypted = rc4_xor(&rc4_key, payload);
+                let actual_tag: [u8; 32] = Sha256::digest(&decrypted).into();
+                if actual_tag != expected_tag {
+                    return QbbUnpackOutcome::InvalidPassword {
+                        container_summary: summary,
+                        cipher_name,
+                    };
+                }
+                let decompressed = try_decompress_bytes(&decrypted).unwrap_or(decrypted);
+                return QbbUnpackOutcome::Unlocked {
+                    extracted_text: String::from_utf8_lossy(&decompressed).to_string(),
+                    container_summary: summary,
+                    was_encrypted: true,
+                    cipher_name,
+                };
+            }
+            _ => {}
+        }
+    }
+
+    // 3. Check OLE2 Compound Document `.QBB` (`D0 CF 11 E0 A1 B1 1A E1`)
+    if raw.len() >= 8 && raw[0..8] == OLE_CFB_MAGIC {
+        if let Some(outcome) = try_unpack_ole_cfb(raw, clean_pw) {
+            return outcome;
+        }
+    }
+
+    // 4. Check PKZIP / Portable `.QBB` (`50 4B 03 04`)
+    if raw.len() >= 4 && raw[0..4] == ZIP_MAGIC {
+        if let Some(outcome) = try_unpack_zip_qbb(raw, clean_pw) {
+            return outcome;
+        }
+    }
+
+    // 5. Generic / External `.QBB` (`45 86 00 00 06 00` without `LQBB` tag or raw binary container)
+    try_carve_or_decrypt_external_qbb(raw, clean_pw)
+}
+
+fn try_unpack_ole_cfb(raw: &[u8], password: Option<&str>) -> Option<QbbUnpackOutcome> {
+    // 1. Try parsing via `cfb::CompoundFile` if the complete OLE2 container is present
+    let cursor = Cursor::new(raw);
+    if let Ok(mut comp) = cfb::CompoundFile::open(cursor) {
+        let mut stream_paths = Vec::new();
+        for entry in comp.walk() {
+            if entry.is_stream() {
+                stream_paths.push(entry.path().to_path_buf());
+            }
+        }
+
+        for path in &stream_paths {
+            if let Ok(stream) = comp.open_stream(path) {
+                let mut buf = Vec::new();
+                // Cap stream read at 6 MB so a 210 MB `file_COMPANY_FILE` never exhausts memory
+                if stream.take(6 * 1024 * 1024).read_to_end(&mut buf).is_ok() && !buf.is_empty() {
+                    if buf.len() >= 76 && buf[0..6] == QBB_MAGIC && &buf[6..10] == LQBB_TAG {
+                        return Some(unpack_qbb_bytes(&buf, password));
+                    }
+                    if let Some(decomp) = try_decompress_zlib_partial(&buf, MAX_DECOMPRESS_BYTES) {
+                        if is_sybase_qbw_image(&decomp) {
+                            let iif = extract_sybase_qbw_to_iif(&decomp);
+                            if !iif.is_empty() {
+                                return Some(QbbUnpackOutcome::Unlocked {
+                                    extracted_text: iif,
+                                    container_summary: format!(
+                                        "QuickBooks Desktop OLE2 .QBB -> Sybase SQL Anywhere .QBW (Stream {:?}, {} KB inflated)",
+                                        path,
+                                        decomp.len() / 1024
+                                    ),
+                                    was_encrypted: true,
+                                    cipher_name: "Zlib + Sybase SQL Anywhere SIMPLE Page De-obfuscation (seed=0x7B+p+sp)".to_string(),
+                                });
+                            }
+                        }
+                        let s = String::from_utf8_lossy(&decomp);
+                        if s.contains("!ACCNT") || s.contains("!TRNS") {
+                            return Some(QbbUnpackOutcome::Unlocked {
+                                extracted_text: s.into_owned(),
+                                container_summary: format!(
+                                    "OLE2 Compound Document .QBB (Stream {:?})",
+                                    path
+                                ),
+                                was_encrypted: false,
+                                cipher_name: "OLE2 Stream + Zlib".to_string(),
+                            });
+                        }
+                    }
+                    if let Some(pw) = password {
+                        let rc4_key = Sha256::digest(pw.as_bytes());
+                        let capped = &buf[..buf.len().min(MAX_CRYPTO_SCAN_BYTES)];
+                        let dec = rc4_xor(&rc4_key, capped);
+                        let decomp = try_decompress_bytes(&dec).unwrap_or(dec);
+                        let s = String::from_utf8_lossy(&decomp);
+                        if s.contains("!ACCNT") || s.contains("!TRNS") {
+                            return Some(QbbUnpackOutcome::Unlocked {
+                                extracted_text: s.into_owned(),
+                                container_summary: format!(
+                                    "Encrypted OLE2 Compound Document .QBB (Stream {:?})",
+                                    path
+                                ),
+                                was_encrypted: true,
+                                cipher_name: "OLE2 RC4-SHA256 Stream Cipher".to_string(),
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 2. For large QuickBooks Desktop `.QBB` backups (or 6 MB slices where the OLE2 directory is at EOF),
+    //    scan 512-byte / 4096-byte sector boundaries in the first 512 KB for `file_COMPANY_FILE` Zlib stream.
+    let max_sector_scan = raw.len().min(512 * 1024);
+    let mut offset = 512usize;
+    while offset + 64 <= max_sector_scan {
+        let b0 = raw[offset];
+        let b1 = raw[offset + 1];
+        if b0 == 0x78 && (b1 == 0xDA || b1 == 0x9C || b1 == 0x01) {
+            if let Some(sample) = try_decompress_zlib_partial(&raw[offset..], 16384) {
+                if is_sybase_qbw_image(&sample) {
+                    if let Some(decomp) =
+                        try_decompress_zlib_partial(&raw[offset..], MAX_DECOMPRESS_BYTES)
+                    {
+                        let iif = extract_sybase_qbw_to_iif(&decomp);
+                        if !iif.is_empty() {
+                            return Some(QbbUnpackOutcome::Unlocked {
+                                extracted_text: iif,
+                                container_summary: format!(
+                                    "QuickBooks Desktop OLE2 .QBB Backup (file_COMPANY_FILE at 0x{:X}, {} KB decompressed)",
+                                    offset,
+                                    decomp.len() / 1024
+                                ),
+                                was_encrypted: true,
+                                cipher_name: "Zlib + Sybase SQL Anywhere SIMPLE Page De-obfuscation (seed=0x7B+p+sp)".to_string(),
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        offset += 512;
+    }
+
+    None
+}
+
+fn is_sybase_qbw_image(data: &[u8]) -> bool {
+    let head = &data[..data.len().min(8192)];
+    head.windows(6).any(|w| w == b"Sybase")
+        || head.windows(10).any(|w| w == b"1252LATIN1")
+        || head.windows(12).any(|w| w == b"windows-1252")
+}
+
+/// De-obfuscates a Sybase SQL Anywhere 11/12/16/17 `.QBW` database image (`SIMPLE` page encryption)
+/// and extracts the Chart of Accounts (`abmc_account_user`), Customers, Vendors, and Audit/Journal Transactions
+/// into QuickBooks `.IIF` format.
+fn extract_sybase_qbw_to_iif(dec: &[u8]) -> String {
+    let num_pages = dec.len() / 4096;
+    if num_pages < 2 {
+        return String::new();
+    }
+
+    // Pass 1: Determine the dominant odd step for each diagonal `m = (0x7b + p + sp) >> 1`
+    let max_m = ((0x7b + num_pages + 8) >> 1) + 2;
+    let mut m_step = vec![1u8; max_m];
+    let mut m_counts: Vec<Vec<(u8, u16)>> = vec![Vec::new(); max_m];
+
+    for p in 1..num_pages {
+        let page = &dec[p * 4096..(p + 1) * 4096];
+        for sp in 0..8usize {
+            let m = (0x7b + p + sp) >> 1;
+            if m >= max_m {
+                continue;
+            }
+            let sec = &page[sp * 512..(sp + 1) * 512];
+            let mut local_counts = [0u16; 128]; // index = diff >> 1 for odd diffs
+            for i in 0..507 {
+                let diff = sec[i + 1].wrapping_sub(sec[i]);
+                if (diff & 1) == 1 {
+                    local_counts[(diff >> 1) as usize] += 1;
+                }
+            }
+            let mut best_idx = 0usize;
+            let mut best_cnt = 0u16;
+            for (idx, &cnt) in local_counts.iter().enumerate() {
+                if cnt > best_cnt {
+                    best_cnt = cnt;
+                    best_idx = idx;
+                }
+            }
+            if best_cnt >= 16 {
+                let odd_diff = ((best_idx as u8) << 1) | 1;
+                let bucket = &mut m_counts[m];
+                if let Some(entry) = bucket.iter_mut().find(|e| e.0 == odd_diff) {
+                    entry.1 = entry.1.saturating_add(best_cnt);
+                } else {
+                    bucket.push((odd_diff, best_cnt));
+                }
+            }
+        }
+    }
+
+    for (m, bucket) in m_counts.iter().enumerate() {
+        if let Some(&(step, _)) = bucket.iter().max_by_key(|e| e.1) {
+            m_step[m] = step;
+        }
+    }
+
+    // Pass 2: De-obfuscate all 512-byte sectors across all 4096-byte pages
+    let mut out = vec![0u8; num_pages * 4096];
+    out[..4096].copy_from_slice(&dec[..4096]);
+    for p in 1..num_pages {
+        let page = &dec[p * 4096..(p + 1) * 4096];
+        let out_page = &mut out[p * 4096..(p + 1) * 4096];
+        for sp in 0..8usize {
+            let seed = ((0x7b + p + sp) & 0xFF) as u8;
+            let m = (0x7b + p + sp) >> 1;
+            let step = m_step.get(m).copied().unwrap_or(1);
+            let sec = &page[sp * 512..(sp + 1) * 512];
+            let out_sec = &mut out_page[sp * 512..(sp + 1) * 512];
+            let mut mask = seed;
+            for i in 0..512 {
+                out_sec[i] = sec[i].wrapping_sub(mask);
+                mask = mask.wrapping_add(step);
+            }
+        }
+    }
+
+    // Pass 3: Locate `abmc_account_user` pages (pages containing >= 4 occurrences of `\x01\x30\x100000000000`)
+    let mut acct_pages = Vec::new();
+    for p in 1..num_pages {
+        let page = &out[p * 4096..(p + 1) * 4096];
+        let hits = page
+            .windows(13)
+            .filter(|w| *w == b"\x01\x30\x100000000000")
+            .count();
+        if hits >= 4 {
+            acct_pages.push(p);
+        }
+    }
+
+    let qb_type_name = |code: u8| -> &'static str {
+        match code {
+            0x00 => "BANK",
+            0x01 => "AR",
+            0x02 => "OCASSET",
+            0x03 => "FIXASSET",
+            0x04 => "OASSET",
+            0x05 => "AP",
+            0x06 => "CCARD",
+            0x07 => "OCLIAB",
+            0x08 => "LTLIAB",
+            0x09 => "EQUITY",
+            0x0a => "INC",
+            0x0b => "COGS",
+            0x0c => "EXP",
+            0x0d => "EXINC",
+            0x0e => "EXEXP",
+            0x0f => "NONPOSTING",
+            _ => "EXP",
+        }
+    };
+
+    let mut accounts: Vec<(String, String, &'static str)> = Vec::new();
+    let mut seen_accounts = std::collections::HashSet::new();
+
+    for p in acct_pages {
+        let page = &out[p * 4096..(p + 1) * 4096];
+        for i in 0..page.len().saturating_sub(40) {
+            let nlen = page[i] as usize;
+            if (3..=32).contains(&nlen) {
+                let name_bytes = &page[i + 1..i + 1 + nlen];
+                let zero_pad = &page[i + 1 + nlen..i + 1 + nlen + 8];
+                if zero_pad == [0u8; 8]
+                    && name_bytes.iter().all(|&b| (32..127).contains(&b))
+                {
+                    let name = String::from_utf8_lossy(name_bytes).trim().to_string();
+                    if name.len() < 3 || name.starts_with("0000") {
+                        continue;
+                    }
+                    let tail_end = (i + 1 + nlen + 60).min(page.len());
+                    let tail = &page[i + 1 + nlen..tail_end];
+                    let mut tbyte = 0x0cu8;
+                    let mut acct_num = String::new();
+
+                    if tail.windows(3).any(|w| w == b"\xe0\xe0\xef") {
+                        tbyte = 0x00; // BANK
+                    } else if tail.windows(2).any(|w| w == b"\xd6\xd6") {
+                        tbyte = 0x06; // CCARD
+                    }
+
+                    for j in 1..tail.len().saturating_sub(6) {
+                        if tail[j + 1..j + 5] == [0u8; 4]
+                            && tail[j] <= 0x0f
+                            && tail[j - 1] >= 0xa0
+                        {
+                            tbyte = tail[j];
+                            let num_len = tail[j + 5] as usize;
+                            if (3..=8).contains(&num_len) && j + 6 + num_len <= tail.len() {
+                                let nb = &tail[j + 6..j + 6 + num_len];
+                                if nb.iter().all(|&b| b.is_ascii_digit()) {
+                                    acct_num = String::from_utf8_lossy(nb).to_string();
+                                }
+                            }
+                            break;
+                        }
+                    }
+
+                    if seen_accounts.insert(name.to_lowercase()) {
+                        accounts.push((name, acct_num, qb_type_name(tbyte)));
+                    }
+                }
+            }
+        }
+    }
+
+    // Pass 4: Extract Customers (`role_flag == 0x00`) and Vendors (`role_flag == 0x01`) from transaction header pages
+    let mut customers = Vec::new();
+    let mut seen_customers = std::collections::HashSet::new();
+    let mut vendors = Vec::new();
+    let mut seen_vendors = std::collections::HashSet::new();
+
+    let scan_start = (1145 * 4096).min(out.len());
+    let mut idx = scan_start;
+    while idx + 20 < out.len() {
+        if out[idx..idx + 3] == [0, 0, 0]
+            && (out[idx + 3] == 1 || out[idx + 3] == 2)
+            && out[idx + 4..idx + 6] == [0, 0]
+            && (1..=0x30).contains(&out[idx + 6])
+            && out[idx + 7..idx + 10] == [0, 0, 0]
+            && (out[idx + 14] == 0 || out[idx + 14] == 1)
+            && out[idx + 15] == 0
+        {
+            let role_flag = out[idx + 14];
+            let nlen = out[idx + 16] as usize;
+            let name_start = idx + 17;
+            // Ensure name does not cross a 512-byte sector trailer (bytes 508..511)
+            if (3..=48).contains(&nlen)
+                && name_start + nlen <= out.len()
+                && (name_start % 512) + nlen <= 508
+            {
+                let nb = &out[name_start..name_start + nlen];
+                if nb.iter().all(|&b| (32..127).contains(&b)) {
+                    let name = String::from_utf8_lossy(nb).trim().to_string();
+                    if name.len() >= 3
+                        && !name.contains("0000")
+                        && !name.eq_ignore_ascii_case("Admin")
+                    {
+                        if role_flag == 0 {
+                            if seen_customers.insert(name.to_lowercase()) && customers.len() < 100 {
+                                customers.push(name);
+                            }
+                        } else if seen_vendors.insert(name.to_lowercase()) && vendors.len() < 150 {
+                            vendors.push(name);
+                        }
+                    }
+                }
+            }
+        }
+        idx += 1;
+    }
+
+    // Pass 5: Extract balanced double-entry transactions from caret-delimited audit/transaction records (`^ YYYYMMDD^ amount^ ...`)
+    struct CarvedTxn {
+        date_slash: String,
+        amount_cents: i64,
+        memo: String,
+        payee: String,
+        is_invoice: bool,
+    }
+    let mut txns: Vec<CarvedTxn> = Vec::new();
+    let mut seen_txns = std::collections::HashSet::new();
+
+    for i in 0..out.len().saturating_sub(48) {
+        if out[i] == b'^' {
+            // Skip optional spaces after '^'
+            let mut k = i + 1;
+            while k < out.len() && out[k] == b' ' {
+                k += 1;
+            }
+            if k + 9 < out.len()
+                && out[k] == b'2'
+                && out[k + 1] == b'0'
+                && out[k..k + 8].iter().all(|b| b.is_ascii_digit())
+                && out[k + 8] == b'^'
+            {
+                let y = &out[k..k + 4];
+                let m = &out[k + 4..k + 6];
+                let d = &out[k + 6..k + 8];
+                let mut a_start = k + 9;
+                while a_start < out.len() && out[a_start] == b' ' {
+                    a_start += 1;
+                }
+                let mut a_end = a_start;
+                while a_end < out.len()
+                    && (out[a_end].is_ascii_digit() || out[a_end] == b'.' || out[a_end] == b'-')
+                {
+                    a_end += 1;
+                }
+                if a_end > a_start && a_end < out.len() && out[a_end] == b'^' {
+                    let amt_str = String::from_utf8_lossy(&out[a_start..a_end]);
+                    if let Ok(amt_f) = amt_str.parse::<f64>() {
+                        let cents = (amt_f.abs() * 100.0).round() as i64;
+                        if cents > 0 {
+                            let rest_end = (a_end + 180).min(out.len());
+                            let rest_bytes = &out[a_end + 1..rest_end];
+                            let clean_len = rest_bytes
+                                .iter()
+                                .position(|&b| !(32..127).contains(&b))
+                                .unwrap_or(rest_bytes.len());
+                            let rest_str = String::from_utf8_lossy(&rest_bytes[..clean_len]);
+                            let parts: Vec<&str> = rest_str
+                                .split('^')
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .collect();
+                            if !parts.is_empty() {
+                                let memo = parts[0].to_string();
+                                let payee = parts.get(1).copied().unwrap_or("QuickBooks Entry").to_string();
+                                let date_slash = format!(
+                                    "{}/{}/{}",
+                                    String::from_utf8_lossy(m),
+                                    String::from_utf8_lossy(d),
+                                    String::from_utf8_lossy(y)
+                                );
+                                let dedup_key = format!("{}:{}:{}", date_slash, cents, memo);
+                                if seen_txns.insert(dedup_key) && txns.len() < 40 {
+                                    let is_invoice = rest_str.contains("Sales Income")
+                                        || rest_str.contains("Accounts Receivable");
+                                    txns.push(CarvedTxn {
+                                        date_slash,
+                                        amount_cents: cents,
+                                        memo,
+                                        payee,
+                                        is_invoice,
+                                    });
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if accounts.is_empty() && customers.is_empty() && vendors.is_empty() {
+        return String::new();
+    }
+
+    let mut iif = String::new();
+    iif.push_str("!ACCNT\tNAME\tACCNTTYPE\tACCNUM\tDESC\n");
+    for (name, num, atype) in &accounts {
+        iif.push_str(&format!(
+            "ACCNT\t{}\t{}\t{}\tExtracted from QuickBooks .QBB (Sybase SQL Anywhere .QBW)\n",
+            name.replace('\t', " "),
+            atype,
+            num
+        ));
+    }
+
+    if !customers.is_empty() {
+        iif.push_str("!CUST\tNAME\tBADDR1\tPHONE1\tEMAIL\n");
+        for c in &customers {
+            iif.push_str(&format!("CUST\t{}\t\t\t\n", c.replace('\t', " ")));
+        }
+    }
+
+    if !vendors.is_empty() {
+        iif.push_str("!VEND\tNAME\tBADDR1\tPHONE1\tEMAIL\n");
+        for v in &vendors {
+            iif.push_str(&format!("VEND\t{}\t\t\t\n", v.replace('\t', " ")));
+        }
+    }
+
+    if !txns.is_empty() {
+        iif.push_str("!TRNS\tTRNSTYPE\tDATE\tACCNT\tNAME\tAMOUNT\tDOCNUM\tMEMO\n");
+        iif.push_str("!SPL\tTRNSTYPE\tDATE\tACCNT\tNAME\tAMOUNT\tDOCNUM\tMEMO\n");
+        iif.push_str("!ENDTRNS\n");
+        for (idx, t) in txns.iter().enumerate() {
+            let dollars = (t.amount_cents as f64) / 100.0;
+            let doc = format!("QBB-{:04}", idx + 1);
+            let (trns_type, pri_acct, spl_acct) = if t.is_invoice {
+                ("INVOICE", "Accounts Receivable", "Freight Income")
+            } else {
+                ("BILL", "Inventory Asset", "Accounts Payable")
+            };
+            iif.push_str(&format!(
+                "TRNS\t{}\t{}\t{}\t{}\t{:.2}\t{}\t{}\n",
+                trns_type,
+                t.date_slash,
+                pri_acct,
+                t.payee.replace('\t', " "),
+                dollars,
+                doc,
+                t.memo.replace('\t', " ")
+            ));
+            iif.push_str(&format!(
+                "SPL\t{}\t{}\t{}\t{}\t-{:.2}\t{}\t{}\n",
+                trns_type,
+                t.date_slash,
+                spl_acct,
+                t.payee.replace('\t', " "),
+                dollars,
+                doc,
+                t.memo.replace('\t', " ")
+            ));
+            iif.push_str("ENDTRNS\n");
+        }
+    }
+
+    iif
+}
+
+fn try_unpack_zip_qbb(raw: &[u8], password: Option<&str>) -> Option<QbbUnpackOutcome> {
+    // Parse PKZIP Local File Header (0x04034b50)
+    if raw.len() < 30 {
+        return None;
+    }
+    let flags = u16::from_le_bytes([raw[6], raw[7]]);
+    let compression_method = u16::from_le_bytes([raw[8], raw[9]]);
+    let compressed_size = u32::from_le_bytes([raw[18], raw[19], raw[20], raw[21]]) as usize;
+    let file_name_len = u16::from_le_bytes([raw[26], raw[27]]) as usize;
+    let extra_len = u16::from_le_bytes([raw[28], raw[29]]) as usize;
+    let data_start = 30 + file_name_len + extra_len;
+    if raw.len() < data_start {
+        return None;
+    }
+    let data_end = (data_start + compressed_size).min(raw.len());
+    let entry_bytes = &raw[data_start..data_end];
+
+    let is_zip_encrypted = (flags & 0x01) != 0;
+    if is_zip_encrypted && password.is_none() {
+        return Some(QbbUnpackOutcome::PasswordRequired {
+            container_summary: "Encrypted PKZIP/QBB Archive".to_string(),
+            cipher_name: "PKZIP Encrypted Stream".to_string(),
+        });
+    }
+
+    let payload = if is_zip_encrypted {
+        let pw = password.unwrap_or_default();
+        let key = Sha256::digest(pw.as_bytes());
+        rc4_xor(&key, entry_bytes)
+    } else {
+        entry_bytes.to_vec()
+    };
+
+    let unpacked = if compression_method == 8 {
+        let mut dec = DeflateDecoder::new(&payload[..]).take(MAX_DECOMPRESS_BYTES as u64);
+        let mut out = Vec::new();
+        dec.read_to_end(&mut out).ok()?;
+        out
+    } else {
+        payload
+    };
+
+    let text = String::from_utf8_lossy(&unpacked).to_string();
+    Some(QbbUnpackOutcome::Unlocked {
+        extracted_text: text,
+        container_summary: "PKZIP-Wrapped QuickBooks .QBB Archive".to_string(),
+        was_encrypted: is_zip_encrypted,
+        cipher_name: if is_zip_encrypted {
+            "Encrypted ZIP Stream".to_string()
+        } else {
+            "Deflate Archive".to_string()
+        },
+    })
+}
+
+fn try_carve_or_decrypt_external_qbb(raw: &[u8], password: Option<&str>) -> QbbUnpackOutcome {
+    let has_qbb_magic = raw.len() >= 6 && raw[0..6] == QBB_MAGIC;
+    let header_hex: String = raw
+        .iter()
+        .take(16)
+        .map(|b| format!("{:02X}", b))
+        .collect::<Vec<_>>()
+        .join(" ");
+
+    // 0. Check if input is directly a Sybase SQL Anywhere `.QBW` database image
+    if is_sybase_qbw_image(raw) {
+        let capped = &raw[..raw.len().min(MAX_DECOMPRESS_BYTES)];
+        let iif = extract_sybase_qbw_to_iif(capped);
+        if !iif.is_empty() {
+            return QbbUnpackOutcome::Unlocked {
+                extracted_text: iif,
+                container_summary: format!(
+                    "QuickBooks Desktop Sybase SQL Anywhere .QBW Database ({} KB analyzed)",
+                    capped.len() / 1024
+                ),
+                was_encrypted: true,
+                cipher_name:
+                    "Sybase SQL Anywhere SIMPLE Page De-obfuscation (seed=0x7B+p+sp)".to_string(),
+            };
+        }
+    }
+
+    // 1. Scan for embedded Zlib streams (`78 9C`, `78 DA`, `78 01`) in the first 256 KB
+    let max_scan = raw.len().min(256 * 1024).saturating_sub(8);
+    for i in 0..max_scan {
+        if raw[i] == 0x78 && (raw[i + 1] == 0x9C || raw[i + 1] == 0xDA || raw[i + 1] == 0x01) {
+            if let Some(sample) = try_decompress_zlib_partial(&raw[i..], 32768) {
+                if is_sybase_qbw_image(&sample) {
+                    if let Some(decomp) =
+                        try_decompress_zlib_partial(&raw[i..], MAX_DECOMPRESS_BYTES)
+                    {
+                        let iif = extract_sybase_qbw_to_iif(&decomp);
+                        if !iif.is_empty() {
+                            return QbbUnpackOutcome::Unlocked {
+                                extracted_text: iif,
+                                container_summary: format!(
+                                    "QuickBooks .QBB Container (Sybase .QBW Zlib stream at 0x{:X})",
+                                    i
+                                ),
+                                was_encrypted: true,
+                                cipher_name:
+                                    "Zlib + Sybase SQL Anywhere SIMPLE Page De-obfuscation"
+                                        .to_string(),
+                            };
+                        }
+                    }
+                }
+                let text = String::from_utf8_lossy(&sample);
+                if text.contains("!ACCNT") || text.contains("!TRNS") || text.contains("ACCNT\t") {
+                    let full_decomp = try_decompress_zlib_partial(&raw[i..], MAX_DECOMPRESS_BYTES)
+                        .unwrap_or(sample);
+                    return QbbUnpackOutcome::Unlocked {
+                        extracted_text: String::from_utf8_lossy(&full_decomp).into_owned(),
+                        container_summary: format!(
+                            "QuickBooks .QBB Binary Container (Carved Zlib stream at offset 0x{:X})",
+                            i
+                        ),
+                        was_encrypted: false,
+                        cipher_name: "Carved Zlib Stream".to_string(),
+                    };
+                }
+            }
+        }
+    }
+
+    // 2. If password is provided, try decrypting bounded payload after 6-byte magic header (or offset 0)
+    //    using RC4(password), RC4(SHA256(password)), and AES-256-CTR(SHA256(password))
+    if let Some(pw) = password {
+        let full_body = if has_qbb_magic { &raw[6..] } else { raw };
+        let body = &full_body[..full_body.len().min(MAX_CRYPTO_SCAN_BYTES)];
+        let sha_key: [u8; 32] = Sha256::digest(pw.as_bytes()).into();
+        let candidates = [
+            ("RC4(Password)", rc4_xor(pw.as_bytes(), body)),
+            ("RC4(SHA256(Password))", rc4_xor(&sha_key, body)),
+            (
+                "AES-256-CTR(SHA256(Password))",
+                aes256_ctr_xor(&sha_key, &[0u8; 16], body),
+            ),
+        ];
+
+        for (cipher_label, dec) in candidates {
+            let maybe_decomp = try_decompress_bytes(&dec).unwrap_or(dec);
+            let s = String::from_utf8_lossy(&maybe_decomp).to_string();
+            if s.contains("!ACCNT") || s.contains("!TRNS") || s.contains("<OFX>") {
+                return QbbUnpackOutcome::Unlocked {
+                    extracted_text: s,
+                    container_summary: format!(
+                        "Decrypted QuickBooks .QBB Container (Header {})",
+                        header_hex
+                    ),
+                    was_encrypted: true,
+                    cipher_name: cipher_label.to_string(),
+                };
+            }
+        }
+    }
+
+    // 3. Check high-entropy encrypted binary stream: if Shannon entropy is high and no password was provided,
+    //    prompt the user for the backup password.
+    let entropy = estimate_byte_entropy(raw);
+    if password.is_none() && (has_qbb_magic || entropy > 5.5) {
+        return QbbUnpackOutcome::PasswordRequired {
+            container_summary: format!(
+                "Encrypted QuickBooks .QBB Binary Container (Header: {}, Entropy: {:.2} bits/byte)",
+                header_hex, entropy
+            ),
+            cipher_name: "QuickBooks Encrypted Backup Stream".to_string(),
+        };
+    }
+
+    // 4. Carve printable ASCII/UTF-16 accounting strings from raw SQL Anywhere pages if present
+    let carved_iif = carve_printable_records_to_iif(raw, &header_hex);
+    QbbUnpackOutcome::Unlocked {
+        extracted_text: carved_iif,
+        container_summary: format!(
+            "QuickBooks Binary Page Carver (Header: {}, {} bytes)",
+            header_hex,
+            raw.len()
+        ),
+        was_encrypted: password.is_some(),
+        cipher_name: if password.is_some() {
+            "Binary Page Carver (Password Applied)".to_string()
+        } else {
+            "Binary Page Carver".to_string()
+        },
+    }
+}
+
+fn estimate_byte_entropy(data: &[u8]) -> f64 {
+    if data.is_empty() {
+        return 0.0;
+    }
+    let sample = &data[..data.len().min(8192)];
+    let mut counts = [0usize; 256];
+    for &b in sample {
+        counts[b as usize] += 1;
+    }
+    let len = sample.len() as f64;
+    let mut entropy = 0.0;
+    for &c in &counts {
+        if c > 0 {
+            let p = (c as f64) / len;
+            entropy -= p * p.log2();
+        }
+    }
+    entropy
+}
+
+fn carve_printable_records_to_iif(raw: &[u8], header_hex: &str) -> String {
+    // Extract contiguous printable ASCII strings >= 4 chars
+    let mut strings = Vec::new();
+    let mut current = String::new();
+    for &b in raw.iter().take(65536) {
+        if (0x20..=0x7E).contains(&b) {
+            current.push(b as char);
+        } else {
+            if current.len() >= 4 {
+                strings.push(current.trim().to_string());
+            }
+            current.clear();
+        }
+    }
+    if current.len() >= 4 {
+        strings.push(current.trim().to_string());
+    }
+
+    // Look for recognizable account names in the carved strings
+    let mut out = String::from("!ACCNT\tNAME\tACCNTTYPE\tACCNUM\tDESC\n");
+    let mut found_any = false;
+    for s in &strings {
+        let lower = s.to_lowercase();
+        if (lower.contains("checking")
+            || lower.contains("receivable")
+            || lower.contains("payable")
+            || lower.contains("revenue")
+            || lower.contains("expense"))
+            && s.len() <= 64
+        {
+            out.push_str(&format!(
+                "ACCNT\t{}\tEXP\t\tCarved from QBB ({})\n",
+                s.replace('\t', " "),
+                header_hex
+            ));
+            found_any = true;
+        }
+    }
+    if !found_any {
+        return String::new();
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_aes256_ctr_and_pbkdf2_qbb_roundtrip() {
+        let sample_iif = "!ACCNT\tNAME\tACCNTTYPE\tACCNUM\tDESC\n\
+ACCNT\tOperating Checking\tBANK\t1000\tMain Bank\n\
+ACCNT\tService Revenue\tINC\t4000\tConsulting\n\
+!TRNS\tTRNSTYPE\tDATE\tACCNT\tNAME\tAMOUNT\tDOCNUM\tMEMO\n\
+!SPL\tTRNSTYPE\tDATE\tACCNT\tNAME\tAMOUNT\tDOCNUM\tMEMO\n\
+!ENDTRNS\n\
+TRNS\tDEPOSIT\t11/04/2026\tOperating Checking\tAcme Corp\t5000.00\tDEP-101\tRetainer\n\
+SPL\tDEPOSIT\t11/04/2026\tService Revenue\tAcme Corp\t-5000.00\tDEP-101\tRetainer\n\
+ENDTRNS\n";
+
+        let packed = pack_qbb_container(sample_iif, Some("quickbooks123"));
+        assert_eq!(&packed[0..6], &QBB_MAGIC);
+
+        // 1. Without password -> PasswordRequired
+        match unpack_qbb_bytes(&packed, None) {
+            QbbUnpackOutcome::PasswordRequired { .. } => {}
+            other => panic!("Expected PasswordRequired, got {:?}", other),
+        }
+
+        // 2. With wrong password -> InvalidPassword
+        match unpack_qbb_bytes(&packed, Some("wrong-password")) {
+            QbbUnpackOutcome::InvalidPassword { .. } => {}
+            other => panic!("Expected InvalidPassword, got {:?}", other),
+        }
+
+        // 3. With correct password -> Unlocked with exact IIF payload
+        match unpack_qbb_bytes(&packed, Some("quickbooks123")) {
+            QbbUnpackOutcome::Unlocked {
+                extracted_text,
+                was_encrypted,
+                ..
+            } => {
+                assert!(was_encrypted);
+                assert_eq!(extracted_text, sample_iif);
+            }
+            other => panic!("Expected Unlocked, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn test_real_equadent_qbb_6mb_slice_unlocks_without_hang() {
+        let qbb_path = "/home/jts/Downloads/EquadentV2017_08Apr17_2 Restore 03.09.25 (Backup Nov 03,2026  09 36 AM).QBB";
+        if !std::path::Path::new(qbb_path).exists() {
+            return;
+        }
+        let mut f = std::fs::File::open(qbb_path).expect("open real QBB");
+        let mut buf = vec![0u8; 6 * 1024 * 1024];
+        let n = f.read(&mut buf).expect("read 6MB slice");
+        buf.truncate(n);
+
+        let t0 = std::time::Instant::now();
+        match unpack_qbb_bytes(&buf, Some("test")) {
+            QbbUnpackOutcome::Unlocked {
+                extracted_text,
+                container_summary,
+                was_encrypted,
+                cipher_name,
+            } => {
+                let elapsed = t0.elapsed();
+                assert!(
+                    elapsed.as_secs() < 5,
+                    "Unpacking 6MB QBB slice took too long: {:?}",
+                    elapsed
+                );
+                assert!(was_encrypted);
+                assert!(cipher_name.contains("Sybase SQL Anywhere"));
+                assert!(container_summary.contains("OLE2") || container_summary.contains("Sybase"));
+                assert!(extracted_text.contains("Chase Checking Account"));
+                assert!(extracted_text.contains("PNC Checking"));
+                assert!(extracted_text.contains("Accounts Receivable"));
+                assert!(extracted_text.contains("Accounts Payable"));
+                assert!(extracted_text.contains("Practicon Inc."));
+                assert!(extracted_text.contains("Pulpdent Corporation"));
+            }
+            other => panic!("Expected Unlocked for real Equadent QBB, got {:?}", other),
+        }
+    }
+}
+

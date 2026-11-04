@@ -1,0 +1,26 @@
+[package]
+name = "ledger-desktop"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+default-run = "ledger-desktop"
+
+[lib]
+name = "ledger_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[features]
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+ledger-core = { path = "../crates/ledger-core" }
+ledger-storage = { path = "../crates/ledger-storage" }
+tauri = { version = "2", features = [] }
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true

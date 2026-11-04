@@ -1,0 +1,1379 @@
+export type NormalBalance = "Debit" | "Credit";
+
+export type AccountType =
+  | "Asset"
+  | "Liability"
+  | "Equity"
+  | "Revenue"
+  | "Expense";
+
+export type AccountSubtype =
+  | "Bank"
+  | "AccountsReceivable"
+  | "OtherCurrentAsset"
+  | "Inventory"
+  | "FixedAsset"
+  | "OtherAsset"
+  | "AccountsPayable"
+  | "CreditCard"
+  | "OtherCurrentLiability"
+  | "LongTermLiability"
+  | "OwnersEquity"
+  | "RetainedEarnings"
+  | "OpeningBalanceEquity"
+  | "Income"
+  | "OtherIncome"
+  | "CostOfGoodsSold"
+  | "Expense"
+  | "OtherExpense";
+
+export type EntryStatus = "Draft" | "Posted" | "Voided";
+
+export type ReportEngine = "Sqlite" | "DuckDb";
+
+export type AccountingBasis = "Accrual" | "Cash";
+
+export type ChartTemplate = "ServiceBusiness" | "RetailBusiness" | "Blank";
+
+export interface CompanyMetadata {
+  id: string;
+  name: string;
+  legal_name: string;
+  currency_code: string;
+  fiscal_year_start_month: number;
+  closing_date: string | null;
+  created_at: string;
+}
+
+export interface CompanyStatusResponse {
+  db_path: string;
+  company: CompanyMetadata;
+}
+
+export interface CompanyFileEntry {
+  db_path: string;
+  file_name: string;
+  file_size_bytes: number;
+  last_modified: string;
+  company: CompanyMetadata;
+  is_active: boolean;
+}
+
+export interface InitCompanyInput {
+  name: string;
+  legal_name: string;
+  currency_code: string;
+  fiscal_year_start_month: number;
+  template: ChartTemplate;
+  seed_sample_data: boolean;
+}
+
+export interface Account {
+  id: string;
+  code: string;
+  name: string;
+  account_type: AccountType;
+  account_subtype: AccountSubtype;
+  normal_balance: NormalBalance;
+  parent_id: string | null;
+  description: string;
+  is_active: boolean;
+  is_system: boolean;
+  opening_balance_cents: number;
+  created_at: string;
+}
+
+export interface AccountWithBalance {
+  account: Account;
+  total_debit_cents: number;
+  total_credit_cents: number;
+  balance_cents: number;
+}
+
+export interface NewAccountInput {
+  code: string;
+  name: string;
+  account_subtype: AccountSubtype;
+  parent_id: string | null;
+  description: string;
+  opening_balance_cents: number;
+  opening_balance_date: string | null;
+}
+
+export interface UpdateAccountInput {
+  id: string;
+  code: string;
+  name: string;
+  account_subtype: AccountSubtype;
+  parent_id: string | null;
+  description: string;
+  is_active: boolean;
+}
+
+export interface JournalLine {
+  id: string;
+  journal_entry_id: string;
+  line_number: number;
+  account_id: string;
+  account_code: string;
+  account_name: string;
+  description: string;
+  debit_cents: number;
+  credit_cents: number;
+}
+
+export interface JournalEntry {
+  id: string;
+  entry_number: string;
+  entry_date: string;
+  memo: string;
+  status: EntryStatus;
+  source_type: string;
+  source_id: string | null;
+  reversed_by_id: string | null;
+  created_at: string;
+  posted_at: string | null;
+  lines: JournalLine[];
+  total_debit_cents: number;
+  total_credit_cents: number;
+}
+
+export interface NewJournalLineInput {
+  account_id: string;
+  description: string;
+  debit_cents: number;
+  credit_cents: number;
+}
+
+export interface NewJournalEntryInput {
+  entry_number: string | null;
+  entry_date: string;
+  memo: string;
+  post_immediately: boolean;
+  source_type: string | null;
+  lines: NewJournalLineInput[];
+}
+
+export interface RegisterEntryRow {
+  line_id: string;
+  journal_entry_id: string;
+  entry_number: string;
+  entry_date: string;
+  memo: string;
+  line_description: string;
+  split_account_summary: string;
+  debit_cents: number;
+  credit_cents: number;
+  signed_change_cents: number;
+  running_balance_cents: number;
+  cleared_status?: string; // "UNCLEARED" | "CLEARED" | "RECONCILED"
+}
+
+export interface AccountRegisterReport {
+  account: AccountWithBalance;
+  opening_balance_cents: number;
+  rows: RegisterEntryRow[];
+  ending_balance_cents: number;
+}
+
+export interface TrialBalanceRow {
+  account_id: string;
+  account_code: string;
+  account_name: string;
+  account_type: AccountType;
+  account_subtype: AccountSubtype;
+  normal_balance: NormalBalance;
+  raw_debit_cents: number;
+  raw_credit_cents: number;
+  debit_balance_cents: number;
+  credit_balance_cents: number;
+}
+
+export interface TrialBalanceReport {
+  engine: ReportEngine;
+  as_of_date: string;
+  execution_time_us: number;
+  rows: TrialBalanceRow[];
+  total_debit_cents: number;
+  total_credit_cents: number;
+  is_balanced: boolean;
+}
+
+export interface GeneralLedgerAccountSection {
+  account_id: string;
+  account_code: string;
+  account_name: string;
+  account_type: AccountType;
+  normal_balance: NormalBalance;
+  opening_balance_cents: number;
+  lines: RegisterEntryRow[];
+  total_debit_cents: number;
+  total_credit_cents: number;
+  ending_balance_cents: number;
+}
+
+export interface GeneralLedgerReport {
+  engine: ReportEngine;
+  start_date: string;
+  end_date: string;
+  execution_time_us: number;
+  sections: GeneralLedgerAccountSection[];
+  grand_total_debit_cents: number;
+  grand_total_credit_cents: number;
+}
+
+export interface AuditLogEntry {
+  id: string;
+  event_type: string;
+  entity_type: string;
+  entity_id: string;
+  summary: string;
+  created_at: string;
+}
+
+export interface StatementAccountRow {
+  account_id: string;
+  account_code: string;
+  account_name: string;
+  account_type: AccountType;
+  account_subtype: AccountSubtype;
+  parent_id: string | null;
+  amount_cents: number;
+  pct_of_income_bps: number;
+}
+
+export interface ProfitAndLossReport {
+  engine: ReportEngine;
+  basis: AccountingBasis;
+  start_date: string;
+  end_date: string;
+  execution_time_us: number;
+  income_rows: StatementAccountRow[];
+  total_income_cents: number;
+  cogs_rows: StatementAccountRow[];
+  total_cogs_cents: number;
+  gross_profit_cents: number;
+  expense_rows: StatementAccountRow[];
+  total_expense_cents: number;
+  net_ordinary_income_cents: number;
+  other_income_rows: StatementAccountRow[];
+  total_other_income_cents: number;
+  other_expense_rows: StatementAccountRow[];
+  total_other_expense_cents: number;
+  net_other_income_cents: number;
+  net_income_cents: number;
+}
+
+export interface BalanceSheetReport {
+  engine: ReportEngine;
+  basis: AccountingBasis;
+  as_of_date: string;
+  execution_time_us: number;
+  current_asset_rows: StatementAccountRow[];
+  total_current_assets_cents: number;
+  fixed_asset_rows: StatementAccountRow[];
+  total_fixed_assets_cents: number;
+  other_asset_rows: StatementAccountRow[];
+  total_other_assets_cents: number;
+  total_assets_cents: number;
+  current_liability_rows: StatementAccountRow[];
+  total_current_liabilities_cents: number;
+  long_term_liability_rows: StatementAccountRow[];
+  total_long_term_liabilities_cents: number;
+  total_liabilities_cents: number;
+  equity_rows: StatementAccountRow[];
+  prior_retained_earnings_cents: number;
+  net_income_ytd_cents: number;
+  total_equity_cents: number;
+  total_liabilities_and_equity_cents: number;
+  is_balanced: boolean;
+}
+
+export interface CashFlowReport {
+  engine: ReportEngine;
+  start_date: string;
+  end_date: string;
+  execution_time_us: number;
+  net_income_cents: number;
+  operating_adjustments: StatementAccountRow[];
+  net_cash_from_operating_cents: number;
+  investing_activities: StatementAccountRow[];
+  net_cash_from_investing_cents: number;
+  financing_activities: StatementAccountRow[];
+  net_cash_from_financing_cents: number;
+  net_cash_change_cents: number;
+  beginning_cash_cents: number;
+  ending_cash_cents: number;
+}
+
+export interface Customer {
+  id: string;
+  name: string;
+  company_name: string;
+  parent_id: string | null;
+  email: string;
+  phone: string;
+  billing_address: string;
+  terms: string;
+  credit_limit_cents: number;
+  is_active: boolean;
+  created_at: string;
+}
+
+export interface Vendor {
+  id: string;
+  name: string;
+  company_name: string;
+  email: string;
+  phone: string;
+  address: string;
+  terms: string;
+  tax_id: string;
+  is_1099_eligible: boolean;
+  default_expense_account_id: string | null;
+  is_active: boolean;
+  created_at: string;
+}
+
+export interface CatalogItem {
+  id: string;
+  name: string;
+  item_type: string;
+  description: string;
+  sales_price_cents: number;
+  purchase_cost_cents: number;
+  income_account_id: string | null;
+  expense_account_id: string | null;
+  asset_account_id: string | null;
+  is_taxable: boolean;
+  is_active: boolean;
+  created_at: string;
+}
+
+export interface AccountingClass {
+  id: string;
+  name: string;
+  parent_id: string | null;
+  is_active: boolean;
+  created_at: string;
+}
+
+export interface StagedQbAccount {
+  code: string;
+  name: string;
+  subtype: AccountSubtype;
+  account_type: AccountType;
+  normal_balance: NormalBalance;
+  description: string;
+  opening_balance_cents: number;
+  exists_in_ledger: boolean;
+}
+
+export interface StagedQbEntity {
+  entity_kind: string;
+  name: string;
+  company_name: string;
+  details: string;
+}
+
+export interface StagedQbLine {
+  account_code: string;
+  account_name: string;
+  description: string;
+  entity_name: string | null;
+  class_name: string | null;
+  debit_cents: number;
+  credit_cents: number;
+}
+
+export interface StagedQbTransaction {
+  entry_number: string;
+  entry_date: string;
+  trns_type: string;
+  memo: string;
+  lines: StagedQbLine[];
+  total_debit_cents: number;
+  total_credit_cents: number;
+  is_balanced: boolean;
+}
+
+export interface QbImportPreview {
+  file_name: string;
+  detected_format: string;
+  accounts: StagedQbAccount[];
+  entities: StagedQbEntity[];
+  transactions: StagedQbTransaction[];
+  total_debit_cents: number;
+  total_credit_cents: number;
+  trial_balance_discrepancy_cents: number;
+  is_balanced: boolean;
+  warnings: string[];
+  is_encrypted?: boolean;
+  encryption_status?: string; // "NONE" | "UNLOCKED" | "PASSWORD_REQUIRED" | "INVALID_PASSWORD"
+  encryption_cipher?: string | null;
+}
+
+export interface QbImportCommitResult {
+  imported_accounts: number;
+  imported_entities: number;
+  imported_transactions: number;
+  trial_balance_total_debits_cents: number;
+  trial_balance_total_credits_cents: number;
+  is_trial_balance_verified: boolean;
+}
+
+export interface SampleQbFileResponse {
+  file_name: string;
+  content: string;
+}
+
+export type InvoiceStatus = "Draft" | "Open" | "Partial" | "Paid" | "Voided";
+
+export interface InvoiceLine {
+  id: string;
+  invoice_id: string;
+  line_number: number;
+  item_id: string | null;
+  item_name: string;
+  description: string;
+  quantity_hundredths: number;
+  unit_price_cents: number;
+  amount_cents: number;
+  income_account_id: string;
+  income_account_code: string;
+  income_account_name: string;
+  class_name: string | null;
+  is_taxable: boolean;
+}
+
+export interface Invoice {
+  id: string;
+  invoice_number: string;
+  customer_id: string;
+  customer_name: string;
+  invoice_date: string;
+  due_date: string;
+  terms: string;
+  status: InvoiceStatus;
+  ar_account_id: string;
+  memo: string;
+  customer_message: string;
+  subtotal_cents: number;
+  tax_rate_bps: number;
+  tax_cents: number;
+  total_cents: number;
+  amount_paid_cents: number;
+  balance_due_cents: number;
+  journal_entry_id: string | null;
+  created_at: string;
+  lines: InvoiceLine[];
+}
+
+export interface NewInvoiceLineInput {
+  item_id: string | null;
+  item_name: string;
+  description: string;
+  quantity_hundredths: number;
+  unit_price_cents: number;
+  amount_cents: number;
+  income_account_id: string | null;
+  class_name: string | null;
+  is_taxable: boolean;
+}
+
+export interface NewInvoiceInput {
+  invoice_number: string | null;
+  customer_id: string;
+  invoice_date: string;
+  due_date: string;
+  terms: string;
+  ar_account_id: string | null;
+  memo: string;
+  customer_message: string;
+  tax_rate_bps: number;
+  post_immediately: boolean;
+  lines: NewInvoiceLineInput[];
+}
+
+export interface PaymentAllocation {
+  id: string;
+  payment_id: string;
+  invoice_id: string;
+  invoice_number: string;
+  amount_cents: number;
+}
+
+export interface CustomerPayment {
+  id: string;
+  payment_number: string;
+  customer_id: string;
+  customer_name: string;
+  payment_date: string;
+  payment_method: string;
+  reference_number: string;
+  deposit_to_account_id: string;
+  deposit_to_account_name: string;
+  total_amount_cents: number;
+  memo: string;
+  journal_entry_id: string;
+  bank_deposit_id: string | null;
+  created_at: string;
+  allocations: PaymentAllocation[];
+}
+
+export interface NewPaymentAllocationInput {
+  invoice_id: string;
+  amount_cents: number;
+}
+
+export interface NewCustomerPaymentInput {
+  customer_id: string;
+  payment_date: string;
+  payment_method: string;
+  reference_number: string;
+  deposit_to_account_id: string | null;
+  memo: string;
+  allocations: NewPaymentAllocationInput[];
+}
+
+export interface BankDeposit {
+  id: string;
+  deposit_number: string;
+  deposit_date: string;
+  bank_account_id: string;
+  bank_account_name: string;
+  memo: string;
+  gross_deposit_cents: number;
+  fee_account_id: string | null;
+  fee_cents: number;
+  net_deposit_cents: number;
+  journal_entry_id: string;
+  payment_ids: string[];
+  created_at: string;
+}
+
+export interface NewBankDepositInput {
+  deposit_date: string;
+  bank_account_id: string;
+  memo: string;
+  payment_ids: string[];
+  fee_account_id: string | null;
+  fee_cents: number;
+}
+
+export interface NewCustomerInput {
+  name: string;
+  company_name: string;
+  parent_id: string | null;
+  email: string;
+  phone: string;
+  billing_address: string;
+  terms: string;
+  credit_limit_cents: number;
+}
+
+export interface NewCatalogItemInput {
+  name: string;
+  item_type: string;
+  description: string;
+  sales_price_cents: number;
+  purchase_cost_cents: number;
+  income_account_id: string | null;
+  expense_account_id: string | null;
+  is_taxable: boolean;
+}
+
+export interface ArAgingInvoiceRow {
+  invoice_id: string;
+  invoice_number: string;
+  customer_id: string;
+  customer_name: string;
+  invoice_date: string;
+  due_date: string;
+  days_past_due: number;
+  bucket: string;
+  total_cents: number;
+  balance_due_cents: number;
+}
+
+export interface ArAgingCustomerRow {
+  customer_id: string;
+  customer_name: string;
+  current_cents: number;
+  days_1_30_cents: number;
+  days_31_60_cents: number;
+  days_61_90_cents: number;
+  over_90_cents: number;
+  total_balance_cents: number;
+}
+
+export interface ArAgingReport {
+  engine: ReportEngine;
+  as_of_date: string;
+  execution_time_us: number;
+  customer_rows: ArAgingCustomerRow[];
+  invoice_rows: ArAgingInvoiceRow[];
+  total_current_cents: number;
+  total_1_30_cents: number;
+  total_31_60_cents: number;
+  total_61_90_cents: number;
+  total_over_90_cents: number;
+  grand_total_cents: number;
+}
+
+export type BillStatus = "Draft" | "Open" | "Partial" | "Paid" | "Voided";
+
+export interface VendorBillLine {
+  id: string;
+  bill_id: string;
+  line_number: number;
+  expense_account_id: string;
+  expense_account_code: string;
+  expense_account_name: string;
+  item_id: string | null;
+  item_name: string | null;
+  description: string;
+  amount_cents: number;
+  customer_job_id: string | null;
+  customer_job_name: string | null;
+  is_billable: boolean;
+  class_name: string | null;
+}
+
+export interface VendorBill {
+  id: string;
+  bill_number: string;
+  vendor_id: string;
+  vendor_name: string;
+  ref_no: string;
+  bill_date: string;
+  due_date: string;
+  terms: string;
+  status: BillStatus;
+  ap_account_id: string;
+  memo: string;
+  total_cents: number;
+  amount_paid_cents: number;
+  balance_due_cents: number;
+  journal_entry_id: string | null;
+  created_at: string;
+  lines: VendorBillLine[];
+}
+
+export interface NewVendorBillLineInput {
+  expense_account_id: string;
+  item_id: string | null;
+  item_name: string | null;
+  description: string;
+  amount_cents: number;
+  customer_job_id: string | null;
+  is_billable: boolean;
+  class_name: string | null;
+}
+
+export interface NewVendorBillInput {
+  bill_number: string | null;
+  vendor_id: string;
+  ref_no: string;
+  bill_date: string;
+  due_date: string;
+  terms: string;
+  ap_account_id: string | null;
+  memo: string;
+  lines: NewVendorBillLineInput[];
+}
+
+export interface BillPaymentAllocation {
+  id: string;
+  bill_payment_id: string;
+  bill_id: string;
+  bill_number: string;
+  vendor_name: string;
+  applied_cents: number;
+}
+
+export interface VendorBillPayment {
+  id: string;
+  payment_number: string;
+  payment_date: string;
+  payment_account_id: string;
+  payment_account_name: string;
+  payment_method: string;
+  reference_number: string;
+  memo: string;
+  total_amount_cents: number;
+  journal_entry_id: string;
+  created_at: string;
+  allocations: BillPaymentAllocation[];
+}
+
+export interface NewBillPaymentAllocationInput {
+  bill_id: string;
+  applied_cents: number;
+}
+
+export interface NewVendorBillPaymentInput {
+  payment_date: string;
+  payment_account_id: string;
+  payment_method: string;
+  reference_number: string;
+  memo: string;
+  allocations: NewBillPaymentAllocationInput[];
+}
+
+export interface DirectDisbursementLine {
+  id: string;
+  disbursement_id: string;
+  line_number: number;
+  expense_account_id: string;
+  expense_account_code: string;
+  expense_account_name: string;
+  description: string;
+  amount_cents: number;
+  customer_job_id: string | null;
+  customer_job_name: string | null;
+  is_billable: boolean;
+  class_name: string | null;
+}
+
+export interface DirectDisbursement {
+  id: string;
+  disbursement_type: string; // "CHECK" | "CREDIT_CARD"
+  doc_number: string;
+  disbursement_date: string;
+  payment_account_id: string;
+  payment_account_code: string;
+  payment_account_name: string;
+  vendor_id: string | null;
+  payee_name: string;
+  memo: string;
+  total_cents: number;
+  journal_entry_id: string;
+  created_at: string;
+  lines: DirectDisbursementLine[];
+}
+
+export interface NewDirectDisbursementLineInput {
+  expense_account_id: string;
+  description: string;
+  amount_cents: number;
+  customer_job_id: string | null;
+  is_billable: boolean;
+  class_name: string | null;
+}
+
+export interface NewDirectDisbursementInput {
+  disbursement_type: string;
+  doc_number: string | null;
+  disbursement_date: string;
+  payment_account_id: string;
+  vendor_id: string | null;
+  payee_name: string;
+  memo: string;
+  lines: NewDirectDisbursementLineInput[];
+}
+
+export interface NewVendorInput {
+  name: string;
+  company_name: string;
+  email: string;
+  phone: string;
+  address: string;
+  terms: string;
+  tax_id: string;
+  is_1099_eligible: boolean;
+}
+
+export interface ApAgingBillRow {
+  bill_id: string;
+  bill_number: string;
+  vendor_id: string;
+  vendor_name: string;
+  ref_no: string;
+  bill_date: string;
+  due_date: string;
+  days_past_due: number;
+  bucket: string;
+  total_cents: number;
+  balance_due_cents: number;
+}
+
+export interface ApAgingVendorRow {
+  vendor_id: string;
+  vendor_name: string;
+  current_cents: number;
+  days_1_30_cents: number;
+  days_31_60_cents: number;
+  days_61_90_cents: number;
+  over_90_cents: number;
+  total_balance_cents: number;
+}
+
+export interface ApAgingReport {
+  engine: ReportEngine;
+  as_of_date: string;
+  execution_time_us: number;
+  vendor_rows: ApAgingVendorRow[];
+  bill_rows: ApAgingBillRow[];
+  total_current_cents: number;
+  total_1_30_cents: number;
+  total_31_60_cents: number;
+  total_61_90_cents: number;
+  total_over_90_cents: number;
+  grand_total_cents: number;
+}
+
+export interface Vendor1099Row {
+  vendor_id: string;
+  vendor_name: string;
+  company_name: string;
+  tax_id: string;
+  is_1099_eligible: boolean;
+  bill_payments_cents: number;
+  direct_checks_cents: number;
+  total_1099_payments_cents: number;
+  meets_threshold: boolean;
+}
+
+export interface Vendor1099Report {
+  start_date: string;
+  end_date: string;
+  threshold_cents: number;
+  rows: Vendor1099Row[];
+  total_1099_disbursed_cents: number;
+  reportable_vendor_count: number;
+}
+
+export interface BankFeedRule {
+  id: string;
+  rule_name: string;
+  match_text: string;
+  direction: string; // "ANY" | "INFLOW" | "OUTFLOW"
+  assign_payee: string;
+  target_account_id: string;
+  target_account_code: string;
+  target_account_name: string;
+  class_name: string | null;
+  auto_clear: boolean;
+  priority: number;
+  is_active: boolean;
+  created_at: string;
+}
+
+export interface NewBankFeedRuleInput {
+  rule_name: string;
+  match_text: string;
+  direction: string;
+  assign_payee: string;
+  target_account_id: string;
+  class_name: string | null;
+  auto_clear: boolean;
+  priority: number;
+}
+
+export interface BankFeedItem {
+  id: string;
+  bank_account_id: string;
+  bank_account_code: string;
+  bank_account_name: string;
+  fit_id: string;
+  posted_date: string;
+  payee_name: string;
+  memo: string;
+  amount_cents: number;
+  trn_type: string;
+  status: string; // "FOR_REVIEW" | "MATCHED" | "ADDED" | "EXCLUDED"
+  matched_journal_entry_id: string | null;
+  matched_entry_number: string | null;
+  matched_line_id: string | null;
+  suggested_rule_id: string | null;
+  suggested_rule_name: string | null;
+  suggested_payee: string | null;
+  suggested_account_id: string | null;
+  suggested_account_code: string | null;
+  suggested_account_name: string | null;
+  suggested_class_name: string | null;
+  created_at: string;
+}
+
+export interface ImportBankFeedInput {
+  bank_account_id: string;
+  file_name: string;
+  content: string;
+}
+
+export interface AcceptBankFeedItemInput {
+  feed_item_id: string;
+  action: string; // "MATCH_EXISTING" | "ADD_NEW" | "EXCLUDE"
+  target_account_id: string | null;
+  payee_name: string | null;
+  memo: string | null;
+  class_name: string | null;
+  matched_journal_entry_id: string | null;
+}
+
+export interface ReconciliationCandidateLine {
+  line_id: string;
+  journal_entry_id: string;
+  entry_number: string;
+  entry_date: string;
+  source_type: string;
+  memo: string;
+  line_description: string;
+  debit_cents: number;
+  credit_cents: number;
+  is_outflow: boolean;
+  amount_cents: number;
+  cleared_status: string; // "UNCLEARED" | "CLEARED" | "RECONCILED"
+}
+
+export interface ReconciliationWorkspace {
+  account_id: string;
+  account_code: string;
+  account_name: string;
+  account_subtype: AccountSubtype;
+  statement_date: string;
+  beginning_balance_cents: number;
+  reconciled_count: number;
+  outflows: ReconciliationCandidateLine[];
+  inflows: ReconciliationCandidateLine[];
+  cleared_outflows_count: number;
+  cleared_outflows_cents: number;
+  cleared_inflows_count: number;
+  cleared_inflows_cents: number;
+  cleared_balance_cents: number;
+  register_ending_balance_cents: number;
+}
+
+export interface FinishReconciliationInput {
+  account_id: string;
+  statement_date: string;
+  statement_ending_balance_cents: number;
+  cleared_line_ids: string[];
+  service_charge_cents: number;
+  service_charge_date: string | null;
+  service_charge_account_id: string | null;
+  interest_earned_cents: number;
+  interest_earned_date: string | null;
+  interest_earned_account_id: string | null;
+}
+
+export interface BankReconciliationRecord {
+  id: string;
+  account_id: string;
+  account_code: string;
+  account_name: string;
+  statement_date: string;
+  beginning_balance_cents: number;
+  ending_balance_cents: number;
+  cleared_inflows_count: number;
+  cleared_inflows_cents: number;
+  cleared_outflows_count: number;
+  cleared_outflows_cents: number;
+  service_charge_cents: number;
+  interest_earned_cents: number;
+  reconciled_at: string;
+}
+
+export interface FundsTransferRecord {
+  id: string;
+  transfer_number: string;
+  transfer_date: string;
+  from_account_id: string;
+  from_account_code: string;
+  from_account_name: string;
+  to_account_id: string;
+  to_account_code: string;
+  to_account_name: string;
+  amount_cents: number;
+  memo: string;
+  journal_entry_id: string;
+  created_at: string;
+}
+
+export interface NewFundsTransferInput {
+  transfer_date: string;
+  from_account_id: string;
+  to_account_id: string;
+  amount_cents: number;
+  memo: string;
+}
+
+export const ACCOUNT_SUBTYPE_OPTIONS: {
+  subtype: AccountSubtype;
+  label: string;
+  type: AccountType;
+  normalBalance: NormalBalance;
+}[] = [
+  // Assets
+  { subtype: "Bank", label: "Bank / Cash", type: "Asset", normalBalance: "Debit" },
+  {
+    subtype: "AccountsReceivable",
+    label: "Accounts Receivable (A/R)",
+    type: "Asset",
+    normalBalance: "Debit",
+  },
+  {
+    subtype: "OtherCurrentAsset",
+    label: "Other Current Asset",
+    type: "Asset",
+    normalBalance: "Debit",
+  },
+  { subtype: "Inventory", label: "Inventory Asset", type: "Asset", normalBalance: "Debit" },
+  {
+    subtype: "FixedAsset",
+    label: "Fixed Asset (Property & Equipment)",
+    type: "Asset",
+    normalBalance: "Debit",
+  },
+  { subtype: "OtherAsset", label: "Other Asset", type: "Asset", normalBalance: "Debit" },
+  // Liabilities
+  {
+    subtype: "AccountsPayable",
+    label: "Accounts Payable (A/P)",
+    type: "Liability",
+    normalBalance: "Credit",
+  },
+  { subtype: "CreditCard", label: "Credit Card", type: "Liability", normalBalance: "Credit" },
+  {
+    subtype: "OtherCurrentLiability",
+    label: "Other Current Liability",
+    type: "Liability",
+    normalBalance: "Credit",
+  },
+  {
+    subtype: "LongTermLiability",
+    label: "Long-Term Liability",
+    type: "Liability",
+    normalBalance: "Credit",
+  },
+  // Equity
+  { subtype: "OwnersEquity", label: "Owner's Equity", type: "Equity", normalBalance: "Credit" },
+  {
+    subtype: "RetainedEarnings",
+    label: "Retained Earnings",
+    type: "Equity",
+    normalBalance: "Credit",
+  },
+  {
+    subtype: "OpeningBalanceEquity",
+    label: "Opening Balance Equity",
+    type: "Equity",
+    normalBalance: "Credit",
+  },
+  // Revenue
+  {
+    subtype: "Income",
+    label: "Primary Income / Revenue",
+    type: "Revenue",
+    normalBalance: "Credit",
+  },
+  { subtype: "OtherIncome", label: "Other Income", type: "Revenue", normalBalance: "Credit" },
+  // Expense
+  {
+    subtype: "CostOfGoodsSold",
+    label: "Cost of Goods Sold (COGS)",
+    type: "Expense",
+    normalBalance: "Debit",
+  },
+  { subtype: "Expense", label: "Operating Expense", type: "Expense", normalBalance: "Debit" },
+  { subtype: "OtherExpense", label: "Other Expense", type: "Expense", normalBalance: "Debit" },
+];
+
+export function formatSubtypeLabel(subtype: AccountSubtype): string {
+  const found = ACCOUNT_SUBTYPE_OPTIONS.find((o) => o.subtype === subtype);
+  return found ? found.label : subtype;
+}
+
+/**
+ * Formats integer cents in standard accounting style: `$1,234.56` or `($1,234.56)` when negative.
+ */
+export function formatCents(cents: number, showZeroAsDash = false): string {
+  if (cents === 0 && showZeroAsDash) {
+    return "—";
+  }
+  const abs = Math.abs(Math.round(cents));
+  const dollars = Math.floor(abs / 100);
+  const rem = abs % 100;
+  const formattedDollars = dollars.toLocaleString("en-US");
+  const formattedCents = rem.toString().padStart(2, "0");
+  if (cents < 0) {
+    return `($${formattedDollars}.${formattedCents})`;
+  }
+  return `$${formattedDollars}.${formattedCents}`;
+}
+
+/**
+ * Parses a user-entered dollar string (e.g. "1250.50" or "1,250.50") into integer cents.
+ */
+export function parseDollarsToCents(input: string): number {
+  const cleaned = input.replace(/[$,\s]/g, "");
+  if (!cleaned || cleaned === "-" || cleaned === ".") return 0;
+  const num = Number(cleaned);
+  if (Number.isNaN(num)) return 0;
+  return Math.round(num * 100);
+}
+
+/**
+ * Converts integer cents to an editable decimal string (e.g. "1250.50" or "" if 0).
+ */
+export function centsToInputString(cents: number): string {
+  if (!cents) return "";
+  return (cents / 100).toFixed(2);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Phase 6: Inventory, Memorized Transactions, Sales Tax, Time & Year-End Close
+// ─────────────────────────────────────────────────────────────────────────────
+
+export interface InventoryValuationRow {
+  item_id: string;
+  item_name: string;
+  item_type: string;
+  description: string;
+  quantity_on_hand: number;
+  reorder_point: number;
+  average_cost_cents: number;
+  sales_price_cents: number;
+  asset_value_cents: number;
+  retail_value_cents: number;
+  percent_of_total_bps: number;
+  needs_reorder: boolean;
+  asset_account_id: string | null;
+  expense_account_id: string | null;
+}
+
+export interface InventoryValuationReport {
+  as_of_date: string;
+  rows: InventoryValuationRow[];
+  total_quantity: number;
+  total_asset_value_cents: number;
+  total_retail_value_cents: number;
+  reorder_alert_count: number;
+}
+
+export interface InventoryAdjustmentRecord {
+  id: string;
+  adjustment_date: string;
+  reference_number: string;
+  item_id: string;
+  item_name: string;
+  old_qty: number;
+  new_qty: number;
+  qty_change: number;
+  unit_cost_cents: number;
+  value_change_cents: number;
+  inventory_asset_account_id: string;
+  adjustment_account_id: string;
+  adjustment_account_name: string;
+  memo: string;
+  journal_entry_id: string;
+  created_at: string;
+}
+
+export interface NewInventoryAdjustmentInput {
+  adjustment_date: string;
+  reference_number: string;
+  item_id: string;
+  new_qty: number;
+  unit_cost_cents: number | null;
+  inventory_asset_account_id: string;
+  adjustment_account_id: string;
+  memo: string;
+}
+
+export interface MemorizedLineSpec {
+  account_id: string;
+  account_code: string;
+  account_name: string;
+  description: string;
+  debit_cents: number;
+  credit_cents: number;
+}
+
+export interface MemorizedTransaction {
+  id: string;
+  name: string;
+  category: string;
+  frequency: string;
+  next_due_date: string;
+  last_posted_date: string | null;
+  auto_post: boolean;
+  memo: string;
+  source_type: string;
+  total_amount_cents: number;
+  lines: MemorizedLineSpec[];
+  is_active: boolean;
+  created_at: string;
+}
+
+export interface NewMemorizedLineInput {
+  account_id: string;
+  description: string;
+  debit_cents: number;
+  credit_cents: number;
+}
+
+export interface NewMemorizedTransactionInput {
+  name: string;
+  category: string;
+  frequency: string;
+  next_due_date: string;
+  auto_post: boolean;
+  memo: string;
+  lines: NewMemorizedLineInput[];
+}
+
+export interface SalesTaxCode {
+  id: string;
+  code: string;
+  name: string;
+  description: string;
+  rate_bps: number;
+  tax_agency_vendor_id: string | null;
+  tax_agency_vendor_name: string;
+  tax_payable_account_id: string;
+  is_active: boolean;
+  created_at: string;
+}
+
+export interface NewSalesTaxCodeInput {
+  code: string;
+  name: string;
+  description: string;
+  rate_bps: number;
+  tax_agency_vendor_id: string | null;
+  tax_payable_account_id: string;
+}
+
+export interface SalesTaxLiabilityRow {
+  code_id: string;
+  code: string;
+  name: string;
+  tax_agency_name: string;
+  rate_bps: number;
+  gross_sales_cents: number;
+  non_taxable_sales_cents: number;
+  taxable_sales_cents: number;
+  tax_collected_cents: number;
+}
+
+export interface SalesTaxRemittanceRecord {
+  id: string;
+  payment_date: string;
+  period_end_date: string;
+  reference_number: string;
+  tax_agency_vendor_id: string | null;
+  tax_agency_name: string;
+  bank_account_id: string;
+  bank_account_name: string;
+  tax_payable_account_id: string;
+  amount_cents: number;
+  memo: string;
+  journal_entry_id: string;
+  created_at: string;
+}
+
+export interface SalesTaxLiabilityReport {
+  start_date: string;
+  end_date: string;
+  rows: SalesTaxLiabilityRow[];
+  total_gross_sales_cents: number;
+  total_non_taxable_sales_cents: number;
+  total_taxable_sales_cents: number;
+  total_tax_collected_cents: number;
+  current_tax_payable_balance_cents: number;
+  remittances: SalesTaxRemittanceRecord[];
+}
+
+export interface PaySalesTaxInput {
+  payment_date: string;
+  period_end_date: string;
+  reference_number: string;
+  tax_agency_vendor_id: string | null;
+  bank_account_id: string;
+  tax_payable_account_id: string;
+  amount_cents: number;
+  memo: string;
+}
+
+export interface TimeActivityEntry {
+  id: string;
+  activity_date: string;
+  worker_name: string;
+  customer_id: string;
+  customer_name: string;
+  service_item_id: string | null;
+  service_item_name: string;
+  description: string;
+  duration_minutes: number;
+  hourly_rate_cents: number;
+  billable_amount_cents: number;
+  is_billable: boolean;
+  billing_status: string;
+  invoice_id: string | null;
+  created_at: string;
+}
+
+export interface NewTimeActivityInput {
+  activity_date: string;
+  worker_name: string;
+  customer_id: string;
+  service_item_id: string | null;
+  description: string;
+  duration_minutes: number;
+  hourly_rate_cents: number;
+  is_billable: boolean;
+}
+
+export interface ConvertTimeToInvoiceInput {
+  customer_id: string;
+  time_entry_ids: string[];
+  invoice_date: string;
+  due_date: string;
+  ar_account_id: string;
+  default_income_account_id: string;
+  memo: string;
+}
+
+export interface YearEndClosingAccountRow {
+  account_id: string;
+  account_code: string;
+  account_name: string;
+  account_type: string;
+  balance_cents: number;
+}
+
+export interface YearEndClosingRecord {
+  id: string;
+  fiscal_year_end_date: string;
+  retained_earnings_account_id: string;
+  retained_earnings_account_name: string;
+  total_revenue_cents: number;
+  total_expense_cents: number;
+  net_income_cents: number;
+  journal_entry_id: string;
+  closed_at: string;
+}
+
+export interface YearEndClosePreview {
+  fiscal_year_end_date: string;
+  retained_earnings_account_id: string;
+  retained_earnings_account_name: string;
+  current_retained_earnings_cents: number;
+  post_close_retained_earnings_cents: number;
+  revenue_accounts: YearEndClosingAccountRow[];
+  expense_accounts: YearEndClosingAccountRow[];
+  total_revenue_cents: number;
+  total_expense_cents: number;
+  net_income_cents: number;
+  past_closings: YearEndClosingRecord[];
+}
+
+export interface ExecuteYearEndCloseInput {
+  fiscal_year_end_date: string;
+  retained_earnings_account_id: string;
+  set_period_lock_to_fiscal_end: boolean;
+  memo: string;
+}
+

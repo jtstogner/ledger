@@ -1,0 +1,1607 @@
+use ledger_core::{
+    AcceptBankFeedItemInput, AccountRegisterReport, AccountWithBalance, AccountingBasis,
+    AccountingClass, ApAgingReport, ArAgingReport, BalanceSheetReport, BankDeposit, BankFeedItem,
+    BankFeedRule, BankReconciliationRecord, CashFlowReport, CatalogItem, ChartTemplate,
+    CompanyMetadata, ConvertTimeToInvoiceInput, Customer, CustomerPayment, DirectDisbursement,
+    EntryStatus, ExecuteYearEndCloseInput, FinishReconciliationInput, FundsTransferRecord,
+    GeneralLedgerReport, ImportBankFeedInput, InventoryAdjustmentRecord, InventoryValuationReport,
+    Invoice, JournalEntry, MemorizedTransaction, NewAccountInput, NewBankDepositInput,
+    NewBankFeedRuleInput, NewCatalogItemInput, NewCustomerInput, NewCustomerPaymentInput,
+    NewDirectDisbursementInput, NewFundsTransferInput, NewInventoryAdjustmentInput,
+    NewInvoiceInput, NewJournalEntryInput, NewMemorizedTransactionInput, NewSalesTaxCodeInput,
+    NewTimeActivityInput, NewVendorBillInput, NewVendorBillPaymentInput, NewVendorInput,
+    PaySalesTaxInput, ProfitAndLossReport, ReconciliationWorkspace, ReportEngine, SalesTaxCode,
+    SalesTaxLiabilityReport, SalesTaxRemittanceRecord, TimeActivityEntry, TrialBalanceReport,
+    UpdateAccountInput, Vendor, Vendor1099Report, VendorBill, VendorBillPayment,
+    YearEndClosePreview, YearEndClosingRecord,
+};
+use ledger_storage::{
+    AuditLogEntry, InitCompanyInput, LedgerStorage, QbImportCommitResult, QbImportPreview,
+};
+use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::str::FromStr;
+use std::sync::Mutex;
+use tauri::State;
+
+pub struct AppState {
+    pub storage: Mutex<LedgerStorage>,
+    pub db_path: Mutex<PathBuf>,
+    pub companies_dir: PathBuf,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CompanyStatusResponse {
+    pub db_path: String,
+    pub company: CompanyMetadata,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CompanyFileEntry {
+    pub db_path: String,
+    pub file_name: String,
+    pub file_size_bytes: u64,
+    pub last_modified: String,
+    pub company: CompanyMetadata,
+    pub is_active: bool,
+}
+
+fn sanitize_company_slug(raw: &str) -> String {
+    let mut slug = String::new();
+    let mut prev_underscore = false;
+    for ch in raw.chars() {
+        if ch.is_ascii_alphanumeric() {
+            slug.push(ch.to_ascii_lowercase());
+            prev_underscore = false;
+        } else if !prev_underscore && !slug.is_empty() {
+            slug.push('_');
+            prev_underscore = true;
+        }
+    }
+    let trimmed = slug.trim_matches('_').to_string();
+    if trimmed.is_empty() {
+        "company".to_string()
+    } else {
+        trimmed
+    }
+}
+
+fn read_registry_paths(companies_dir: &Path) -> Vec<PathBuf> {
+    let reg_path = companies_dir.join("registry.json");
+    if let Ok(raw) = std::fs::read_to_string(&reg_path) {
+        if let Ok(list) = serde_json::from_str::<Vec<String>>(&raw) {
+            return list.into_iter().map(PathBuf::from).collect();
+        }
+    }
+    Vec::new()
+}
+
+fn save_registry_path(companies_dir: &Path, target: &Path) {
+    let _ = std::fs::create_dir_all(companies_dir);
+    let mut paths = read_registry_paths(companies_dir);
+    let canonical_target = std::fs::canonicalize(target).unwrap_or_else(|_| target.to_path_buf());
+    let already = paths.iter().any(|p| {
+        std::fs::canonicalize(p).unwrap_or_else(|_| p.clone()) == canonical_target
+    });
+    if !already {
+        paths.push(target.to_path_buf());
+        let reg_path = companies_dir.join("registry.json");
+        let serialized: Vec<String> = paths
+            .into_iter()
+            .map(|p| p.display().to_string())
+            .collect();
+        if let Ok(json) = serde_json::to_string_pretty(&serialized) {
+            let _ = std::fs::write(reg_path, json);
+        }
+    }
+}
+
+fn remove_registry_path(companies_dir: &Path, target: &Path) {
+    let canonical_target = std::fs::canonicalize(target).unwrap_or_else(|_| target.to_path_buf());
+    let paths: Vec<String> = read_registry_paths(companies_dir)
+        .into_iter()
+        .filter(|p| std::fs::canonicalize(p).unwrap_or_else(|_| p.clone()) != canonical_target)
+        .map(|p| p.display().to_string())
+        .collect();
+    let reg_path = companies_dir.join("registry.json");
+    if let Ok(json) = serde_json::to_string_pretty(&paths) {
+        let _ = std::fs::write(reg_path, json);
+    }
+}
+
+fn discover_company_db_paths(companies_dir: &Path, active_path: &Path) -> Vec<PathBuf> {
+    let _ = std::fs::create_dir_all(companies_dir);
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    candidates.push(active_path.to_path_buf());
+
+    if let Some(parent) = companies_dir.parent() {
+        let root_default = parent.join("company.ledger.db");
+        if root_default.exists() {
+            candidates.push(root_default);
+        }
+    }
+
+    if let Ok(entries) = std::fs::read_dir(companies_dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_file() {
+                let name = path
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or_default();
+                if name.ends_with(".db") {
+                    candidates.push(path);
+                }
+            }
+        }
+    }
+
+    for reg_path in read_registry_paths(companies_dir) {
+        if reg_path.exists() && reg_path.is_file() {
+            candidates.push(reg_path);
+        }
+    }
+
+    let mut seen = HashSet::new();
+    let mut unique = Vec::new();
+    for path in candidates {
+        if !path.exists() {
+            continue;
+        }
+        let key = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+        if seen.insert(key) {
+            unique.push(path);
+        }
+    }
+    unique
+}
+
+fn ensure_secondary_sample_company(companies_dir: &Path) {
+    let _ = std::fs::create_dir_all(companies_dir);
+    let sample_retail = companies_dir.join("summit_outdoor_gear.ledger.db");
+    if !sample_retail.exists() {
+        if let Ok(mut storage) = LedgerStorage::open(&sample_retail) {
+            let _ = storage.init_company(InitCompanyInput {
+                name: "Summit Outdoor Gear Inc.".to_string(),
+                legal_name: "Summit Outdoor Gear Inc.".to_string(),
+                currency_code: "USD".to_string(),
+                fiscal_year_start_month: 1,
+                template: ChartTemplate::RetailBusiness,
+                seed_sample_data: true,
+            });
+            let _ = storage.seed_sample_banking_data();
+            let _ = storage.seed_sample_operations_data();
+        }
+    }
+}
+
+fn ensure_default_company(storage: &mut LedgerStorage) -> Result<CompanyMetadata, String> {
+    if let Some(meta) = storage.get_company_metadata().map_err(|e| e.to_string())? {
+        if storage
+            .list_bank_feed_rules()
+            .map(|r| r.is_empty())
+            .unwrap_or(false)
+        {
+            let _ = storage.seed_sample_banking_data();
+        }
+        if storage
+            .list_memorized_transactions()
+            .map(|r| r.is_empty())
+            .unwrap_or(false)
+        {
+            let _ = storage.seed_sample_operations_data();
+        }
+        return Ok(meta);
+    }
+
+    storage
+        .init_company(InitCompanyInput {
+            name: "Northstar Engineering LLC".to_string(),
+            legal_name: "Northstar Engineering LLC".to_string(),
+            currency_code: "USD".to_string(),
+            fiscal_year_start_month: 1,
+            template: ChartTemplate::ServiceBusiness,
+            seed_sample_data: true,
+        })
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_company_status(state: State<'_, AppState>) -> Result<CompanyStatusResponse, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    let active_path = state
+        .db_path
+        .lock()
+        .map_err(|_| "Failed to lock db_path mutex".to_string())?
+        .clone();
+    let company = ensure_default_company(&mut storage)?;
+    Ok(CompanyStatusResponse {
+        db_path: active_path.display().to_string(),
+        company,
+    })
+}
+
+#[tauri::command]
+fn list_company_files(state: State<'_, AppState>) -> Result<Vec<CompanyFileEntry>, String> {
+    let active_path = state
+        .db_path
+        .lock()
+        .map_err(|_| "Failed to lock db_path mutex".to_string())?
+        .clone();
+    let active_canon =
+        std::fs::canonicalize(&active_path).unwrap_or_else(|_| active_path.clone());
+
+    let paths = discover_company_db_paths(&state.companies_dir, &active_path);
+    let mut results = Vec::new();
+
+    for path in paths {
+        let path_canon = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+        let is_active = path_canon == active_canon;
+
+        let metadata_opt = if is_active {
+            let mut active_storage = state
+                .storage
+                .lock()
+                .map_err(|_| "Failed to lock storage mutex".to_string())?;
+            ensure_default_company(&mut active_storage).ok()
+        } else {
+            LedgerStorage::open(&path)
+                .ok()
+                .and_then(|s| s.get_company_metadata().ok().flatten())
+        };
+
+        if let Some(company) = metadata_opt {
+            let fs_meta = std::fs::metadata(&path).ok();
+            let file_size_bytes = fs_meta.as_ref().map(|m| m.len()).unwrap_or(0);
+            let last_modified = fs_meta
+                .and_then(|m| m.modified().ok())
+                .map(|t| {
+                    let dt: chrono::DateTime<chrono::Utc> = t.into();
+                    dt.format("%Y-%m-%d %H:%M UTC").to_string()
+                })
+                .unwrap_or_else(|| company.created_at.clone());
+            let file_name = path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("company.ledger.db")
+                .to_string();
+
+            results.push(CompanyFileEntry {
+                db_path: path.display().to_string(),
+                file_name,
+                file_size_bytes,
+                last_modified,
+                company,
+                is_active,
+            });
+        }
+    }
+
+    results.sort_by(|a, b| {
+        b.is_active
+            .cmp(&a.is_active)
+            .then_with(|| a.company.name.to_lowercase().cmp(&b.company.name.to_lowercase()))
+    });
+
+    Ok(results)
+}
+
+#[tauri::command]
+fn switch_company_file(
+    state: State<'_, AppState>,
+    db_path: String,
+) -> Result<CompanyStatusResponse, String> {
+    let target = PathBuf::from(db_path.trim());
+    if target.as_os_str().is_empty() {
+        return Err("Company file path cannot be empty.".to_string());
+    }
+    let mut new_storage = LedgerStorage::open(&target).map_err(|e| e.to_string())?;
+    let company = ensure_default_company(&mut new_storage)?;
+
+    {
+        let mut storage_guard = state
+            .storage
+            .lock()
+            .map_err(|_| "Failed to lock storage mutex".to_string())?;
+        *storage_guard = new_storage;
+    }
+    {
+        let mut path_guard = state
+            .db_path
+            .lock()
+            .map_err(|_| "Failed to lock db_path mutex".to_string())?;
+        *path_guard = target.clone();
+    }
+
+    save_registry_path(&state.companies_dir, &target);
+
+    Ok(CompanyStatusResponse {
+        db_path: target.display().to_string(),
+        company,
+    })
+}
+
+#[tauri::command]
+fn create_new_company_file(
+    state: State<'_, AppState>,
+    file_slug: Option<String>,
+    input: InitCompanyInput,
+) -> Result<CompanyStatusResponse, String> {
+    let _ = std::fs::create_dir_all(&state.companies_dir);
+    let base_slug = sanitize_company_slug(
+        file_slug
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or(&input.name),
+    );
+
+    let mut candidate = state
+        .companies_dir
+        .join(format!("{}.ledger.db", base_slug));
+    let mut counter = 2usize;
+    while candidate.exists() {
+        candidate = state
+            .companies_dir
+            .join(format!("{}_{}.ledger.db", base_slug, counter));
+        counter += 1;
+    }
+
+    let seed_extra = input.seed_sample_data;
+    let mut new_storage = LedgerStorage::open(&candidate).map_err(|e| e.to_string())?;
+    let company = new_storage
+        .init_company(input)
+        .map_err(|e| e.to_string())?;
+
+    if seed_extra {
+        let _ = new_storage.seed_sample_banking_data();
+        let _ = new_storage.seed_sample_operations_data();
+    }
+
+    {
+        let mut storage_guard = state
+            .storage
+            .lock()
+            .map_err(|_| "Failed to lock storage mutex".to_string())?;
+        *storage_guard = new_storage;
+    }
+    {
+        let mut path_guard = state
+            .db_path
+            .lock()
+            .map_err(|_| "Failed to lock db_path mutex".to_string())?;
+        *path_guard = candidate.clone();
+    }
+
+    save_registry_path(&state.companies_dir, &candidate);
+
+    Ok(CompanyStatusResponse {
+        db_path: candidate.display().to_string(),
+        company,
+    })
+}
+
+#[tauri::command]
+fn delete_company_file(state: State<'_, AppState>, db_path: String) -> Result<(), String> {
+    let target = PathBuf::from(db_path.trim());
+    let active_path = state
+        .db_path
+        .lock()
+        .map_err(|_| "Failed to lock db_path mutex".to_string())?
+        .clone();
+
+    let target_canon = std::fs::canonicalize(&target).unwrap_or_else(|_| target.clone());
+    let active_canon = std::fs::canonicalize(&active_path).unwrap_or_else(|_| active_path);
+
+    if target_canon == active_canon {
+        return Err(
+            "Cannot delete the currently open company file. Switch to another company first."
+                .to_string(),
+        );
+    }
+
+    if target.exists() {
+        std::fs::remove_file(&target).map_err(|e| e.to_string())?;
+        let wal = PathBuf::from(format!("{}-wal", target.display()));
+        let shm = PathBuf::from(format!("{}-shm", target.display()));
+        let _ = std::fs::remove_file(wal);
+        let _ = std::fs::remove_file(shm);
+    }
+    remove_registry_path(&state.companies_dir, &target);
+    Ok(())
+}
+
+#[tauri::command]
+fn init_company(
+    state: State<'_, AppState>,
+    input: InitCompanyInput,
+) -> Result<CompanyMetadata, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage.init_company(input).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn seed_sample_transactions(state: State<'_, AppState>) -> Result<(), String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .seed_sample_transactions()
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn update_closing_date(
+    state: State<'_, AppState>,
+    closing_date: Option<String>,
+) -> Result<CompanyMetadata, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .update_closing_date(closing_date)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_accounts(
+    state: State<'_, AppState>,
+    include_inactive: bool,
+    as_of_date: Option<String>,
+) -> Result<Vec<AccountWithBalance>, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .list_accounts_with_balances(include_inactive, as_of_date.as_deref())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn create_account(
+    state: State<'_, AppState>,
+    input: NewAccountInput,
+) -> Result<AccountWithBalance, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage.create_account(input).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn update_account(
+    state: State<'_, AppState>,
+    input: UpdateAccountInput,
+) -> Result<AccountWithBalance, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage.update_account(input).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn next_entry_number(state: State<'_, AppState>) -> Result<String, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage.next_entry_number().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_journal_entries(
+    state: State<'_, AppState>,
+    status_filter: Option<String>,
+    search: Option<String>,
+) -> Result<Vec<JournalEntry>, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    let parsed_status = match status_filter {
+        Some(ref s) if !s.trim().is_empty() && s.trim().to_uppercase() != "ALL" => {
+            Some(EntryStatus::from_str(s).map_err(|e| e.to_string())?)
+        }
+        _ => None,
+    };
+    storage
+        .list_journal_entries(parsed_status, search.as_deref())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_journal_entry(state: State<'_, AppState>, entry_id: String) -> Result<JournalEntry, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .get_journal_entry(&entry_id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn create_journal_entry(
+    state: State<'_, AppState>,
+    input: NewJournalEntryInput,
+) -> Result<JournalEntry, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .create_journal_entry(input)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn post_draft_entry(state: State<'_, AppState>, entry_id: String) -> Result<JournalEntry, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .post_draft_entry(&entry_id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn void_journal_entry(
+    state: State<'_, AppState>,
+    entry_id: String,
+    reason: String,
+) -> Result<JournalEntry, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .void_journal_entry(&entry_id, &reason)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn reverse_journal_entry(
+    state: State<'_, AppState>,
+    entry_id: String,
+    reversal_date: String,
+) -> Result<JournalEntry, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .reverse_journal_entry(&entry_id, &reversal_date)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_account_register(
+    state: State<'_, AppState>,
+    account_id: String,
+    start_date: Option<String>,
+    end_date: Option<String>,
+) -> Result<AccountRegisterReport, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .get_account_register(&account_id, start_date.as_deref(), end_date.as_deref())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_trial_balance(
+    state: State<'_, AppState>,
+    as_of_date: String,
+    engine: String,
+) -> Result<TrialBalanceReport, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    let parsed_engine = ReportEngine::from_str(&engine).map_err(|e| e.to_string())?;
+    storage
+        .get_trial_balance(&as_of_date, parsed_engine)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_general_ledger_report(
+    state: State<'_, AppState>,
+    start_date: String,
+    end_date: String,
+    engine: String,
+) -> Result<GeneralLedgerReport, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    let parsed_engine = ReportEngine::from_str(&engine).map_err(|e| e.to_string())?;
+    storage
+        .get_general_ledger_report(&start_date, &end_date, parsed_engine)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_profit_and_loss(
+    state: State<'_, AppState>,
+    start_date: String,
+    end_date: String,
+    basis: String,
+    engine: String,
+) -> Result<ProfitAndLossReport, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    let parsed_basis = AccountingBasis::from_str(&basis).map_err(|e| e.to_string())?;
+    let parsed_engine = ReportEngine::from_str(&engine).map_err(|e| e.to_string())?;
+    storage
+        .get_profit_and_loss(&start_date, &end_date, parsed_basis, parsed_engine)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_balance_sheet(
+    state: State<'_, AppState>,
+    as_of_date: String,
+    basis: String,
+    engine: String,
+) -> Result<BalanceSheetReport, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    let parsed_basis = AccountingBasis::from_str(&basis).map_err(|e| e.to_string())?;
+    let parsed_engine = ReportEngine::from_str(&engine).map_err(|e| e.to_string())?;
+    storage
+        .get_balance_sheet(&as_of_date, parsed_basis, parsed_engine)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_cash_flow_statement(
+    state: State<'_, AppState>,
+    start_date: String,
+    end_date: String,
+    engine: String,
+) -> Result<CashFlowReport, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    let parsed_engine = ReportEngine::from_str(&engine).map_err(|e| e.to_string())?;
+    storage
+        .get_cash_flow_statement(&start_date, &end_date, parsed_engine)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_customers(state: State<'_, AppState>) -> Result<Vec<Customer>, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage.list_customers().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_vendors(state: State<'_, AppState>) -> Result<Vec<Vendor>, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage.list_vendors().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_items(state: State<'_, AppState>) -> Result<Vec<CatalogItem>, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage.list_items().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_classes(state: State<'_, AppState>) -> Result<Vec<AccountingClass>, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage.list_classes().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn create_customer(
+    state: State<'_, AppState>,
+    input: NewCustomerInput,
+) -> Result<Customer, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage.create_customer(input).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn create_catalog_item(
+    state: State<'_, AppState>,
+    input: NewCatalogItemInput,
+) -> Result<CatalogItem, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .create_catalog_item(input)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn next_invoice_number(state: State<'_, AppState>) -> Result<String, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage.next_invoice_number().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn create_invoice(state: State<'_, AppState>, input: NewInvoiceInput) -> Result<Invoice, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage.create_invoice(input).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_invoices(
+    state: State<'_, AppState>,
+    customer_id: Option<String>,
+    status_filter: Option<String>,
+) -> Result<Vec<Invoice>, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .list_invoices(customer_id.as_deref(), status_filter.as_deref())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn receive_customer_payment(
+    state: State<'_, AppState>,
+    input: NewCustomerPaymentInput,
+) -> Result<CustomerPayment, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .receive_customer_payment(input)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_customer_payments(
+    state: State<'_, AppState>,
+    undeposited_only: bool,
+) -> Result<Vec<CustomerPayment>, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .list_customer_payments(undeposited_only)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn create_bank_deposit(
+    state: State<'_, AppState>,
+    input: NewBankDepositInput,
+) -> Result<BankDeposit, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .create_bank_deposit(input)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_bank_deposits(state: State<'_, AppState>) -> Result<Vec<BankDeposit>, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage.list_bank_deposits().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_ar_aging_report(
+    state: State<'_, AppState>,
+    as_of_date: String,
+    engine: String,
+) -> Result<ArAgingReport, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    let parsed_engine = ReportEngine::from_str(&engine).map_err(|e| e.to_string())?;
+    storage
+        .get_ar_aging_report(&as_of_date, parsed_engine)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn create_vendor(state: State<'_, AppState>, input: NewVendorInput) -> Result<Vendor, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage.create_vendor(input).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn next_bill_number(state: State<'_, AppState>) -> Result<String, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage.next_bill_number().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn next_check_number(state: State<'_, AppState>) -> Result<String, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage.next_check_number().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn create_vendor_bill(
+    state: State<'_, AppState>,
+    input: NewVendorBillInput,
+) -> Result<VendorBill, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage.create_vendor_bill(input).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_vendor_bills(
+    state: State<'_, AppState>,
+    vendor_id: Option<String>,
+    status_filter: Option<String>,
+) -> Result<Vec<VendorBill>, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .list_vendor_bills(vendor_id.as_deref(), status_filter.as_deref())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn pay_vendor_bills(
+    state: State<'_, AppState>,
+    input: NewVendorBillPaymentInput,
+) -> Result<VendorBillPayment, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage.pay_vendor_bills(input).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_vendor_bill_payments(state: State<'_, AppState>) -> Result<Vec<VendorBillPayment>, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .list_vendor_bill_payments()
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn create_direct_disbursement(
+    state: State<'_, AppState>,
+    input: NewDirectDisbursementInput,
+) -> Result<DirectDisbursement, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .create_direct_disbursement(input)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_direct_disbursements(
+    state: State<'_, AppState>,
+    disbursement_type: Option<String>,
+) -> Result<Vec<DirectDisbursement>, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    let all = storage
+        .list_direct_disbursements()
+        .map_err(|e| e.to_string())?;
+    if let Some(dtype) = disbursement_type {
+        let trimmed = dtype.trim();
+        if !trimmed.is_empty() && !trimmed.eq_ignore_ascii_case("ALL") {
+            return Ok(all
+                .into_iter()
+                .filter(|d| d.disbursement_type.eq_ignore_ascii_case(trimmed))
+                .collect());
+        }
+    }
+    Ok(all)
+}
+
+#[tauri::command]
+fn get_ap_aging_report(
+    state: State<'_, AppState>,
+    as_of_date: String,
+    engine: String,
+) -> Result<ApAgingReport, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    let parsed_engine = ReportEngine::from_str(&engine).map_err(|e| e.to_string())?;
+    storage
+        .get_ap_aging_report(&as_of_date, parsed_engine)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_vendor_1099_report(
+    state: State<'_, AppState>,
+    tax_year: i32,
+) -> Result<Vendor1099Report, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    let start_date = format!("{:04}-01-01", tax_year);
+    let end_date = format!("{:04}-12-31", tax_year);
+    storage
+        .get_vendor_1099_report(&start_date, &end_date)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn preview_qb_import(
+    state: State<'_, AppState>,
+    file_name: String,
+    content: String,
+    password: Option<String>,
+) -> Result<QbImportPreview, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .preview_qb_import_with_password(&file_name, &content, password.as_deref())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn commit_qb_import(
+    state: State<'_, AppState>,
+    preview: QbImportPreview,
+    create_new_company: bool,
+    company_name: Option<String>,
+) -> Result<QbImportCommitResult, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .commit_qb_import(preview, create_new_company, company_name)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn export_company_iif(state: State<'_, AppState>) -> Result<String, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage.export_company_to_iif().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn export_company_qbb(
+    state: State<'_, AppState>,
+    password: Option<String>,
+) -> Result<String, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .export_company_to_qbb(password.as_deref())
+        .map_err(|e| e.to_string())
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SampleQbFileResponse {
+    pub file_name: String,
+    pub content: String,
+}
+
+#[tauri::command]
+fn generate_sample_qb_file(format: String) -> SampleQbFileResponse {
+    let (file_name, content) = LedgerStorage::generate_sample_qb_file(&format);
+    SampleQbFileResponse { file_name, content }
+}
+
+#[tauri::command]
+fn list_audit_logs(
+    state: State<'_, AppState>,
+    limit: Option<usize>,
+) -> Result<Vec<AuditLogEntry>, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .list_audit_logs(limit.unwrap_or(100))
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_bank_feed_rules(state: State<'_, AppState>) -> Result<Vec<BankFeedRule>, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage.list_bank_feed_rules().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn create_bank_feed_rule(
+    state: State<'_, AppState>,
+    input: NewBankFeedRuleInput,
+) -> Result<BankFeedRule, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .create_bank_feed_rule(input)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn delete_bank_feed_rule(state: State<'_, AppState>, rule_id: String) -> Result<(), String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .delete_bank_feed_rule(&rule_id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn import_bank_feed(
+    state: State<'_, AppState>,
+    input: ImportBankFeedInput,
+) -> Result<Vec<BankFeedItem>, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage.import_bank_feed(input).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_bank_feed_items(
+    state: State<'_, AppState>,
+    bank_account_id: Option<String>,
+) -> Result<Vec<BankFeedItem>, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    let filter = bank_account_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    storage
+        .list_bank_feed_items(filter)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn accept_bank_feed_item(
+    state: State<'_, AppState>,
+    input: AcceptBankFeedItemInput,
+) -> Result<BankFeedItem, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .accept_bank_feed_item(input)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn set_line_cleared_status(
+    state: State<'_, AppState>,
+    line_id: String,
+    status: String,
+) -> Result<String, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .set_line_cleared_status(&line_id, &status)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_reconciliation_workspace(
+    state: State<'_, AppState>,
+    account_id: String,
+    statement_date: String,
+) -> Result<ReconciliationWorkspace, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .get_reconciliation_workspace(&account_id, &statement_date)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn finish_reconciliation(
+    state: State<'_, AppState>,
+    input: FinishReconciliationInput,
+) -> Result<BankReconciliationRecord, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .finish_reconciliation(input)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_reconciliations(
+    state: State<'_, AppState>,
+    account_id: Option<String>,
+) -> Result<Vec<BankReconciliationRecord>, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    let filter = account_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    storage
+        .list_reconciliations(filter)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn create_funds_transfer(
+    state: State<'_, AppState>,
+    input: NewFundsTransferInput,
+) -> Result<FundsTransferRecord, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .create_funds_transfer(input)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_funds_transfers(state: State<'_, AppState>) -> Result<Vec<FundsTransferRecord>, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage.list_funds_transfers().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_inventory_valuation_report(
+    state: State<'_, AppState>,
+    as_of_date: String,
+) -> Result<InventoryValuationReport, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .get_inventory_valuation_report(&as_of_date)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_inventory_adjustments(
+    state: State<'_, AppState>,
+) -> Result<Vec<InventoryAdjustmentRecord>, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .list_inventory_adjustments()
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn create_inventory_adjustment(
+    state: State<'_, AppState>,
+    input: NewInventoryAdjustmentInput,
+) -> Result<InventoryAdjustmentRecord, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .create_inventory_adjustment(input)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_memorized_transactions(
+    state: State<'_, AppState>,
+) -> Result<Vec<MemorizedTransaction>, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .list_memorized_transactions()
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn create_memorized_transaction(
+    state: State<'_, AppState>,
+    input: NewMemorizedTransactionInput,
+) -> Result<MemorizedTransaction, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .create_memorized_transaction(input)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn delete_memorized_transaction(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .delete_memorized_transaction(&id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn post_memorized_transaction(
+    state: State<'_, AppState>,
+    id: String,
+    post_date: Option<String>,
+) -> Result<JournalEntry, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .post_memorized_transaction(&id, post_date)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_sales_tax_codes(state: State<'_, AppState>) -> Result<Vec<SalesTaxCode>, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage.list_sales_tax_codes().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn create_sales_tax_code(
+    state: State<'_, AppState>,
+    input: NewSalesTaxCodeInput,
+) -> Result<SalesTaxCode, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .create_sales_tax_code(input)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_sales_tax_liability_report(
+    state: State<'_, AppState>,
+    start_date: String,
+    end_date: String,
+) -> Result<SalesTaxLiabilityReport, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .get_sales_tax_liability_report(&start_date, &end_date)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn pay_sales_tax(
+    state: State<'_, AppState>,
+    input: PaySalesTaxInput,
+) -> Result<SalesTaxRemittanceRecord, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage.pay_sales_tax(input).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_time_entries(
+    state: State<'_, AppState>,
+    customer_id: Option<String>,
+) -> Result<Vec<TimeActivityEntry>, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    let filter = customer_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    storage
+        .list_time_entries(filter)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn create_time_entry(
+    state: State<'_, AppState>,
+    input: NewTimeActivityInput,
+) -> Result<TimeActivityEntry, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage.create_time_entry(input).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn convert_time_entries_to_invoice(
+    state: State<'_, AppState>,
+    input: ConvertTimeToInvoiceInput,
+) -> Result<Invoice, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .convert_time_entries_to_invoice(input)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn preview_year_end_close(
+    state: State<'_, AppState>,
+    fiscal_year_end_date: String,
+) -> Result<YearEndClosePreview, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .preview_year_end_close(&fiscal_year_end_date)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn execute_year_end_close(
+    state: State<'_, AppState>,
+    input: ExecuteYearEndCloseInput,
+) -> Result<YearEndClosingRecord, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .execute_year_end_close(input)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_os_theme(window: tauri::Window) -> String {
+    #[cfg(target_os = "linux")]
+    {
+        if let Ok(output) = std::process::Command::new("/usr/bin/gsettings")
+            .args(["get", "org.gnome.desktop.interface", "color-scheme"])
+            .output()
+        {
+            if output.status.success() {
+                let s = String::from_utf8_lossy(&output.stdout).to_lowercase();
+                if s.contains("prefer-dark") || s.contains("dark") {
+                    return "dark".to_string();
+                }
+                if s.contains("prefer-light") || s.contains("default") {
+                    if let Ok(gtk_out) = std::process::Command::new("/usr/bin/gsettings")
+                        .args(["get", "org.gnome.desktop.interface", "gtk-theme"])
+                        .output()
+                    {
+                        let gtk_str = String::from_utf8_lossy(&gtk_out.stdout).to_lowercase();
+                        if gtk_str.contains("dark") {
+                            return "dark".to_string();
+                        }
+                    }
+                    return "light".to_string();
+                }
+            }
+        }
+    }
+
+    match window.theme() {
+        Ok(tauri::Theme::Dark) => "dark".to_string(),
+        Ok(tauri::Theme::Light) => "light".to_string(),
+        _ => "light".to_string(),
+    }
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let base_dir = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let companies_dir = base_dir.join("companies");
+    let _ = std::fs::create_dir_all(&companies_dir);
+
+    let db_path = std::env::var("LEDGER_DB_PATH")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| base_dir.join("company.ledger.db"));
+
+    let mut storage =
+        LedgerStorage::open(&db_path).expect("Failed to open local Ledger SQLite/DuckDB database");
+    let _ = ensure_default_company(&mut storage);
+    ensure_secondary_sample_company(&companies_dir);
+
+    tauri::Builder::default()
+        .manage(AppState {
+            storage: Mutex::new(storage),
+            db_path: Mutex::new(db_path),
+            companies_dir,
+        })
+        .invoke_handler(tauri::generate_handler![
+            get_company_status,
+            list_company_files,
+            switch_company_file,
+            create_new_company_file,
+            delete_company_file,
+            init_company,
+            seed_sample_transactions,
+            update_closing_date,
+            list_accounts,
+            create_account,
+            update_account,
+            next_entry_number,
+            list_journal_entries,
+            get_journal_entry,
+            create_journal_entry,
+            post_draft_entry,
+            void_journal_entry,
+            reverse_journal_entry,
+            get_account_register,
+            get_trial_balance,
+            get_general_ledger_report,
+            get_profit_and_loss,
+            get_balance_sheet,
+            get_cash_flow_statement,
+            list_customers,
+            list_vendors,
+            list_items,
+            list_classes,
+            create_customer,
+            create_catalog_item,
+            next_invoice_number,
+            create_invoice,
+            list_invoices,
+            receive_customer_payment,
+            list_customer_payments,
+            create_bank_deposit,
+            list_bank_deposits,
+            get_ar_aging_report,
+            create_vendor,
+            next_bill_number,
+            next_check_number,
+            create_vendor_bill,
+            list_vendor_bills,
+            pay_vendor_bills,
+            list_vendor_bill_payments,
+            create_direct_disbursement,
+            list_direct_disbursements,
+            get_ap_aging_report,
+            get_vendor_1099_report,
+            list_bank_feed_rules,
+            create_bank_feed_rule,
+            delete_bank_feed_rule,
+            import_bank_feed,
+            list_bank_feed_items,
+            accept_bank_feed_item,
+            set_line_cleared_status,
+            get_reconciliation_workspace,
+            finish_reconciliation,
+            list_reconciliations,
+            create_funds_transfer,
+            list_funds_transfers,
+            get_inventory_valuation_report,
+            list_inventory_adjustments,
+            create_inventory_adjustment,
+            list_memorized_transactions,
+            create_memorized_transaction,
+            delete_memorized_transaction,
+            post_memorized_transaction,
+            list_sales_tax_codes,
+            create_sales_tax_code,
+            get_sales_tax_liability_report,
+            pay_sales_tax,
+            list_time_entries,
+            create_time_entry,
+            convert_time_entries_to_invoice,
+            preview_year_end_close,
+            execute_year_end_close,
+            preview_qb_import,
+            commit_qb_import,
+            export_company_iif,
+            export_company_qbb,
+            generate_sample_qb_file,
+            list_audit_logs,
+            get_os_theme,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running tauri application");
+}
+

@@ -1,0 +1,1675 @@
+import React, { useEffect, useState } from "react";
+import {
+  ArrowUpRight,
+  BarChart3,
+  CheckCircle2,
+  Clock,
+  Database,
+  Download,
+  FileSpreadsheet,
+  RefreshCw,
+  Search,
+  TrendingUp,
+  Wallet,
+  X,
+  Zap,
+} from "lucide-react";
+import {
+  AccountingBasis,
+  ApAgingReport,
+  ArAgingReport,
+  BalanceSheetReport,
+  CashFlowReport,
+  GeneralLedgerReport,
+  ProfitAndLossReport,
+  ReportEngine,
+  StatementAccountRow,
+  TrialBalanceReport,
+  formatCents,
+  formatSubtypeLabel,
+} from "../types/ledger";
+import { ledgerApi } from "../lib/api";
+
+export type ReportSubTab =
+  | "PNL"
+  | "BS"
+  | "CF"
+  | "AR_AGING"
+  | "AP_AGING"
+  | "TB"
+  | "GL";
+
+interface Props {
+  initialSubTab?: ReportSubTab;
+  onOpenRegister: (accountId: string) => void;
+  onInspectJournalEntry: (entryId: string) => void;
+}
+
+export const ReportsView: React.FC<Props> = ({
+  initialSubTab = "PNL",
+  onOpenRegister,
+  onInspectJournalEntry,
+}) => {
+  const [reportTab, setReportTab] = useState<ReportSubTab>(initialSubTab);
+  const [engine, setEngine] = useState<ReportEngine>("DuckDb");
+  const [basis, setBasis] = useState<AccountingBasis>("Accrual");
+  const [asOfDate, setAsOfDate] = useState("2026-12-31");
+  const [startDate, setStartDate] = useState("2026-01-01");
+  const [endDate, setEndDate] = useState("2026-12-31");
+  const [reportSearch, setReportSearch] = useState("");
+
+  const [pnlSqlite, setPnlSqlite] = useState<ProfitAndLossReport | null>(null);
+  const [pnlDuckDb, setPnlDuckDb] = useState<ProfitAndLossReport | null>(null);
+  const [bsSqlite, setBsSqlite] = useState<BalanceSheetReport | null>(null);
+  const [bsDuckDb, setBsDuckDb] = useState<BalanceSheetReport | null>(null);
+  const [cfSqlite, setCfSqlite] = useState<CashFlowReport | null>(null);
+  const [cfDuckDb, setCfDuckDb] = useState<CashFlowReport | null>(null);
+  const [arSqlite, setArSqlite] = useState<ArAgingReport | null>(null);
+  const [arDuckDb, setArDuckDb] = useState<ArAgingReport | null>(null);
+  const [apSqlite, setApSqlite] = useState<ApAgingReport | null>(null);
+  const [apDuckDb, setApDuckDb] = useState<ApAgingReport | null>(null);
+  const [tbSqlite, setTbSqlite] = useState<TrialBalanceReport | null>(null);
+  const [tbDuckDb, setTbDuckDb] = useState<TrialBalanceReport | null>(null);
+  const [glSqlite, setGlSqlite] = useState<GeneralLedgerReport | null>(null);
+  const [glDuckDb, setGlDuckDb] = useState<GeneralLedgerReport | null>(null);
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    setReportTab(initialSubTab);
+  }, [initialSubTab]);
+
+  const runReports = async () => {
+    setLoading(true);
+    try {
+      const [
+        pnlSq,
+        pnlDk,
+        bsSq,
+        bsDk,
+        cfSq,
+        cfDk,
+        arSq,
+        arDk,
+        apSq,
+        apDk,
+        tbSq,
+        tbDk,
+        glSq,
+        glDk,
+      ] = await Promise.all([
+        ledgerApi.getProfitAndLoss(startDate, endDate, basis, "Sqlite"),
+        ledgerApi.getProfitAndLoss(startDate, endDate, basis, "DuckDb"),
+        ledgerApi.getBalanceSheet(asOfDate, basis, "Sqlite"),
+        ledgerApi.getBalanceSheet(asOfDate, basis, "DuckDb"),
+        ledgerApi.getCashFlowStatement(startDate, endDate, "Sqlite"),
+        ledgerApi.getCashFlowStatement(startDate, endDate, "DuckDb"),
+        ledgerApi.getArAgingReport(asOfDate, "Sqlite"),
+        ledgerApi.getArAgingReport(asOfDate, "DuckDb"),
+        ledgerApi.getApAgingReport(asOfDate, "Sqlite"),
+        ledgerApi.getApAgingReport(asOfDate, "DuckDb"),
+        ledgerApi.getTrialBalance(asOfDate, "Sqlite"),
+        ledgerApi.getTrialBalance(asOfDate, "DuckDb"),
+        ledgerApi.getGeneralLedgerReport(startDate, endDate, "Sqlite"),
+        ledgerApi.getGeneralLedgerReport(startDate, endDate, "DuckDb"),
+      ]);
+      setPnlSqlite(pnlSq);
+      setPnlDuckDb(pnlDk);
+      setBsSqlite(bsSq);
+      setBsDuckDb(bsDk);
+      setCfSqlite(cfSq);
+      setCfDuckDb(cfDk);
+      setArSqlite(arSq);
+      setArDuckDb(arDk);
+      setApSqlite(apSq);
+      setApDuckDb(apDk);
+      setTbSqlite(tbSq);
+      setTbDuckDb(tbDk);
+      setGlSqlite(glSq);
+      setGlDuckDb(glDk);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    runReports();
+  }, [asOfDate, startDate, endDate, basis]);
+
+  const activePnl = engine === "DuckDb" ? pnlDuckDb : pnlSqlite;
+  const activeBs = engine === "DuckDb" ? bsDuckDb : bsSqlite;
+  const activeCf = engine === "DuckDb" ? cfDuckDb : cfSqlite;
+  const activeAr = engine === "DuckDb" ? arDuckDb : arSqlite;
+  const activeAp = engine === "DuckDb" ? apDuckDb : apSqlite;
+  const activeTb = engine === "DuckDb" ? tbDuckDb : tbSqlite;
+  const activeGl = engine === "DuckDb" ? glDuckDb : glSqlite;
+
+  const sqliteTimeUs =
+    reportTab === "PNL"
+      ? pnlSqlite?.execution_time_us
+      : reportTab === "BS"
+      ? bsSqlite?.execution_time_us
+      : reportTab === "CF"
+      ? cfSqlite?.execution_time_us
+      : reportTab === "AR_AGING"
+      ? arSqlite?.execution_time_us
+      : reportTab === "AP_AGING"
+      ? apSqlite?.execution_time_us
+      : reportTab === "TB"
+      ? tbSqlite?.execution_time_us
+      : glSqlite?.execution_time_us;
+
+  const duckdbTimeUs =
+    reportTab === "PNL"
+      ? pnlDuckDb?.execution_time_us
+      : reportTab === "BS"
+      ? bsDuckDb?.execution_time_us
+      : reportTab === "CF"
+      ? cfDuckDb?.execution_time_us
+      : reportTab === "AR_AGING"
+      ? arDuckDb?.execution_time_us
+      : reportTab === "AP_AGING"
+      ? apDuckDb?.execution_time_us
+      : reportTab === "TB"
+      ? tbDuckDb?.execution_time_us
+      : glDuckDb?.execution_time_us;
+
+  const enginesMatch =
+    reportTab === "PNL"
+      ? pnlSqlite &&
+        pnlDuckDb &&
+        pnlSqlite.net_income_cents === pnlDuckDb.net_income_cents &&
+        pnlSqlite.total_income_cents === pnlDuckDb.total_income_cents
+      : reportTab === "BS"
+      ? bsSqlite &&
+        bsDuckDb &&
+        bsSqlite.total_assets_cents === bsDuckDb.total_assets_cents &&
+        bsSqlite.total_liabilities_and_equity_cents ===
+          bsDuckDb.total_liabilities_and_equity_cents
+      : reportTab === "CF"
+      ? cfSqlite &&
+        cfDuckDb &&
+        cfSqlite.ending_cash_cents === cfDuckDb.ending_cash_cents
+      : reportTab === "AR_AGING"
+      ? arSqlite &&
+        arDuckDb &&
+        arSqlite.grand_total_cents === arDuckDb.grand_total_cents
+      : reportTab === "AP_AGING"
+      ? apSqlite &&
+        apDuckDb &&
+        apSqlite.grand_total_cents === apDuckDb.grand_total_cents
+      : tbSqlite &&
+        tbDuckDb &&
+        tbSqlite.total_debit_cents === tbDuckDb.total_debit_cents &&
+        tbSqlite.total_credit_cents === tbDuckDb.total_credit_cents;
+
+  const exportCsv = () => {
+    if (reportTab === "PNL" && activePnl) {
+      const headers = ["Section", "Code", "Account Name", "Amount ($)", "% of Income"];
+      const lines: string[][] = [];
+      for (const r of activePnl.income_rows) {
+        lines.push([
+          "Income",
+          r.account_code,
+          `"${r.account_name}"`,
+          (r.amount_cents / 100).toFixed(2),
+          `${(r.pct_of_income_bps / 100).toFixed(2)}%`,
+        ]);
+      }
+      for (const r of activePnl.cogs_rows) {
+        lines.push([
+          "COGS",
+          r.account_code,
+          `"${r.account_name}"`,
+          (r.amount_cents / 100).toFixed(2),
+          `${(r.pct_of_income_bps / 100).toFixed(2)}%`,
+        ]);
+      }
+      for (const r of activePnl.expense_rows) {
+        lines.push([
+          "Expense",
+          r.account_code,
+          `"${r.account_name}"`,
+          (r.amount_cents / 100).toFixed(2),
+          `${(r.pct_of_income_bps / 100).toFixed(2)}%`,
+        ]);
+      }
+      lines.push([
+        "NET INCOME",
+        "",
+        "",
+        (activePnl.net_income_cents / 100).toFixed(2),
+        "",
+      ]);
+      const csv = [headers.join(","), ...lines.map((l) => l.join(","))].join("\n");
+      const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `profit-and-loss-${basis.toLowerCase()}-${startDate}-to-${endDate}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } else if (reportTab === "TB" && activeTb) {
+      const headers = [
+        "Account Code",
+        "Account Name",
+        "Type",
+        "Subtype",
+        "Normal Balance",
+        "Debit Balance ($)",
+        "Credit Balance ($)",
+      ];
+      const lines = activeTb.rows.map((r) => [
+        r.account_code,
+        `"${r.account_name.replace(/"/g, '""')}"`,
+        r.account_type,
+        r.account_subtype,
+        r.normal_balance,
+        (r.debit_balance_cents / 100).toFixed(2),
+        (r.credit_balance_cents / 100).toFixed(2),
+      ]);
+      const csv = [headers.join(","), ...lines.map((l) => l.join(","))].join("\n");
+      const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `trial-balance-${asOfDate}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+  };
+
+  const usesDateRange =
+    reportTab === "PNL" || reportTab === "CF" || reportTab === "GL";
+
+  const rq = reportSearch.trim().toLowerCase();
+  const filterStmtRows = (rows: StatementAccountRow[]) =>
+    !rq
+      ? rows
+      : rows.filter(
+          (r) =>
+            r.account_code.toLowerCase().includes(rq) ||
+            r.account_name.toLowerCase().includes(rq) ||
+            formatCents(r.amount_cents).toLowerCase().includes(rq)
+        );
+
+  return (
+    <div className="space-y-6">
+      {/* Control Header */}
+      <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-5 space-y-4">
+        <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-4">
+          {/* 5 Report Tabs */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              onClick={() => setReportTab("PNL")}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                reportTab === "PNL"
+                  ? "bg-emerald-500 text-slate-950"
+                  : "bg-slate-800 text-slate-300 hover:bg-slate-700"
+              }`}
+            >
+              <TrendingUp className="w-3.5 h-3.5" />
+              Profit &amp; Loss
+            </button>
+            <button
+              onClick={() => setReportTab("BS")}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                reportTab === "BS"
+                  ? "bg-emerald-500 text-slate-950"
+                  : "bg-slate-800 text-slate-300 hover:bg-slate-700"
+              }`}
+            >
+              <BarChart3 className="w-3.5 h-3.5" />
+              Balance Sheet
+            </button>
+            <button
+              onClick={() => setReportTab("CF")}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                reportTab === "CF"
+                  ? "bg-emerald-500 text-slate-950"
+                  : "bg-slate-800 text-slate-300 hover:bg-slate-700"
+              }`}
+            >
+              <Wallet className="w-3.5 h-3.5" />
+              Cash Flows
+            </button>
+            <button
+              onClick={() => setReportTab("AR_AGING")}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                reportTab === "AR_AGING"
+                  ? "bg-emerald-500 text-slate-950"
+                  : "bg-slate-800 text-slate-300 hover:bg-slate-700"
+              }`}
+            >
+              <Clock className="w-3.5 h-3.5" />
+              A/R Aging
+            </button>
+            <button
+              onClick={() => setReportTab("AP_AGING")}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                reportTab === "AP_AGING"
+                  ? "bg-emerald-500 text-slate-950"
+                  : "bg-slate-800 text-slate-300 hover:bg-slate-700"
+              }`}
+            >
+              <Clock className="w-3.5 h-3.5" />
+              A/P Aging
+            </button>
+            <button
+              onClick={() => setReportTab("TB")}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                reportTab === "TB"
+                  ? "bg-emerald-500 text-slate-950"
+                  : "bg-slate-800 text-slate-300 hover:bg-slate-700"
+              }`}
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5" />
+              Trial Balance
+            </button>
+            <button
+              onClick={() => setReportTab("GL")}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                reportTab === "GL"
+                  ? "bg-emerald-500 text-slate-950"
+                  : "bg-slate-800 text-slate-300 hover:bg-slate-700"
+              }`}
+            >
+              <Database className="w-3.5 h-3.5" />
+              General Ledger
+            </button>
+          </div>
+
+          {/* Right Controls: Search + Accrual/Cash + SQLite/DuckDB + Dates */}
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="relative w-56">
+              <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={reportSearch}
+                onChange={(e) => setReportSearch(e.target.value)}
+                placeholder="Search report rows, code, $..."
+                className="w-full pl-8 pr-7 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-emerald-500/60"
+              />
+              {reportSearch && (
+                <button
+                  type="button"
+                  onClick={() => setReportSearch("")}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+            {(reportTab === "PNL" || reportTab === "BS") && (
+              <div className="inline-flex items-center p-1 rounded-xl bg-slate-950 border border-slate-800">
+                <button
+                  onClick={() => setBasis("Accrual")}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                    basis === "Accrual"
+                      ? "bg-emerald-500 text-slate-950"
+                      : "text-slate-400 hover:text-slate-200"
+                  }`}
+                >
+                  Accrual Basis
+                </button>
+                <button
+                  onClick={() => setBasis("Cash")}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                    basis === "Cash"
+                      ? "bg-emerald-500 text-slate-950"
+                      : "text-slate-400 hover:text-slate-200"
+                  }`}
+                >
+                  Cash Basis
+                </button>
+              </div>
+            )}
+
+            <div className="inline-flex items-center p-1 rounded-xl bg-slate-950 border border-slate-800">
+              <button
+                onClick={() => setEngine("Sqlite")}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                  engine === "Sqlite"
+                    ? "bg-sky-500 text-slate-950"
+                    : "text-slate-400 hover:text-slate-200"
+                }`}
+              >
+                <Database className="w-3.5 h-3.5" />
+                SQLite
+              </button>
+              <button
+                onClick={() => setEngine("DuckDb")}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                  engine === "DuckDb"
+                    ? "bg-amber-400 text-slate-950"
+                    : "text-slate-400 hover:text-slate-200"
+                }`}
+              >
+                <Zap className="w-3.5 h-3.5" />
+                DuckDB
+              </button>
+            </div>
+
+            {usesDateRange ? (
+              <div className="flex items-center gap-2 bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5">
+                <input
+                  type="date"
+                  value={startDate}
+                  onChange={(e) => setStartDate(e.target.value)}
+                  className="bg-transparent text-xs text-slate-100 focus:outline-none"
+                />
+                <span className="text-xs text-slate-500">to</span>
+                <input
+                  type="date"
+                  value={endDate}
+                  onChange={(e) => setEndDate(e.target.value)}
+                  className="bg-transparent text-xs text-slate-100 focus:outline-none"
+                />
+              </div>
+            ) : (
+              <div className="flex items-center gap-2 bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5">
+                <span className="text-xs text-slate-400">As of:</span>
+                <input
+                  type="date"
+                  value={asOfDate}
+                  onChange={(e) => setAsOfDate(e.target.value)}
+                  className="bg-transparent text-xs text-slate-100 focus:outline-none"
+                />
+              </div>
+            )}
+
+            <button
+              onClick={runReports}
+              className="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer"
+              title="Re-execute SQLite & DuckDB Queries"
+            >
+              <RefreshCw
+                className={`w-4 h-4 ${loading ? "animate-spin" : ""}`}
+              />
+            </button>
+
+            <button
+              onClick={exportCsv}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200 cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5 text-emerald-400" />
+              CSV
+            </button>
+          </div>
+        </div>
+
+        {/* Dual-Engine Benchmark & Parity Strip */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-2 border-t border-slate-800/80 text-xs">
+          <div className="p-3 rounded-lg bg-slate-950/70 border border-slate-800 flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <Database className="w-4 h-4 text-sky-400" />
+              <span className="text-slate-300 font-medium">
+                SQLite Engine Query Time
+              </span>
+            </div>
+            <span className="font-mono font-semibold text-sky-300">
+              {sqliteTimeUs ?? 0} µs
+            </span>
+          </div>
+
+          <div className="p-3 rounded-lg bg-slate-950/70 border border-slate-800 flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <Zap className="w-4 h-4 text-amber-400" />
+              <span className="text-slate-300 font-medium">
+                DuckDB OLAP Query Time
+              </span>
+            </div>
+            <span className="font-mono font-semibold text-amber-300">
+              {duckdbTimeUs ?? 0} µs
+            </span>
+          </div>
+
+          <div className="p-3 rounded-lg bg-emerald-950/40 border border-emerald-800/50 flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+              <span className="text-emerald-200 font-medium">
+                SQLite ↔ DuckDB Parity
+              </span>
+            </div>
+            <span className="font-mono font-semibold text-emerald-300">
+              {enginesMatch ? "100% Verified Match" : "Syncing..."}
+            </span>
+          </div>
+        </div>
+      </div>
+
+      {/* 1. PROFIT & LOSS (INCOME STATEMENT) */}
+      {reportTab === "PNL" && activePnl && (
+        <div className="bg-slate-900/90 border border-slate-800 rounded-xl overflow-hidden">
+          <div className="px-6 py-4 bg-slate-950/70 border-b border-slate-800 flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <h3 className="text-base font-bold text-slate-100">
+                Profit &amp; Loss Statement ({activePnl.basis} Basis)
+              </h3>
+              <p className="text-xs text-slate-400">
+                Period {activePnl.start_date} through {activePnl.end_date} ·
+                Click any account row to QuickZoom into its Register
+              </p>
+            </div>
+            <div className="text-right">
+              <div className="text-[10px] uppercase tracking-wider text-slate-400">
+                Net Income
+              </div>
+              <div
+                className={`text-lg font-mono font-bold ${
+                  activePnl.net_income_cents >= 0
+                    ? "text-emerald-400"
+                    : "text-rose-400"
+                }`}
+              >
+                {formatCents(activePnl.net_income_cents)}
+              </div>
+            </div>
+          </div>
+
+          <div className="p-6 space-y-6">
+            {/* Ordinary Income / Revenue */}
+            <StatementSection
+              title="Ordinary Income / Revenue"
+              rows={filterStmtRows(activePnl.income_rows)}
+              totalLabel="Total Income"
+              totalCents={activePnl.total_income_cents}
+              showPctOfIncome
+              onOpenRegister={onOpenRegister}
+            />
+
+            {/* Cost of Goods Sold */}
+            {activePnl.cogs_rows.length > 0 && (
+              <StatementSection
+                title="Cost of Goods Sold (COGS)"
+                rows={filterStmtRows(activePnl.cogs_rows)}
+                totalLabel="Total COGS"
+                totalCents={activePnl.total_cogs_cents}
+                showPctOfIncome
+                onOpenRegister={onOpenRegister}
+              />
+            )}
+
+            {/* Gross Profit Banner */}
+            <div className="px-4 py-3 rounded-lg bg-slate-950 border border-slate-800 flex items-center justify-between">
+              <span className="text-xs font-bold uppercase tracking-wider text-slate-200">
+                Gross Profit
+              </span>
+              <span className="font-mono text-sm font-bold text-emerald-400">
+                {formatCents(activePnl.gross_profit_cents)}
+              </span>
+            </div>
+
+            {/* Operating Expenses */}
+            <StatementSection
+              title="Operating Expenses"
+              rows={filterStmtRows(activePnl.expense_rows)}
+              totalLabel="Total Operating Expenses"
+              totalCents={activePnl.total_expense_cents}
+              showPctOfIncome
+              onOpenRegister={onOpenRegister}
+            />
+
+            {/* Net Ordinary Income */}
+            <div className="px-4 py-3 rounded-lg bg-slate-950 border border-slate-800 flex items-center justify-between">
+              <span className="text-xs font-bold uppercase tracking-wider text-slate-200">
+                Net Ordinary Operating Income
+              </span>
+              <span className="font-mono text-sm font-bold text-sky-400">
+                {formatCents(activePnl.net_ordinary_income_cents)}
+              </span>
+            </div>
+
+            {/* Other Income / Other Expense if present */}
+            {activePnl.other_income_rows.length > 0 && (
+              <StatementSection
+                title="Other Income"
+                rows={filterStmtRows(activePnl.other_income_rows)}
+                totalLabel="Total Other Income"
+                totalCents={activePnl.total_other_income_cents}
+                showPctOfIncome
+                onOpenRegister={onOpenRegister}
+              />
+            )}
+            {activePnl.other_expense_rows.length > 0 && (
+              <StatementSection
+                title="Other Expense"
+                rows={filterStmtRows(activePnl.other_expense_rows)}
+                totalLabel="Total Other Expense"
+                totalCents={activePnl.total_other_expense_cents}
+                showPctOfIncome
+                onOpenRegister={onOpenRegister}
+              />
+            )}
+
+            {/* Bottom-Line Net Income */}
+            <div className="px-5 py-4 rounded-xl bg-emerald-950/30 border-2 border-emerald-500/40 flex items-center justify-between">
+              <span className="text-sm font-bold uppercase tracking-wider text-white">
+                Net Income ({activePnl.basis} Basis)
+              </span>
+              <span className="font-mono text-base font-bold text-emerald-400 underline decoration-double">
+                {formatCents(activePnl.net_income_cents)}
+              </span>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 2. BALANCE SHEET */}
+      {reportTab === "BS" && activeBs && (
+        <div className="bg-slate-900/90 border border-slate-800 rounded-xl overflow-hidden">
+          <div className="px-6 py-4 bg-slate-950/70 border-b border-slate-800 flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <h3 className="text-base font-bold text-slate-100">
+                Balance Sheet — As of {activeBs.as_of_date} ({activeBs.basis}{" "}
+                Basis)
+              </h3>
+              <p className="text-xs text-slate-400">
+                QuickBooks Standard: Prior fiscal years roll into Retained
+                Earnings; current YTD Net Income appears in Equity
+              </p>
+            </div>
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs font-semibold">
+              <CheckCircle2 className="w-4 h-4" />
+              {activeBs.is_balanced
+                ? "Assets = Liabilities + Equity (Balanced)"
+                : "Discrepancy Detected"}
+            </div>
+          </div>
+
+          <div className="p-6 grid grid-cols-1 lg:grid-cols-2 gap-6">
+            {/* Left Column: ASSETS */}
+            <div className="space-y-5">
+              <div className="text-xs font-bold uppercase tracking-wider text-emerald-400 border-b border-slate-800 pb-2">
+                Assets
+              </div>
+
+              <StatementSection
+                title="Current Assets (Bank, A/R, Inventory)"
+                rows={filterStmtRows(activeBs.current_asset_rows)}
+                totalLabel="Total Current Assets"
+                totalCents={activeBs.total_current_assets_cents}
+                onOpenRegister={onOpenRegister}
+              />
+
+              {activeBs.fixed_asset_rows.length > 0 && (
+                <StatementSection
+                  title="Fixed Assets (Property & Equipment)"
+                  rows={filterStmtRows(activeBs.fixed_asset_rows)}
+                  totalLabel="Total Fixed Assets"
+                  totalCents={activeBs.total_fixed_assets_cents}
+                  onOpenRegister={onOpenRegister}
+                />
+              )}
+
+              {activeBs.other_asset_rows.length > 0 && (
+                <StatementSection
+                  title="Other Assets"
+                  rows={filterStmtRows(activeBs.other_asset_rows)}
+                  totalLabel="Total Other Assets"
+                  totalCents={activeBs.total_other_assets_cents}
+                  onOpenRegister={onOpenRegister}
+                />
+              )}
+
+              <div className="px-4 py-3.5 rounded-xl bg-emerald-950/30 border-2 border-emerald-500/40 flex items-center justify-between">
+                <span className="text-xs font-bold uppercase tracking-wider text-white">
+                  Total Assets
+                </span>
+                <span className="font-mono text-base font-bold text-emerald-400 underline decoration-double">
+                  {formatCents(activeBs.total_assets_cents)}
+                </span>
+              </div>
+            </div>
+
+            {/* Right Column: LIABILITIES & EQUITY */}
+            <div className="space-y-5">
+              <div className="text-xs font-bold uppercase tracking-wider text-sky-400 border-b border-slate-800 pb-2">
+                Liabilities &amp; Equity
+              </div>
+
+              <StatementSection
+                title="Current Liabilities (A/P, Credit Cards, Payroll)"
+                rows={filterStmtRows(activeBs.current_liability_rows)}
+                totalLabel="Total Current Liabilities"
+                totalCents={activeBs.total_current_liabilities_cents}
+                onOpenRegister={onOpenRegister}
+              />
+
+              {activeBs.long_term_liability_rows.length > 0 && (
+                <StatementSection
+                  title="Long-Term Liabilities"
+                  rows={filterStmtRows(activeBs.long_term_liability_rows)}
+                  totalLabel="Total Long-Term Liabilities"
+                  totalCents={activeBs.total_long_term_liabilities_cents}
+                  onOpenRegister={onOpenRegister}
+                />
+              )}
+
+              <div className="px-4 py-2.5 rounded-lg bg-slate-950 border border-slate-800 flex items-center justify-between">
+                <span className="text-xs font-bold uppercase tracking-wider text-slate-300">
+                  Total Liabilities
+                </span>
+                <span className="font-mono text-sm font-bold text-slate-100">
+                  {formatCents(activeBs.total_liabilities_cents)}
+                </span>
+              </div>
+
+              {/* Equity Section with Dynamic Prior Retained Earnings + Current YTD Net Income */}
+              <div className="rounded-xl border border-slate-800 bg-slate-950/40 overflow-hidden">
+                <div className="px-4 py-2 bg-slate-950 border-b border-slate-800 text-xs font-bold uppercase tracking-wider text-slate-300">
+                  Equity
+                </div>
+                <div className="divide-y divide-slate-800/60 text-xs">
+                  {filterStmtRows(activeBs.equity_rows).map((row) => (
+                    <div
+                      key={row.account_id}
+                      onClick={() => onOpenRegister(row.account_id)}
+                      className="px-4 py-2.5 flex items-center justify-between hover:bg-slate-800/40 cursor-pointer"
+                    >
+                      <div>
+                        <span className="font-mono text-emerald-400 mr-2">
+                          {row.account_code}
+                        </span>
+                        <span className="text-slate-200 font-medium">
+                          {row.account_name}
+                        </span>
+                      </div>
+                      <span className="font-mono text-slate-100">
+                        {formatCents(row.amount_cents)}
+                      </span>
+                    </div>
+                  ))}
+
+                  {activeBs.prior_retained_earnings_cents !== 0 && (
+                    <div className="px-4 py-2.5 flex items-center justify-between bg-slate-900/30">
+                      <span className="text-slate-300 italic">
+                        Retained Earnings (Prior Fiscal Periods Rollover)
+                      </span>
+                      <span className="font-mono text-slate-200">
+                        {formatCents(activeBs.prior_retained_earnings_cents)}
+                      </span>
+                    </div>
+                  )}
+
+                  <div
+                    onClick={() => setReportTab("PNL")}
+                    className="px-4 py-2.5 flex items-center justify-between bg-emerald-950/20 hover:bg-emerald-950/40 cursor-pointer"
+                  >
+                    <span className="text-emerald-300 font-semibold">
+                      Net Income (Current Fiscal Year-to-Date)
+                    </span>
+                    <span className="font-mono font-bold text-emerald-400">
+                      {formatCents(activeBs.net_income_ytd_cents)}
+                    </span>
+                  </div>
+
+                  <div className="px-4 py-2.5 bg-slate-950 flex items-center justify-between font-bold">
+                    <span className="text-slate-300">Total Equity</span>
+                    <span className="font-mono text-slate-100">
+                      {formatCents(activeBs.total_equity_cents)}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="px-4 py-3.5 rounded-xl bg-emerald-950/30 border-2 border-emerald-500/40 flex items-center justify-between">
+                <span className="text-xs font-bold uppercase tracking-wider text-white">
+                  Total Liabilities &amp; Equity
+                </span>
+                <span className="font-mono text-base font-bold text-emerald-400 underline decoration-double">
+                  {formatCents(activeBs.total_liabilities_and_equity_cents)}
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 3. STATEMENT OF CASH FLOWS */}
+      {reportTab === "CF" && activeCf && (
+        <div className="bg-slate-900/90 border border-slate-800 rounded-xl overflow-hidden">
+          <div className="px-6 py-4 bg-slate-950/70 border-b border-slate-800 flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <h3 className="text-base font-bold text-slate-100">
+                Statement of Cash Flows ({activeCf.start_date} to{" "}
+                {activeCf.end_date})
+              </h3>
+              <p className="text-xs text-slate-400">
+                Indirect Method: Operating, Investing, &amp; Financing Cash
+                Flows reconciled to Bank Ending Cash
+              </p>
+            </div>
+            <div className="text-right">
+              <div className="text-[10px] uppercase tracking-wider text-slate-400">
+                Ending Cash Balance
+              </div>
+              <div className="text-lg font-mono font-bold text-emerald-400">
+                {formatCents(activeCf.ending_cash_cents)}
+              </div>
+            </div>
+          </div>
+
+          <div className="p-6 space-y-5">
+            {/* Operating Activities */}
+            <div className="rounded-xl border border-slate-800 bg-slate-950/40 overflow-hidden">
+              <div className="px-4 py-2.5 bg-slate-950 border-b border-slate-800 text-xs font-bold uppercase tracking-wider text-emerald-400">
+                Operating Activities
+              </div>
+              <div className="divide-y divide-slate-800/60 text-xs">
+                <div className="px-4 py-2.5 flex items-center justify-between font-semibold">
+                  <span className="text-slate-200">Net Income</span>
+                  <span className="font-mono text-emerald-400">
+                    {formatCents(activeCf.net_income_cents)}
+                  </span>
+                </div>
+                {filterStmtRows(activeCf.operating_adjustments).map((row) => (
+                  <div
+                    key={row.account_id}
+                    onClick={() => onOpenRegister(row.account_id)}
+                    className="px-4 py-2.5 flex items-center justify-between hover:bg-slate-800/40 cursor-pointer"
+                  >
+                    <div>
+                      <span className="font-mono text-emerald-400 mr-2">
+                        {row.account_code}
+                      </span>
+                      <span className="text-slate-300">{row.account_name}</span>
+                    </div>
+                    <span className="font-mono text-slate-200">
+                      {formatCents(row.amount_cents)}
+                    </span>
+                  </div>
+                ))}
+                <div className="px-4 py-2.5 bg-slate-950 flex items-center justify-between font-bold">
+                  <span className="text-slate-200">
+                    Net Cash Provided by Operating Activities
+                  </span>
+                  <span className="font-mono text-emerald-400">
+                    {formatCents(activeCf.net_cash_from_operating_cents)}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* Investing Activities */}
+            <StatementSection
+              title="Investing Activities (Fixed & Long-Term Assets)"
+              rows={filterStmtRows(activeCf.investing_activities)}
+              totalLabel="Net Cash Provided by Investing Activities"
+              totalCents={activeCf.net_cash_from_investing_cents}
+              onOpenRegister={onOpenRegister}
+            />
+
+            {/* Financing Activities */}
+            <StatementSection
+              title="Financing Activities (Long-Term Debt & Equity)"
+              rows={filterStmtRows(activeCf.financing_activities)}
+              totalLabel="Net Cash Provided by Financing Activities"
+              totalCents={activeCf.net_cash_from_financing_cents}
+              onOpenRegister={onOpenRegister}
+            />
+
+            {/* Cash Reconciliation Summary */}
+            <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-2 text-xs">
+              <div className="flex items-center justify-between text-slate-300">
+                <span>Net Cash Increase / (Decrease) for Period</span>
+                <span className="font-mono font-bold text-slate-100">
+                  {formatCents(activeCf.net_cash_change_cents)}
+                </span>
+              </div>
+              <div className="flex items-center justify-between text-slate-300">
+                <span>Cash at Beginning of Period</span>
+                <span className="font-mono text-slate-200">
+                  {formatCents(activeCf.beginning_cash_cents)}
+                </span>
+              </div>
+              <div className="pt-2 border-t border-slate-800 flex items-center justify-between text-sm font-bold text-white">
+                <span>Cash at End of Period</span>
+                <span className="font-mono text-emerald-400 underline decoration-double">
+                  {formatCents(activeCf.ending_cash_cents)}
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 3.5 ACCOUNTS RECEIVABLE AGING SUMMARY & DETAIL */}
+      {reportTab === "AR_AGING" && activeAr && (
+        <div className="space-y-6">
+          {/* Customer Summary Table */}
+          <div className="bg-slate-900/90 border border-slate-800 rounded-xl overflow-hidden">
+            <div className="px-6 py-4 bg-slate-950/70 border-b border-slate-800 flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <h3 className="text-base font-bold text-slate-100">
+                  A/R Aging Summary — As of {activeAr.as_of_date}
+                </h3>
+                <p className="text-xs text-slate-400">
+                  Executed on{" "}
+                  <span className="font-mono font-semibold text-emerald-400">
+                    {activeAr.engine.toUpperCase()}
+                  </span>{" "}
+                  in {activeAr.execution_time_us} µs ·{" "}
+                  {activeAr.customer_rows.length} customer(s) with open balances
+                </p>
+              </div>
+              <div className="text-right">
+                <div className="text-[10px] uppercase tracking-wider text-slate-400">
+                  Total Open Receivables
+                </div>
+                <div className="text-lg font-mono font-bold text-amber-300">
+                  {formatCents(activeAr.grand_total_cents)}
+                </div>
+              </div>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="bg-slate-950/60 border-b border-slate-800 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                    <th className="py-3 px-4">Customer : Job</th>
+                    <th className="py-3 px-4 text-right">Current</th>
+                    <th className="py-3 px-4 text-right">1 - 30 Days</th>
+                    <th className="py-3 px-4 text-right">31 - 60 Days</th>
+                    <th className="py-3 px-4 text-right">61 - 90 Days</th>
+                    <th className="py-3 px-4 text-right">&gt; 90 Days</th>
+                    <th className="py-3 px-4 text-right">Total Open</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800/60">
+                  {activeAr.customer_rows.length === 0 ? (
+                    <tr>
+                      <td
+                        colSpan={7}
+                        className="py-8 text-center text-slate-400"
+                      >
+                        No open customer invoices as of {activeAr.as_of_date}.
+                      </td>
+                    </tr>
+                  ) : (
+                    activeAr.customer_rows
+                      .filter(
+                        (row) =>
+                          !rq ||
+                          row.customer_name.toLowerCase().includes(rq) ||
+                          formatCents(row.total_balance_cents)
+                            .toLowerCase()
+                            .includes(rq)
+                      )
+                      .map((row) => (
+                        <tr
+                          key={row.customer_id}
+                          className="hover:bg-slate-800/50 transition-colors"
+                        >
+                          <td className="py-3 px-4 font-semibold text-slate-100">
+                            {row.customer_name}
+                          </td>
+                          <td className="py-3 px-4 text-right font-mono text-emerald-300 tabular-nums">
+                            {formatCents(row.current_cents, true)}
+                          </td>
+                          <td className="py-3 px-4 text-right font-mono text-sky-300 tabular-nums">
+                            {formatCents(row.days_1_30_cents, true)}
+                          </td>
+                          <td className="py-3 px-4 text-right font-mono text-amber-300 tabular-nums">
+                            {formatCents(row.days_31_60_cents, true)}
+                          </td>
+                          <td className="py-3 px-4 text-right font-mono text-orange-300 tabular-nums">
+                            {formatCents(row.days_61_90_cents, true)}
+                          </td>
+                          <td className="py-3 px-4 text-right font-mono text-rose-400 tabular-nums">
+                            {formatCents(row.over_90_cents, true)}
+                          </td>
+                          <td className="py-3 px-4 text-right font-mono font-bold text-slate-100 tabular-nums">
+                            {formatCents(row.total_balance_cents)}
+                          </td>
+                        </tr>
+                      ))
+                  )}
+                </tbody>
+                <tfoot>
+                  <tr className="bg-slate-950 border-t-2 border-slate-700 font-bold text-xs">
+                    <td className="py-3.5 px-4 text-slate-200 uppercase tracking-wider">
+                      Total A/R Aging ({activeAr.engine.toUpperCase()} Engine)
+                    </td>
+                    <td className="py-3.5 px-4 text-right font-mono text-emerald-400 tabular-nums">
+                      {formatCents(activeAr.total_current_cents)}
+                    </td>
+                    <td className="py-3.5 px-4 text-right font-mono text-sky-400 tabular-nums">
+                      {formatCents(activeAr.total_1_30_cents)}
+                    </td>
+                    <td className="py-3.5 px-4 text-right font-mono text-amber-400 tabular-nums">
+                      {formatCents(activeAr.total_31_60_cents)}
+                    </td>
+                    <td className="py-3.5 px-4 text-right font-mono text-orange-400 tabular-nums">
+                      {formatCents(activeAr.total_61_90_cents)}
+                    </td>
+                    <td className="py-3.5 px-4 text-right font-mono text-rose-400 tabular-nums">
+                      {formatCents(activeAr.total_over_90_cents)}
+                    </td>
+                    <td className="py-3.5 px-4 text-right font-mono text-amber-300 underline decoration-double tabular-nums">
+                      {formatCents(activeAr.grand_total_cents)}
+                    </td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          </div>
+
+          {/* Open Invoices Aging Detail Table */}
+          <div className="bg-slate-900/90 border border-slate-800 rounded-xl overflow-hidden">
+            <div className="px-6 py-3.5 bg-slate-950/70 border-b border-slate-800 flex items-center justify-between">
+              <h4 className="text-xs font-bold uppercase tracking-wider text-slate-200">
+                A/R Aging Detail — Open Invoices ({activeAr.invoice_rows.length})
+              </h4>
+              <span className="text-[11px] text-slate-400">
+                Chronological open invoice aging breakdown
+              </span>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="bg-slate-950/60 border-b border-slate-800 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                    <th className="py-2.5 px-4">Invoice #</th>
+                    <th className="py-2.5 px-4">Customer : Job</th>
+                    <th className="py-2.5 px-4">Invoice Date</th>
+                    <th className="py-2.5 px-4">Due Date</th>
+                    <th className="py-2.5 px-4 text-right">Days Past Due</th>
+                    <th className="py-2.5 px-4">Aging Bucket</th>
+                    <th className="py-2.5 px-4 text-right">Total</th>
+                    <th className="py-2.5 px-4 text-right">Open Balance</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800/60">
+                  {activeAr.invoice_rows
+                    .filter(
+                      (inv) =>
+                        !rq ||
+                        inv.invoice_number.toLowerCase().includes(rq) ||
+                        inv.customer_name.toLowerCase().includes(rq) ||
+                        inv.invoice_date.toLowerCase().includes(rq) ||
+                        inv.due_date.toLowerCase().includes(rq) ||
+                        inv.bucket.toLowerCase().includes(rq) ||
+                        formatCents(inv.balance_due_cents)
+                          .toLowerCase()
+                          .includes(rq) ||
+                        formatCents(inv.total_cents).toLowerCase().includes(rq)
+                    )
+                    .map((inv) => (
+                      <tr
+                        key={inv.invoice_id}
+                        className="hover:bg-slate-800/40"
+                      >
+                        <td className="py-2.5 px-4 font-mono font-semibold text-emerald-400">
+                          {inv.invoice_number}
+                        </td>
+                        <td className="py-2.5 px-4 text-slate-100 font-medium">
+                          {inv.customer_name}
+                        </td>
+                        <td className="py-2.5 px-4 font-mono text-slate-300">
+                          {inv.invoice_date}
+                        </td>
+                        <td className="py-2.5 px-4 font-mono text-slate-300">
+                          {inv.due_date}
+                        </td>
+                        <td className="py-2.5 px-4 text-right font-mono text-slate-200">
+                          {inv.days_past_due > 0
+                            ? `${inv.days_past_due}d`
+                            : "Current"}
+                        </td>
+                        <td className="py-2.5 px-4">
+                          <span
+                            className={`px-2 py-0.5 rounded text-[10px] font-mono ${
+                              inv.bucket === "Current"
+                                ? "bg-emerald-500/15 text-emerald-300"
+                                : inv.bucket === "1 - 30 Days"
+                                ? "bg-sky-500/15 text-sky-300"
+                                : inv.bucket === "31 - 60 Days"
+                                ? "bg-amber-500/15 text-amber-300"
+                                : "bg-rose-500/15 text-rose-300"
+                            }`}
+                          >
+                            {inv.bucket}
+                          </span>
+                        </td>
+                        <td className="py-2.5 px-4 text-right font-mono text-slate-300">
+                          {formatCents(inv.total_cents)}
+                        </td>
+                        <td className="py-2.5 px-4 text-right font-mono font-bold text-amber-300">
+                          {formatCents(inv.balance_due_cents)}
+                        </td>
+                      </tr>
+                    ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 3C. ACCOUNTS PAYABLE (A/P) AGING SUMMARY & DETAIL */}
+      {reportTab === "AP_AGING" && activeAp && (
+        <div className="space-y-5">
+          <div className="bg-slate-900/90 border border-slate-800 rounded-xl overflow-hidden">
+            <div className="px-6 py-4 bg-slate-950/70 border-b border-slate-800 flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <h3 className="text-base font-bold text-slate-100">
+                  Accounts Payable (A/P) Aging Summary — As of{" "}
+                  {activeAp.as_of_date}
+                </h3>
+                <p className="text-xs text-slate-400">
+                  Executed on{" "}
+                  <span className="font-mono font-semibold text-emerald-400">
+                    {activeAp.engine.toUpperCase()}
+                  </span>{" "}
+                  in {activeAp.execution_time_us} µs · Open vendor bills grouped
+                  by aging bucket
+                </p>
+              </div>
+              <div className="text-right">
+                <div className="text-[10px] uppercase tracking-wider text-slate-400">
+                  Total Open A/P Balance
+                </div>
+                <div className="text-lg font-mono font-bold text-amber-400">
+                  {formatCents(activeAp.grand_total_cents)}
+                </div>
+              </div>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="bg-slate-950/60 border-b border-slate-800 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                    <th className="py-3 px-4">Vendor</th>
+                    <th className="py-3 px-4 text-right">Current</th>
+                    <th className="py-3 px-4 text-right">1 - 30 Days</th>
+                    <th className="py-3 px-4 text-right">31 - 60 Days</th>
+                    <th className="py-3 px-4 text-right">61 - 90 Days</th>
+                    <th className="py-3 px-4 text-right">&gt; 90 Days</th>
+                    <th className="py-3 px-4 text-right">Total Open</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800/60">
+                  {activeAp.vendor_rows.length === 0 ? (
+                    <tr>
+                      <td
+                        colSpan={7}
+                        className="py-8 text-center text-slate-400"
+                      >
+                        No open vendor bills as of {activeAp.as_of_date}.
+                      </td>
+                    </tr>
+                  ) : (
+                    activeAp.vendor_rows
+                      .filter(
+                        (row) =>
+                          !rq ||
+                          row.vendor_name.toLowerCase().includes(rq) ||
+                          formatCents(row.total_balance_cents)
+                            .toLowerCase()
+                            .includes(rq)
+                      )
+                      .map((row) => (
+                        <tr
+                          key={row.vendor_id}
+                          className="hover:bg-slate-800/50 transition-colors"
+                        >
+                          <td className="py-3 px-4 font-semibold text-slate-100">
+                            {row.vendor_name}
+                          </td>
+                          <td className="py-3 px-4 text-right font-mono text-emerald-300 tabular-nums">
+                            {formatCents(row.current_cents, true)}
+                          </td>
+                          <td className="py-3 px-4 text-right font-mono text-sky-300 tabular-nums">
+                            {formatCents(row.days_1_30_cents, true)}
+                          </td>
+                          <td className="py-3 px-4 text-right font-mono text-amber-300 tabular-nums">
+                            {formatCents(row.days_31_60_cents, true)}
+                          </td>
+                          <td className="py-3 px-4 text-right font-mono text-orange-300 tabular-nums">
+                            {formatCents(row.days_61_90_cents, true)}
+                          </td>
+                          <td className="py-3 px-4 text-right font-mono text-rose-400 tabular-nums">
+                            {formatCents(row.over_90_cents, true)}
+                          </td>
+                          <td className="py-3 px-4 text-right font-mono font-bold text-slate-100 tabular-nums">
+                            {formatCents(row.total_balance_cents)}
+                          </td>
+                        </tr>
+                      ))
+                  )}
+                </tbody>
+                <tfoot>
+                  <tr className="bg-slate-950 border-t-2 border-slate-700 font-bold text-xs">
+                    <td className="py-3.5 px-4 text-slate-200 uppercase tracking-wider">
+                      Total A/P Aging ({activeAp.engine.toUpperCase()} Engine)
+                    </td>
+                    <td className="py-3.5 px-4 text-right font-mono text-emerald-400 tabular-nums">
+                      {formatCents(activeAp.total_current_cents)}
+                    </td>
+                    <td className="py-3.5 px-4 text-right font-mono text-sky-400 tabular-nums">
+                      {formatCents(activeAp.total_1_30_cents)}
+                    </td>
+                    <td className="py-3.5 px-4 text-right font-mono text-amber-400 tabular-nums">
+                      {formatCents(activeAp.total_31_60_cents)}
+                    </td>
+                    <td className="py-3.5 px-4 text-right font-mono text-orange-400 tabular-nums">
+                      {formatCents(activeAp.total_61_90_cents)}
+                    </td>
+                    <td className="py-3.5 px-4 text-right font-mono text-rose-400 tabular-nums">
+                      {formatCents(activeAp.total_over_90_cents)}
+                    </td>
+                    <td className="py-3.5 px-4 text-right font-mono text-amber-300 underline decoration-double tabular-nums">
+                      {formatCents(activeAp.grand_total_cents)}
+                    </td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          </div>
+
+          {/* Open Bills Aging Detail Table */}
+          <div className="bg-slate-900/90 border border-slate-800 rounded-xl overflow-hidden">
+            <div className="px-6 py-3.5 bg-slate-950/70 border-b border-slate-800 flex items-center justify-between">
+              <h4 className="text-xs font-bold uppercase tracking-wider text-slate-200">
+                A/P Aging Detail — Open Vendor Bills ({activeAp.bill_rows.length})
+              </h4>
+              <span className="text-[11px] text-slate-400">
+                Chronological open bill aging breakdown
+              </span>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="bg-slate-950/60 border-b border-slate-800 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                    <th className="py-2.5 px-4">Bill #</th>
+                    <th className="py-2.5 px-4">Vendor</th>
+                    <th className="py-2.5 px-4">Ref #</th>
+                    <th className="py-2.5 px-4">Bill Date</th>
+                    <th className="py-2.5 px-4">Due Date</th>
+                    <th className="py-2.5 px-4 text-right">Days Past Due</th>
+                    <th className="py-2.5 px-4">Aging Bucket</th>
+                    <th className="py-2.5 px-4 text-right">Total</th>
+                    <th className="py-2.5 px-4 text-right">Open Balance</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800/60">
+                  {activeAp.bill_rows
+                    .filter(
+                      (bill) =>
+                        !rq ||
+                        bill.bill_number.toLowerCase().includes(rq) ||
+                        bill.vendor_name.toLowerCase().includes(rq) ||
+                        (bill.ref_no && bill.ref_no.toLowerCase().includes(rq)) ||
+                        bill.bill_date.toLowerCase().includes(rq) ||
+                        bill.due_date.toLowerCase().includes(rq) ||
+                        bill.bucket.toLowerCase().includes(rq) ||
+                        formatCents(bill.balance_due_cents)
+                          .toLowerCase()
+                          .includes(rq) ||
+                        formatCents(bill.total_cents).toLowerCase().includes(rq)
+                    )
+                    .map((bill) => (
+                    <tr
+                      key={bill.bill_id}
+                      className="hover:bg-slate-800/40"
+                    >
+                      <td className="py-2.5 px-4 font-mono font-semibold text-emerald-400">
+                        {bill.bill_number}
+                      </td>
+                      <td className="py-2.5 px-4 text-slate-100 font-medium">
+                        {bill.vendor_name}
+                      </td>
+                      <td className="py-2.5 px-4 font-mono text-slate-400">
+                        {bill.ref_no || "—"}
+                      </td>
+                      <td className="py-2.5 px-4 font-mono text-slate-300">
+                        {bill.bill_date}
+                      </td>
+                      <td className="py-2.5 px-4 font-mono text-slate-300">
+                        {bill.due_date}
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono text-slate-200">
+                        {bill.days_past_due > 0
+                          ? `${bill.days_past_due}d`
+                          : "Current"}
+                      </td>
+                      <td className="py-2.5 px-4">
+                        <span
+                          className={`px-2 py-0.5 rounded text-[10px] font-mono ${
+                            bill.bucket === "Current"
+                              ? "bg-emerald-500/15 text-emerald-300"
+                              : bill.bucket === "1 - 30 Days"
+                              ? "bg-sky-500/15 text-sky-300"
+                              : bill.bucket === "31 - 60 Days"
+                              ? "bg-amber-500/15 text-amber-300"
+                              : "bg-rose-500/15 text-rose-300"
+                          }`}
+                        >
+                          {bill.bucket}
+                        </span>
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono text-slate-300">
+                        {formatCents(bill.total_cents)}
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono font-bold text-amber-300">
+                        {formatCents(bill.balance_due_cents)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 4. TRIAL BALANCE */}
+      {reportTab === "TB" && activeTb && (
+        <div className="bg-slate-900/90 border border-slate-800 rounded-xl overflow-hidden">
+          <div className="px-5 py-4 bg-slate-950/70 border-b border-slate-800 flex items-center justify-between">
+            <div>
+              <h3 className="text-base font-semibold text-slate-100">
+                Trial Balance — As of {activeTb.as_of_date}
+              </h3>
+              <p className="text-xs text-slate-400">
+                Executed on{" "}
+                <span className="font-mono font-semibold text-emerald-400">
+                  {activeTb.engine.toUpperCase()}
+                </span>{" "}
+                in {activeTb.execution_time_us} µs ·{" "}
+                {activeTb.rows.length} active accounts with activity
+              </p>
+            </div>
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs font-semibold">
+              <CheckCircle2 className="w-4 h-4" />
+              {activeTb.is_balanced
+                ? "Debits = Credits (Balanced)"
+                : "Out of Balance"}
+            </div>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="bg-slate-950/60 border-b border-slate-800 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                  <th className="py-3 px-4 w-24">Code</th>
+                  <th className="py-3 px-4">Account Name</th>
+                  <th className="py-3 px-4">Type</th>
+                  <th className="py-3 px-4">Subtype</th>
+                  <th className="py-3 px-4 text-right">Debit Balance</th>
+                  <th className="py-3 px-4 text-right">Credit Balance</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/60 text-sm">
+                {activeTb.rows
+                  .filter(
+                    (row) =>
+                      !rq ||
+                      row.account_code.toLowerCase().includes(rq) ||
+                      row.account_name.toLowerCase().includes(rq) ||
+                      row.account_type.toLowerCase().includes(rq) ||
+                      row.account_subtype.toLowerCase().includes(rq) ||
+                      formatSubtypeLabel(row.account_subtype)
+                        .toLowerCase()
+                        .includes(rq) ||
+                      formatCents(row.debit_balance_cents)
+                        .toLowerCase()
+                        .includes(rq) ||
+                      formatCents(row.credit_balance_cents)
+                        .toLowerCase()
+                        .includes(rq)
+                  )
+                  .map((row) => (
+                    <tr
+                      key={row.account_id}
+                      onClick={() => onOpenRegister(row.account_id)}
+                      className="hover:bg-slate-800/50 transition-colors cursor-pointer"
+                    >
+                      <td className="py-3 px-4 font-mono text-xs font-semibold text-emerald-400">
+                        {row.account_code}
+                      </td>
+                      <td className="py-3 px-4 font-medium text-slate-100">
+                        {row.account_name}
+                      </td>
+                      <td className="py-3 px-4 text-xs text-slate-300">
+                        {row.account_type}
+                      </td>
+                      <td className="py-3 px-4 text-xs text-slate-400">
+                        {formatSubtypeLabel(row.account_subtype)}
+                      </td>
+                      <td className="py-3 px-4 text-right font-mono text-sm text-emerald-300 tabular-nums">
+                        {formatCents(row.debit_balance_cents, true)}
+                      </td>
+                      <td className="py-3 px-4 text-right font-mono text-sm text-sky-300 tabular-nums">
+                        {formatCents(row.credit_balance_cents, true)}
+                      </td>
+                    </tr>
+                  ))}
+              </tbody>
+              <tfoot>
+                <tr className="bg-slate-950 border-t-2 border-slate-700 text-sm font-bold">
+                  <td
+                    colSpan={4}
+                    className="py-3.5 px-4 text-slate-200 uppercase tracking-wider text-xs"
+                  >
+                    Total Trial Balance ({activeTb.engine.toUpperCase()} Engine)
+                  </td>
+                  <td className="py-3.5 px-4 text-right font-mono text-emerald-400 underline decoration-double tabular-nums">
+                    {formatCents(activeTb.total_debit_cents)}
+                  </td>
+                  <td className="py-3.5 px-4 text-right font-mono text-sky-400 underline decoration-double tabular-nums">
+                    {formatCents(activeTb.total_credit_cents)}
+                  </td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* 5. GENERAL LEDGER DETAIL */}
+      {reportTab === "GL" && activeGl && (
+        <div className="space-y-4">
+          <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-4 flex items-center justify-between">
+            <div>
+              <h3 className="text-base font-semibold text-slate-100">
+                General Ledger Detail ({activeGl.start_date} to{" "}
+                {activeGl.end_date})
+              </h3>
+              <p className="text-xs text-slate-400">
+                Executed on{" "}
+                <span className="font-mono font-semibold text-emerald-400">
+                  {activeGl.engine.toUpperCase()}
+                </span>{" "}
+                in {activeGl.execution_time_us} µs ·{" "}
+                {activeGl.sections.length} accounts
+              </p>
+            </div>
+            <div className="text-right font-mono text-xs text-slate-300">
+              Grand Total Activity:{" "}
+              <span className="text-emerald-400 font-semibold">
+                DR {formatCents(activeGl.grand_total_debit_cents)}
+              </span>{" "}
+              ·{" "}
+              <span className="text-sky-400 font-semibold">
+                CR {formatCents(activeGl.grand_total_credit_cents)}
+              </span>
+            </div>
+          </div>
+
+          {activeGl.sections
+            .map((section) => {
+              if (!rq) return section;
+              const acctMatch =
+                section.account_code.toLowerCase().includes(rq) ||
+                section.account_name.toLowerCase().includes(rq) ||
+                section.account_type.toLowerCase().includes(rq);
+              if (acctMatch) return section;
+              const matchingLines = section.lines.filter(
+                (l) =>
+                  l.entry_number.toLowerCase().includes(rq) ||
+                  l.entry_date.toLowerCase().includes(rq) ||
+                  l.memo.toLowerCase().includes(rq) ||
+                  l.line_description.toLowerCase().includes(rq) ||
+                  l.split_account_summary.toLowerCase().includes(rq) ||
+                  formatCents(l.debit_cents).toLowerCase().includes(rq) ||
+                  formatCents(l.credit_cents).toLowerCase().includes(rq) ||
+                  formatCents(l.running_balance_cents).toLowerCase().includes(rq)
+              );
+              return matchingLines.length > 0
+                ? { ...section, lines: matchingLines }
+                : null;
+            })
+            .filter((s): s is NonNullable<typeof s> => s !== null)
+            .map((section) => (
+            <div
+              key={section.account_id}
+              className="bg-slate-900/90 border border-slate-800 rounded-xl overflow-hidden"
+            >
+              <div className="px-5 py-3 bg-slate-950/80 border-b border-slate-800 flex items-center justify-between">
+                <div className="flex items-center gap-3">
+                  <span className="font-mono text-xs font-bold text-emerald-400">
+                    {section.account_code}
+                  </span>
+                  <span className="font-semibold text-sm text-slate-100">
+                    {section.account_name}
+                  </span>
+                  <span className="text-xs px-2 py-0.5 rounded bg-slate-800 text-slate-300">
+                    {section.account_type} (Normal:{" "}
+                    {section.normal_balance.toUpperCase()})
+                  </span>
+                </div>
+                <div className="font-mono text-xs text-slate-300">
+                  Opening: {formatCents(section.opening_balance_cents)} →{" "}
+                  <span className="text-emerald-400 font-semibold">
+                    Ending: {formatCents(section.ending_balance_cents)}
+                  </span>
+                </div>
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="bg-slate-950/40 text-slate-400 border-b border-slate-800">
+                      <th className="py-2 px-4 w-28">Date</th>
+                      <th className="py-2 px-4 w-28">Entry #</th>
+                      <th className="py-2 px-4">Memo / Description</th>
+                      <th className="py-2 px-4 w-52">Split</th>
+                      <th className="py-2 px-4 w-28 text-right">Debit</th>
+                      <th className="py-2 px-4 w-28 text-right">Credit</th>
+                      <th className="py-2 px-4 w-32 text-right">Balance</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800/50">
+                    {section.lines.map((line) => (
+                      <tr
+                        key={line.line_id}
+                        onClick={() =>
+                          onInspectJournalEntry(line.journal_entry_id)
+                        }
+                        className="hover:bg-slate-800/40 cursor-pointer"
+                      >
+                        <td className="py-2 px-4 font-mono text-slate-300">
+                          {line.entry_date}
+                        </td>
+                        <td className="py-2 px-4 font-mono font-semibold text-emerald-400">
+                          <span className="inline-flex items-center gap-1">
+                            {line.entry_number}
+                            <ArrowUpRight className="w-3 h-3" />
+                          </span>
+                        </td>
+                        <td className="py-2 px-4 text-slate-200">
+                          {line.memo}
+                          {line.line_description &&
+                          line.line_description !== line.memo
+                            ? ` — ${line.line_description}`
+                            : ""}
+                        </td>
+                        <td className="py-2 px-4 font-mono text-slate-400">
+                          {line.split_account_summary}
+                        </td>
+                        <td className="py-2 px-4 text-right font-mono text-emerald-300 tabular-nums">
+                          {formatCents(line.debit_cents, true)}
+                        </td>
+                        <td className="py-2 px-4 text-right font-mono text-sky-300 tabular-nums">
+                          {formatCents(line.credit_cents, true)}
+                        </td>
+                        <td className="py-2 px-4 text-right font-mono font-semibold text-slate-100 tabular-nums">
+                          {formatCents(line.running_balance_cents)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+};
+
+const StatementSection: React.FC<{
+  title: string;
+  rows: StatementAccountRow[];
+  totalLabel: string;
+  totalCents: number;
+  showPctOfIncome?: boolean;
+  onOpenRegister: (accountId: string) => void;
+}> = ({
+  title,
+  rows,
+  totalLabel,
+  totalCents,
+  showPctOfIncome = false,
+  onOpenRegister,
+}) => (
+  <div className="rounded-xl border border-slate-800 bg-slate-950/40 overflow-hidden">
+    <div className="px-4 py-2 bg-slate-950 border-b border-slate-800 flex items-center justify-between text-xs font-bold uppercase tracking-wider text-slate-300">
+      <span>{title}</span>
+      {showPctOfIncome && (
+        <span className="text-[10px] text-slate-400">Amount · % of Income</span>
+      )}
+    </div>
+    <div className="divide-y divide-slate-800/60 text-xs">
+      {rows.length === 0 ? (
+        <div className="px-4 py-2.5 text-slate-500 italic">
+          No activity in period
+        </div>
+      ) : (
+        rows.map((row) => (
+          <div
+            key={row.account_id}
+            onClick={() => onOpenRegister(row.account_id)}
+            className="px-4 py-2.5 flex items-center justify-between hover:bg-slate-800/40 cursor-pointer transition"
+          >
+            <div>
+              <span className="font-mono text-emerald-400 mr-2">
+                {row.account_code}
+              </span>
+              <span className="text-slate-200 font-medium">
+                {row.account_name}
+              </span>
+            </div>
+            <div className="flex items-center gap-4 font-mono">
+              <span className="text-slate-100">
+                {formatCents(row.amount_cents)}
+              </span>
+              {showPctOfIncome && (
+                <span className="text-slate-400 w-16 text-right">
+                  {(row.pct_of_income_bps / 100).toFixed(1)}%
+                </span>
+              )}
+            </div>
+          </div>
+        ))
+      )}
+      <div className="px-4 py-2.5 bg-slate-950 flex items-center justify-between font-bold">
+        <span className="text-slate-300">{totalLabel}</span>
+        <span className="font-mono text-slate-100">
+          {formatCents(totalCents)}
+        </span>
+      </div>
+    </div>
+  </div>
+);

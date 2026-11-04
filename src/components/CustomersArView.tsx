@@ -1,0 +1,1958 @@
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  ArrowUpRight,
+  CheckCircle2,
+  CreditCard,
+  DollarSign,
+  FileText,
+  Landmark,
+  Package,
+  Plus,
+  Search,
+  Trash2,
+  UserPlus,
+  Users,
+  X,
+} from "lucide-react";
+import {
+  AccountWithBalance,
+  AccountingClass,
+  BankDeposit,
+  CatalogItem,
+  Customer,
+  CustomerPayment,
+  Invoice,
+  NewInvoiceLineInput,
+  formatCents,
+  parseDollarsToCents,
+} from "../types/ledger";
+import { ledgerApi } from "../lib/api";
+import { AccountSelect, ThemedSelect } from "./ThemedSelect";
+
+export type ArSubTab = "CENTER" | "INVOICES" | "PAYMENTS" | "DEPOSITS";
+
+interface Props {
+  initialSubTab?: ArSubTab;
+  accounts: AccountWithBalance[];
+  onRefreshLedger: () => Promise<void>;
+  onInspectJournalEntry: (entryId: string) => void;
+  onOpenRegister: (accountId: string) => void;
+}
+
+export const CustomersArView: React.FC<Props> = ({
+  initialSubTab = "CENTER",
+  accounts,
+  onRefreshLedger,
+  onInspectJournalEntry,
+  onOpenRegister,
+}) => {
+  const [subTab, setSubTab] = useState<ArSubTab>(initialSubTab);
+  const [customers, setCustomers] = useState<Customer[]>([]);
+  const [items, setItems] = useState<CatalogItem[]>([]);
+  const [classes, setClasses] = useState<AccountingClass[]>([]);
+  const [invoices, setInvoices] = useState<Invoice[]>([]);
+  const [payments, setPayments] = useState<CustomerPayment[]>([]);
+  const [undepositedPayments, setUndepositedPayments] = useState<
+    CustomerPayment[]
+  >([]);
+  const [deposits, setDeposits] = useState<BankDeposit[]>([]);
+  const [nextInvNum, setNextInvNum] = useState<string>("INV-1001");
+  const [selectedCustomerId, setSelectedCustomerId] = useState<string>("");
+  const [custSearch, setCustSearch] = useState<string>("");
+  const [custTxSearch, setCustTxSearch] = useState<string>("");
+  const [invoiceSearch, setInvoiceSearch] = useState<string>("");
+  const [depositSearch, setDepositSearch] = useState<string>("");
+  const [error, setError] = useState<string | null>(null);
+  const [banner, setBanner] = useState<string | null>(null);
+
+  // Modals for New Customer / Job and New Catalog Item
+  const [showNewCustomerModal, setShowNewCustomerModal] = useState(false);
+  const [newCustName, setNewCustName] = useState("");
+  const [newCustCompany, setNewCustCompany] = useState("");
+  const [newCustParentId, setNewCustParentId] = useState("");
+  const [newCustEmail, setNewCustEmail] = useState("");
+  const [newCustPhone, setNewCustPhone] = useState("");
+  const [newCustAddress, setNewCustAddress] = useState("");
+  const [newCustTerms, setNewCustTerms] = useState("Net 30");
+  const [newCustCreditLimit, setNewCustCreditLimit] = useState("10000.00");
+
+  const [showNewItemModal, setShowNewItemModal] = useState(false);
+  const [newItemName, setNewItemName] = useState("");
+  const [newItemType, setNewItemType] = useState("SERVICE");
+  const [newItemDesc, setNewItemDesc] = useState("");
+  const [newItemPrice, setNewItemPrice] = useState("150.00");
+  const [newItemTaxable, setNewItemTaxable] = useState(false);
+
+  // Create Invoice Form State
+  const [invCustomerId, setInvCustomerId] = useState("");
+  const [invNumber, setInvNumber] = useState("");
+  const [invDate, setInvDate] = useState("2026-11-04");
+  const [invTerms, setInvTerms] = useState("Net 30");
+  const [invDueDate, setInvDueDate] = useState("2026-12-04");
+  const [invMemo, setInvMemo] = useState("");
+  const [invMessage, setInvMessage] = useState(
+    "Thank you for your business! Please remit via ACH or check."
+  );
+  const [invTaxRatePct, setInvTaxRatePct] = useState("0.00");
+  const [invLines, setInvLines] = useState<
+    {
+      itemId: string;
+      itemName: string;
+      description: string;
+      qtyStr: string;
+      rateStr: string;
+      incomeAccountId: string;
+      className: string;
+      isTaxable: boolean;
+    }[]
+  >([
+    {
+      itemId: "",
+      itemName: "",
+      description: "",
+      qtyStr: "1",
+      rateStr: "0.00",
+      incomeAccountId: "",
+      className: "",
+      isTaxable: false,
+    },
+  ]);
+
+  // Receive Payments Form State
+  const [pmtCustomerId, setPmtCustomerId] = useState("");
+  const [pmtDate, setPmtDate] = useState("2026-11-04");
+  const [pmtMethod, setPmtMethod] = useState("CHECK");
+  const [pmtRef, setPmtRef] = useState("");
+  const [pmtDepositToId, setPmtDepositToId] = useState("");
+  const [pmtMemo, setPmtMemo] = useState("");
+  const [pmtAllocations, setPmtAllocations] = useState<Record<string, string>>(
+    {}
+  );
+
+  // Make Deposits Form State
+  const [depDate, setDepDate] = useState("2026-11-04");
+  const [depBankAccountId, setDepBankAccountId] = useState("");
+  const [depMemo, setDepMemo] = useState(
+    "Batch deposit from Undeposited Funds"
+  );
+  const [depSelectedPaymentIds, setDepSelectedPaymentIds] = useState<string[]>(
+    []
+  );
+  const [depFeeStr, setDepFeeStr] = useState("0.00");
+
+  useEffect(() => {
+    setSubTab(initialSubTab);
+  }, [initialSubTab]);
+
+  const loadArData = useCallback(async () => {
+    try {
+      const [custs, itms, cls, invs, pmts, undep, deps, nextNum] =
+        await Promise.all([
+          ledgerApi.listCustomers(),
+          ledgerApi.listItems(),
+          ledgerApi.listClasses(),
+          ledgerApi.listInvoices(),
+          ledgerApi.listCustomerPayments(false),
+          ledgerApi.listCustomerPayments(true),
+          ledgerApi.listBankDeposits(),
+          ledgerApi.nextInvoiceNumber(),
+        ]);
+      setCustomers(custs);
+      setItems(itms);
+      setClasses(cls);
+      setInvoices(invs);
+      setPayments(pmts);
+      setUndepositedPayments(undep);
+      setDeposits(deps);
+      setNextInvNum(nextNum);
+      setInvNumber(nextNum);
+
+      if (custs.length > 0) {
+        setSelectedCustomerId((prev) => prev || custs[0].id);
+        setInvCustomerId((prev) => prev || custs[0].id);
+        setPmtCustomerId((prev) => prev || custs[0].id);
+      }
+
+      setDepSelectedPaymentIds(undep.map((u) => u.id));
+    } catch (e: unknown) {
+      setError(String(e));
+    }
+  }, []);
+
+  useEffect(() => {
+    loadArData();
+  }, [loadArData]);
+
+  // Default account IDs
+  const defaultIncomeAccount = useMemo(
+    () =>
+      accounts.find((a) => a.account.code === "4000") ??
+      accounts.find((a) => a.account.account_type === "Revenue"),
+    [accounts]
+  );
+
+  const undepositedFundsAccount = useMemo(
+    () =>
+      accounts.find((a) => a.account.code === "1200") ??
+      accounts.find((a) =>
+        a.account.name.toLowerCase().includes("undeposited")
+      ),
+    [accounts]
+  );
+
+  const primaryBankAccount = useMemo(
+    () =>
+      accounts.find((a) => a.account.code === "1000") ??
+      accounts.find((a) => a.account.account_subtype === "Bank"),
+    [accounts]
+  );
+
+  useEffect(() => {
+    if (undepositedFundsAccount && !pmtDepositToId) {
+      setPmtDepositToId(undepositedFundsAccount.account.id);
+    }
+    if (primaryBankAccount && !depBankAccountId) {
+      setDepBankAccountId(primaryBankAccount.account.id);
+    }
+  }, [
+    undepositedFundsAccount,
+    primaryBankAccount,
+    pmtDepositToId,
+    depBankAccountId,
+  ]);
+
+  // Compute open balance per customer from open invoices
+  const customerOpenBalances = useMemo(() => {
+    const map: Record<string, number> = {};
+    for (const inv of invoices) {
+      if (inv.status === "Open" || inv.status === "Partial") {
+        map[inv.customer_id] =
+          (map[inv.customer_id] ?? 0) + inv.balance_due_cents;
+      }
+    }
+    return map;
+  }, [invoices]);
+
+  // Auto-update due date when invoice date or terms change
+  const updateTermsAndDueDate = (dateStr: string, termsStr: string) => {
+    setInvDate(dateStr);
+    setInvTerms(termsStr);
+    const days =
+      termsStr === "Due on Receipt"
+        ? 0
+        : termsStr === "Net 15"
+        ? 15
+        : termsStr === "Net 60"
+        ? 60
+        : 30;
+    const parts = dateStr.split("-").map(Number);
+    if (parts.length === 3 && !parts.some(Number.isNaN)) {
+      const dt = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2] + days));
+      setInvDueDate(dt.toISOString().slice(0, 10));
+    }
+  };
+
+  // Auto-populate payment allocations when customer changes in Receive Payments
+  useEffect(() => {
+    const openForCust = invoices.filter(
+      (i) =>
+        i.customer_id === pmtCustomerId &&
+        (i.status === "Open" || i.status === "Partial") &&
+        i.balance_due_cents > 0
+    );
+    const nextAllocs: Record<string, string> = {};
+    for (const inv of openForCust) {
+      nextAllocs[inv.id] = (inv.balance_due_cents / 100).toFixed(2);
+    }
+    setPmtAllocations(nextAllocs);
+  }, [pmtCustomerId, invoices]);
+
+  const handleSaveNewCustomer = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    try {
+      const created = await ledgerApi.createCustomer({
+        name: newCustName,
+        company_name: newCustCompany || newCustName,
+        parent_id: newCustParentId || null,
+        email: newCustEmail,
+        phone: newCustPhone,
+        billing_address: newCustAddress,
+        terms: newCustTerms,
+        credit_limit_cents: parseDollarsToCents(newCustCreditLimit),
+      });
+      setShowNewCustomerModal(false);
+      setNewCustName("");
+      setNewCustCompany("");
+      setNewCustParentId("");
+      setNewCustEmail("");
+      setNewCustPhone("");
+      setNewCustAddress("");
+      await loadArData();
+      setSelectedCustomerId(created.id);
+      setInvCustomerId(created.id);
+      setBanner(`Saved Customer '${created.name}'`);
+    } catch (err: unknown) {
+      setError(String(err));
+    }
+  };
+
+  const handleSaveNewItem = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    try {
+      const created = await ledgerApi.createCatalogItem({
+        name: newItemName,
+        item_type: newItemType,
+        description: newItemDesc,
+        sales_price_cents: parseDollarsToCents(newItemPrice),
+        purchase_cost_cents: 0,
+        income_account_id: defaultIncomeAccount?.account.id ?? null,
+        expense_account_id: null,
+        is_taxable: newItemTaxable,
+      });
+      setShowNewItemModal(false);
+      setNewItemName("");
+      setNewItemDesc("");
+      await loadArData();
+      setBanner(`Saved Item '${created.name}'`);
+    } catch (err: unknown) {
+      setError(String(err));
+    }
+  };
+
+  // Invoice totals preview
+  const invoiceTotals = useMemo(() => {
+    let subtotalCents = 0;
+    let taxableSubtotalCents = 0;
+    for (const l of invLines) {
+      const qtyHundredths = Math.round((Number(l.qtyStr) || 0) * 100);
+      const rateCents = parseDollarsToCents(l.rateStr);
+      const amt = Math.round((qtyHundredths * rateCents) / 100);
+      subtotalCents += amt;
+      if (l.isTaxable) {
+        taxableSubtotalCents += amt;
+      }
+    }
+    const taxRateBps = Math.round((Number(invTaxRatePct) || 0) * 100);
+    const taxCents = Math.round((taxableSubtotalCents * taxRateBps) / 10000);
+    return {
+      subtotalCents,
+      taxRateBps,
+      taxCents,
+      totalCents: subtotalCents + taxCents,
+    };
+  }, [invLines, invTaxRatePct]);
+
+  const handleCreateInvoice = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setBanner(null);
+    try {
+      const formattedLines: NewInvoiceLineInput[] = invLines.map((l) => {
+        const qtyHundredths = Math.max(
+          1,
+          Math.round((Number(l.qtyStr) || 1) * 100)
+        );
+        const unitPriceCents = parseDollarsToCents(l.rateStr);
+        const amountCents = Math.round((qtyHundredths * unitPriceCents) / 100);
+        return {
+          item_id: l.itemId || null,
+          item_name: l.itemName || "Consulting Services",
+          description: l.description,
+          quantity_hundredths: qtyHundredths,
+          unit_price_cents: unitPriceCents,
+          amount_cents: amountCents,
+          income_account_id:
+            l.incomeAccountId || defaultIncomeAccount?.account.id || null,
+          class_name: l.className || null,
+          is_taxable: l.isTaxable,
+        };
+      });
+
+      const created = await ledgerApi.createInvoice({
+        invoice_number: invNumber || null,
+        customer_id: invCustomerId,
+        invoice_date: invDate,
+        due_date: invDueDate,
+        terms: invTerms,
+        ar_account_id: null,
+        memo: invMemo,
+        customer_message: invMessage,
+        tax_rate_bps: invoiceTotals.taxRateBps,
+        post_immediately: true,
+        lines: formattedLines,
+      });
+
+      await loadArData();
+      await onRefreshLedger();
+      setBanner(
+        `Posted Invoice ${created.invoice_number} for ${
+          created.customer_name
+        } (${formatCents(created.total_cents)}) — A/R & Revenue Journal Entry recorded.`
+      );
+      setInvMemo("");
+    } catch (err: unknown) {
+      setError(String(err));
+    }
+  };
+
+  const handleReceivePayment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setBanner(null);
+    try {
+      const allocations = Object.entries(pmtAllocations)
+        .map(([invoice_id, strVal]) => ({
+          invoice_id,
+          amount_cents: parseDollarsToCents(strVal),
+        }))
+        .filter((a) => a.amount_cents > 0);
+
+      const pmt = await ledgerApi.receiveCustomerPayment({
+        customer_id: pmtCustomerId,
+        payment_date: pmtDate,
+        payment_method: pmtMethod,
+        reference_number: pmtRef || "CHK-101",
+        deposit_to_account_id: pmtDepositToId || null,
+        memo: pmtMemo,
+        allocations,
+      });
+
+      await loadArData();
+      await onRefreshLedger();
+      setPmtRef("");
+      setPmtMemo("");
+      setBanner(
+        `Recorded Customer Payment ${pmt.payment_number} (${formatCents(
+          pmt.total_amount_cents
+        )}) into ${pmt.deposit_to_account_name}.`
+      );
+    } catch (err: unknown) {
+      setError(String(err));
+    }
+  };
+
+  const handleMakeDeposit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setBanner(null);
+    try {
+      const dep = await ledgerApi.createBankDeposit({
+        deposit_date: depDate,
+        bank_account_id: depBankAccountId,
+        memo: depMemo,
+        payment_ids: depSelectedPaymentIds,
+        fee_account_id: null,
+        fee_cents: parseDollarsToCents(depFeeStr),
+      });
+      await loadArData();
+      await onRefreshLedger();
+      setDepFeeStr("0.00");
+      setBanner(
+        `Recorded Batch Bank Deposit ${dep.deposit_number}: Net ${formatCents(
+          dep.net_deposit_cents
+        )} deposited into ${dep.bank_account_name}.`
+      );
+    } catch (err: unknown) {
+      setError(String(err));
+    }
+  };
+
+  const filteredCustomers = useMemo(() => {
+    const q = custSearch.trim().toLowerCase();
+    if (!q) return customers;
+    return customers.filter(
+      (c) =>
+        c.name.toLowerCase().includes(q) ||
+        c.company_name.toLowerCase().includes(q) ||
+        c.email.toLowerCase().includes(q) ||
+        c.phone.toLowerCase().includes(q) ||
+        c.billing_address.toLowerCase().includes(q) ||
+        c.terms.toLowerCase().includes(q)
+    );
+  }, [customers, custSearch]);
+
+  const selectedCustomer = customers.find((c) => c.id === selectedCustomerId);
+  const customerInvoices = useMemo(() => {
+    const base = invoices.filter((i) => i.customer_id === selectedCustomerId);
+    const q = custTxSearch.trim().toLowerCase();
+    if (!q) return base;
+    return base.filter(
+      (i) =>
+        i.invoice_number.toLowerCase().includes(q) ||
+        i.invoice_date.toLowerCase().includes(q) ||
+        i.due_date.toLowerCase().includes(q) ||
+        i.memo.toLowerCase().includes(q) ||
+        i.status.toLowerCase().includes(q) ||
+        formatCents(i.total_cents).toLowerCase().includes(q) ||
+        i.lines.some(
+          (l) =>
+            l.item_name.toLowerCase().includes(q) ||
+            l.description.toLowerCase().includes(q)
+        )
+    );
+  }, [invoices, selectedCustomerId, custTxSearch]);
+
+  const customerPayments = useMemo(() => {
+    const base = payments.filter((p) => p.customer_id === selectedCustomerId);
+    const q = custTxSearch.trim().toLowerCase();
+    if (!q) return base;
+    return base.filter(
+      (p) =>
+        p.payment_number.toLowerCase().includes(q) ||
+        p.payment_date.toLowerCase().includes(q) ||
+        p.payment_method.toLowerCase().includes(q) ||
+        p.reference_number.toLowerCase().includes(q) ||
+        p.memo.toLowerCase().includes(q) ||
+        p.deposit_to_account_name.toLowerCase().includes(q) ||
+        formatCents(p.total_amount_cents).toLowerCase().includes(q)
+    );
+  }, [payments, selectedCustomerId, custTxSearch]);
+
+  const filteredAllInvoices = useMemo(() => {
+    const q = invoiceSearch.trim().toLowerCase();
+    if (!q) return invoices;
+    return invoices.filter(
+      (i) =>
+        i.invoice_number.toLowerCase().includes(q) ||
+        i.customer_name.toLowerCase().includes(q) ||
+        i.invoice_date.toLowerCase().includes(q) ||
+        i.due_date.toLowerCase().includes(q) ||
+        i.memo.toLowerCase().includes(q) ||
+        i.status.toLowerCase().includes(q) ||
+        formatCents(i.total_cents).toLowerCase().includes(q) ||
+        i.lines.some(
+          (l) =>
+            l.item_name.toLowerCase().includes(q) ||
+            l.description.toLowerCase().includes(q)
+        )
+    );
+  }, [invoices, invoiceSearch]);
+
+  const filteredDeposits = useMemo(() => {
+    const q = depositSearch.trim().toLowerCase();
+    if (!q) return deposits;
+    return deposits.filter(
+      (d) =>
+        d.deposit_number.toLowerCase().includes(q) ||
+        d.deposit_date.toLowerCase().includes(q) ||
+        d.bank_account_name.toLowerCase().includes(q) ||
+        d.memo.toLowerCase().includes(q) ||
+        formatCents(d.net_deposit_cents).toLowerCase().includes(q)
+    );
+  }, [deposits, depositSearch]);
+  const openInvoicesForPaymentCustomer = invoices.filter(
+    (i) =>
+      i.customer_id === pmtCustomerId &&
+      (i.status === "Open" || i.status === "Partial") &&
+      i.balance_due_cents > 0
+  );
+
+  const totalOpenArCents = invoices
+    .filter((i) => i.status === "Open" || i.status === "Partial")
+    .reduce((s, i) => s + i.balance_due_cents, 0);
+
+  const totalUndepositedCents = undepositedPayments.reduce(
+    (s, p) => s + p.total_amount_cents,
+    0
+  );
+
+  return (
+    <div className="space-y-5">
+      {/* Top Sub-Navigation & KPI Strip */}
+      <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-4 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            onClick={() => setSubTab("CENTER")}
+            className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold transition cursor-pointer ${
+              subTab === "CENTER"
+                ? "bg-emerald-500 text-slate-950"
+                : "bg-slate-800 text-slate-300 hover:bg-slate-700"
+            }`}
+          >
+            <Users className="w-3.5 h-3.5" />
+            Customer Center ({customers.length})
+          </button>
+          <button
+            onClick={() => setSubTab("INVOICES")}
+            className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold transition cursor-pointer ${
+              subTab === "INVOICES"
+                ? "bg-emerald-500 text-slate-950"
+                : "bg-slate-800 text-slate-300 hover:bg-slate-700"
+            }`}
+          >
+            <FileText className="w-3.5 h-3.5" />
+            Create Invoices ({invoices.length})
+          </button>
+          <button
+            onClick={() => setSubTab("PAYMENTS")}
+            className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold transition cursor-pointer ${
+              subTab === "PAYMENTS"
+                ? "bg-emerald-500 text-slate-950"
+                : "bg-slate-800 text-slate-300 hover:bg-slate-700"
+            }`}
+          >
+            <DollarSign className="w-3.5 h-3.5" />
+            Receive Payments ({payments.length})
+          </button>
+          <button
+            onClick={() => setSubTab("DEPOSITS")}
+            className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold transition cursor-pointer ${
+              subTab === "DEPOSITS"
+                ? "bg-emerald-500 text-slate-950"
+                : "bg-slate-800 text-slate-300 hover:bg-slate-700"
+            }`}
+          >
+            <Landmark className="w-3.5 h-3.5" />
+            Make Deposits
+            {undepositedPayments.length > 0 && (
+              <span
+                className={`px-1.5 py-0.5 rounded text-[10px] font-mono ${
+                  subTab === "DEPOSITS"
+                    ? "bg-slate-950/20 text-slate-950"
+                    : "bg-amber-500/20 text-amber-300"
+                }`}
+              >
+                {undepositedPayments.length} Pending
+              </span>
+            )}
+          </button>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-4 text-xs">
+          <div className="px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-800">
+            <span className="text-slate-400 mr-2">Open A/R:</span>
+            <span className="font-mono font-bold text-sky-400">
+              {formatCents(totalOpenArCents)}
+            </span>
+          </div>
+          <div className="px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-800">
+            <span className="text-slate-400 mr-2">Undeposited Funds:</span>
+            <span className="font-mono font-bold text-amber-400">
+              {formatCents(totalUndepositedCents)}
+            </span>
+          </div>
+          <button
+            onClick={() => setShowNewCustomerModal(true)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-medium border border-slate-700 cursor-pointer"
+          >
+            <UserPlus className="w-3.5 h-3.5 text-emerald-400" />
+            + Customer:Job
+          </button>
+          <button
+            onClick={() => setShowNewItemModal(true)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-medium border border-slate-700 cursor-pointer"
+          >
+            <Package className="w-3.5 h-3.5 text-amber-400" />
+            + Service/Item
+          </button>
+        </div>
+      </div>
+
+      {error && (
+        <div className="p-3.5 rounded-xl bg-rose-950/60 border border-rose-500/40 text-xs text-rose-200">
+          {error}
+        </div>
+      )}
+
+      {banner && (
+        <div className="p-3.5 rounded-xl bg-emerald-950/50 border border-emerald-500/40 text-xs text-emerald-200 flex items-center justify-between">
+          <span className="flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+            {banner}
+          </span>
+          <button
+            onClick={() => setBanner(null)}
+            className="text-slate-400 hover:text-white"
+          >
+            ✕
+          </button>
+        </div>
+      )}
+
+      {/* TAB 1: CUSTOMER CENTER */}
+      {subTab === "CENTER" && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          {/* Left 4 Cols: Customer:Job Directory */}
+          <div className="lg:col-span-4 bg-slate-900/90 border border-slate-800 rounded-xl overflow-hidden flex flex-col">
+            <div className="px-4 py-3 bg-slate-950 border-b border-slate-800 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold uppercase tracking-wider text-slate-200">
+                  Customers &amp; Jobs ({filteredCustomers.length})
+                </span>
+                <span className="text-[11px] text-slate-400">Open Balance</span>
+              </div>
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={custSearch}
+                  onChange={(e) => setCustSearch(e.target.value)}
+                  placeholder="Search customer, job, email, address..."
+                  className="w-full pl-8 pr-6 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                />
+                {custSearch && (
+                  <button
+                    type="button"
+                    onClick={() => setCustSearch("")}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            </div>
+            <div className="divide-y divide-slate-800/60 max-h-[540px] overflow-y-auto">
+              {filteredCustomers.map((c) => {
+                const openBal = customerOpenBalances[c.id] ?? 0;
+                const isJob = c.parent_id !== null || c.name.includes(":");
+                return (
+                  <button
+                    key={c.id}
+                    onClick={() => setSelectedCustomerId(c.id)}
+                    className={`w-full px-4 py-3 flex items-center justify-between text-left transition cursor-pointer ${
+                      selectedCustomerId === c.id
+                        ? "bg-emerald-500/15 border-l-2 border-emerald-400"
+                        : "hover:bg-slate-800/50"
+                    }`}
+                  >
+                    <div className={isJob ? "pl-3" : ""}>
+                      <div className="text-xs font-semibold text-slate-100">
+                        {isJob ? `↳ ${c.name}` : c.name}
+                      </div>
+                      <div className="text-[11px] text-slate-400">
+                        {c.company_name} · {c.terms}
+                      </div>
+                    </div>
+                    <div
+                      className={`text-xs font-mono font-semibold ${
+                        openBal > 0 ? "text-amber-400" : "text-slate-400"
+                      }`}
+                    >
+                      {formatCents(openBal)}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Right 8 Cols: Customer Detail & Transactions */}
+          <div className="lg:col-span-8 space-y-4">
+            {selectedCustomer && (
+              <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-5 space-y-4">
+                <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-800 pb-4">
+                  <div>
+                    <div className="flex items-center gap-2.5">
+                      <h2 className="text-base font-bold text-white">
+                        {selectedCustomer.name}
+                      </h2>
+                      <span className="px-2 py-0.5 rounded bg-slate-800 text-[11px] font-mono text-emerald-400">
+                        {selectedCustomer.terms}
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-400 mt-0.5">
+                      {selectedCustomer.company_name} ·{" "}
+                      {selectedCustomer.billing_address || "No billing address"}{" "}
+                      · {selectedCustomer.email || "No email"}
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={() => {
+                        setInvCustomerId(selectedCustomer.id);
+                        setSubTab("INVOICES");
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-slate-950 cursor-pointer"
+                    >
+                      + Create Invoice
+                    </button>
+                    <button
+                      onClick={() => {
+                        setPmtCustomerId(selectedCustomer.id);
+                        setSubTab("PAYMENTS");
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200 border border-slate-700 cursor-pointer"
+                    >
+                      Receive Payment
+                    </button>
+                  </div>
+                </div>
+
+                {/* Customer Transactions Filter */}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-slate-300">
+                    Invoices for {selectedCustomer.name} (
+                    {customerInvoices.length})
+                  </h3>
+                  <div className="relative w-64">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={custTxSearch}
+                      onChange={(e) => setCustTxSearch(e.target.value)}
+                      placeholder="Filter customer invoices & payments..."
+                      className="w-full pl-8 pr-6 py-1 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                    />
+                    {custTxSearch && (
+                      <button
+                        type="button"
+                        onClick={() => setCustTxSearch("")}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300 cursor-pointer"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Customer Invoices Table */}
+                <div>
+                  <div className="overflow-x-auto rounded-lg border border-slate-800">
+                    <table className="w-full text-xs text-left">
+                      <thead className="bg-slate-950 text-slate-400 uppercase text-[10px]">
+                        <tr>
+                          <th className="py-2 px-3">Invoice #</th>
+                          <th className="py-2 px-3">Date</th>
+                          <th className="py-2 px-3">Due Date</th>
+                          <th className="py-2 px-3">Status</th>
+                          <th className="py-2 px-3 text-right">Total</th>
+                          <th className="py-2 px-3 text-right">Balance Due</th>
+                          <th className="py-2 px-3 text-right">Action</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-800/60">
+                        {customerInvoices.length === 0 ? (
+                          <tr>
+                            <td
+                              colSpan={7}
+                              className="py-4 text-center text-slate-500"
+                            >
+                              No invoices recorded for this customer yet.
+                            </td>
+                          </tr>
+                        ) : (
+                          customerInvoices.map((inv) => (
+                            <tr key={inv.id} className="hover:bg-slate-800/40">
+                              <td className="py-2 px-3 font-mono font-bold text-emerald-400">
+                                {inv.invoice_number}
+                              </td>
+                              <td className="py-2 px-3 font-mono text-slate-300">
+                                {inv.invoice_date}
+                              </td>
+                              <td className="py-2 px-3 font-mono text-slate-300">
+                                {inv.due_date}
+                              </td>
+                              <td className="py-2 px-3">
+                                <InvoiceStatusBadge status={inv.status} />
+                              </td>
+                              <td className="py-2 px-3 text-right font-mono text-slate-200">
+                                {formatCents(inv.total_cents)}
+                              </td>
+                              <td className="py-2 px-3 text-right font-mono font-bold text-amber-400">
+                                {formatCents(inv.balance_due_cents)}
+                              </td>
+                              <td className="py-2 px-3 text-right">
+                                {inv.journal_entry_id && (
+                                  <button
+                                    onClick={() =>
+                                      onInspectJournalEntry(
+                                        inv.journal_entry_id!
+                                      )
+                                    }
+                                    className="text-sky-400 hover:underline inline-flex items-center gap-0.5"
+                                  >
+                                    GL
+                                    <ArrowUpRight className="w-3 h-3" />
+                                  </button>
+                                )}
+                              </td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                {/* Customer Payments Table */}
+                <div>
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-slate-300 mb-2">
+                    Payments Received ({customerPayments.length})
+                  </h3>
+                  <div className="overflow-x-auto rounded-lg border border-slate-800">
+                    <table className="w-full text-xs text-left">
+                      <thead className="bg-slate-950 text-slate-400 uppercase text-[10px]">
+                        <tr>
+                          <th className="py-2 px-3">Payment #</th>
+                          <th className="py-2 px-3">Date</th>
+                          <th className="py-2 px-3">Method / Ref</th>
+                          <th className="py-2 px-3">Deposited To</th>
+                          <th className="py-2 px-3 text-right">Amount</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-800/60">
+                        {customerPayments.length === 0 ? (
+                          <tr>
+                            <td
+                              colSpan={5}
+                              className="py-4 text-center text-slate-500"
+                            >
+                              No payments received from this customer yet.
+                            </td>
+                          </tr>
+                        ) : (
+                          customerPayments.map((p) => (
+                            <tr key={p.id} className="hover:bg-slate-800/40">
+                              <td className="py-2 px-3 font-mono font-bold text-emerald-400">
+                                {p.payment_number}
+                              </td>
+                              <td className="py-2 px-3 font-mono text-slate-300">
+                                {p.payment_date}
+                              </td>
+                              <td className="py-2 px-3 text-slate-300">
+                                {p.payment_method} · {p.reference_number}
+                              </td>
+                              <td className="py-2 px-3 text-slate-400">
+                                {p.deposit_to_account_name}
+                              </td>
+                              <td className="py-2 px-3 text-right font-mono font-bold text-emerald-400">
+                                {formatCents(p.total_amount_cents)}
+                              </td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* TAB 2: CREATE INVOICES */}
+      {subTab === "INVOICES" && (
+        <div className="space-y-6">
+          <form
+            onSubmit={handleCreateInvoice}
+            className="bg-slate-900/90 border border-slate-800 rounded-xl p-6 space-y-5"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-4">
+              <div>
+                <h2 className="text-base font-bold text-white">
+                  Create Invoice (QuickBooks Desktop Form)
+                </h2>
+                <p className="text-xs text-slate-400">
+                  Automatically posts Debit to 1100 · Accounts Receivable (A/R)
+                  and Credit to each line&apos;s Revenue account
+                </p>
+              </div>
+              <div className="text-right">
+                <div className="text-[10px] uppercase tracking-wider text-slate-400">
+                  Invoice Total
+                </div>
+                <div className="text-xl font-mono font-bold text-emerald-400">
+                  {formatCents(invoiceTotals.totalCents)}
+                </div>
+              </div>
+            </div>
+
+            {/* Header Fields */}
+            <div className="grid grid-cols-1 md:grid-cols-5 gap-4">
+              <div className="md:col-span-2">
+                <label className="block text-xs text-slate-400 mb-1">
+                  Customer:Job
+                </label>
+                <ThemedSelect
+                  value={invCustomerId}
+                  onChange={(val) => setInvCustomerId(val)}
+                  options={customers.map((c) => ({
+                    value: c.id,
+                    label: c.name,
+                    sublabel: c.terms,
+                  }))}
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">
+                  Invoice #
+                </label>
+                <input
+                  type="text"
+                  value={invNumber}
+                  onChange={(e) => setInvNumber(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs font-mono text-emerald-400"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">
+                  Terms
+                </label>
+                <ThemedSelect
+                  value={invTerms}
+                  onChange={(val) => updateTermsAndDueDate(invDate, val)}
+                  options={[
+                    { value: "Due on Receipt", label: "Due on Receipt" },
+                    { value: "Net 15", label: "Net 15" },
+                    { value: "Net 30", label: "Net 30" },
+                    { value: "Net 60", label: "Net 60" },
+                  ]}
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1">
+                    Invoice Date
+                  </label>
+                  <input
+                    type="date"
+                    value={invDate}
+                    onChange={(e) =>
+                      updateTermsAndDueDate(e.target.value, invTerms)
+                    }
+                    className="w-full px-2.5 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-100"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1">
+                    Due Date
+                  </label>
+                  <input
+                    type="date"
+                    value={invDueDate}
+                    onChange={(e) => setInvDueDate(e.target.value)}
+                    className="w-full px-2.5 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-100"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Line Items Table */}
+            <div className="rounded-xl border border-slate-800 overflow-hidden">
+              <table className="w-full text-xs text-left">
+                <thead className="bg-slate-950 text-slate-400 uppercase text-[10px] border-b border-slate-800">
+                  <tr>
+                    <th className="py-2.5 px-3 w-48">Item / Service</th>
+                    <th className="py-2.5 px-3">Description</th>
+                    <th className="py-2.5 px-3 w-20 text-right">Qty</th>
+                    <th className="py-2.5 px-3 w-28 text-right">Rate ($)</th>
+                    <th className="py-2.5 px-3 w-36">Class</th>
+                    <th className="py-2.5 px-3 w-16 text-center">Tax</th>
+                    <th className="py-2.5 px-3 w-28 text-right">Amount</th>
+                    <th className="py-2.5 px-2 w-10" />
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800/60">
+                  {invLines.map((line, idx) => {
+                    const lineAmt = Math.round(
+                      (Number(line.qtyStr) || 0) *
+                        parseDollarsToCents(line.rateStr)
+                    );
+                    return (
+                      <tr key={idx} className="bg-slate-900/40">
+                        <td className="p-2">
+                          <ThemedSelect
+                            value={line.itemId}
+                            placeholder="Select Item..."
+                            onChange={(val) => {
+                              const found = items.find((i) => i.id === val);
+                              setInvLines((prev) =>
+                                prev.map((row, rIdx) =>
+                                  rIdx === idx
+                                    ? {
+                                        ...row,
+                                        itemId: val,
+                                        itemName: found?.name ?? row.itemName,
+                                        description:
+                                          found?.description ?? row.description,
+                                        rateStr: found
+                                          ? (
+                                              found.sales_price_cents / 100
+                                            ).toFixed(2)
+                                          : row.rateStr,
+                                        isTaxable:
+                                          found?.is_taxable ?? row.isTaxable,
+                                      }
+                                    : row
+                                )
+                              );
+                            }}
+                            options={items.map((it) => ({
+                              value: it.id,
+                              label: it.name,
+                              sublabel: formatCents(it.sales_price_cents),
+                            }))}
+                          />
+                        </td>
+                        <td className="p-2">
+                          <input
+                            type="text"
+                            value={line.description}
+                            onChange={(e) =>
+                              setInvLines((prev) =>
+                                prev.map((row, rIdx) =>
+                                  rIdx === idx
+                                    ? { ...row, description: e.target.value }
+                                    : row
+                                )
+                              )
+                            }
+                            placeholder="Service or product description..."
+                            className="w-full px-2.5 py-1.5 rounded bg-slate-950 border border-slate-800 text-xs text-slate-100"
+                          />
+                        </td>
+                        <td className="p-2">
+                          <input
+                            type="number"
+                            step="0.25"
+                            value={line.qtyStr}
+                            onChange={(e) =>
+                              setInvLines((prev) =>
+                                prev.map((row, rIdx) =>
+                                  rIdx === idx
+                                    ? { ...row, qtyStr: e.target.value }
+                                    : row
+                                )
+                              )
+                            }
+                            className="w-full px-2 py-1.5 rounded bg-slate-950 border border-slate-800 text-xs text-right font-mono text-slate-100"
+                          />
+                        </td>
+                        <td className="p-2">
+                          <input
+                            type="text"
+                            value={line.rateStr}
+                            onChange={(e) =>
+                              setInvLines((prev) =>
+                                prev.map((row, rIdx) =>
+                                  rIdx === idx
+                                    ? { ...row, rateStr: e.target.value }
+                                    : row
+                                )
+                              )
+                            }
+                            className="w-full px-2 py-1.5 rounded bg-slate-950 border border-slate-800 text-xs text-right font-mono text-slate-100"
+                          />
+                        </td>
+                        <td className="p-2">
+                          <ThemedSelect
+                            value={line.className}
+                            placeholder="Class..."
+                            onChange={(val) =>
+                              setInvLines((prev) =>
+                                prev.map((row, rIdx) =>
+                                  rIdx === idx
+                                    ? { ...row, className: val }
+                                    : row
+                                )
+                              )
+                            }
+                            options={[
+                              { value: "", label: "No Class" },
+                              ...classes.map((cl) => ({
+                                value: cl.name,
+                                label: cl.name,
+                              })),
+                            ]}
+                          />
+                        </td>
+                        <td className="p-2 text-center">
+                          <input
+                            type="checkbox"
+                            checked={line.isTaxable}
+                            onChange={(e) =>
+                              setInvLines((prev) =>
+                                prev.map((row, rIdx) =>
+                                  rIdx === idx
+                                    ? { ...row, isTaxable: e.target.checked }
+                                    : row
+                                )
+                              )
+                            }
+                          />
+                        </td>
+                        <td className="p-2 text-right font-mono font-semibold text-slate-200">
+                          {formatCents(lineAmt)}
+                        </td>
+                        <td className="p-2 text-center">
+                          {invLines.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setInvLines((prev) =>
+                                  prev.filter((_, rIdx) => rIdx !== idx)
+                                )
+                              }
+                              className="text-slate-500 hover:text-rose-400"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+              <div className="p-2.5 bg-slate-950 border-t border-slate-800 flex items-center justify-between">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setInvLines((prev) => [
+                      ...prev,
+                      {
+                        itemId: "",
+                        itemName: "",
+                        description: "",
+                        qtyStr: "1",
+                        rateStr: "0.00",
+                        incomeAccountId: "",
+                        className: "",
+                        isTaxable: false,
+                      },
+                    ])
+                  }
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-emerald-400 cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Add Invoice Line
+                </button>
+
+                <div className="flex items-center gap-6 text-xs">
+                  <div className="flex items-center gap-2">
+                    <span className="text-slate-400">Tax Rate (%):</span>
+                    <input
+                      type="text"
+                      value={invTaxRatePct}
+                      onChange={(e) => setInvTaxRatePct(e.target.value)}
+                      className="w-16 px-2 py-1 rounded bg-slate-900 border border-slate-800 text-right font-mono text-xs text-slate-200"
+                    />
+                  </div>
+                  <div className="font-mono text-slate-300">
+                    Subtotal: {formatCents(invoiceTotals.subtotalCents)}
+                  </div>
+                  <div className="font-mono text-slate-300">
+                    Tax: {formatCents(invoiceTotals.taxCents)}
+                  </div>
+                  <div className="font-mono font-bold text-emerald-400 text-sm">
+                    Total: {formatCents(invoiceTotals.totalCents)}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <input
+                type="text"
+                value={invMemo}
+                onChange={(e) => setInvMemo(e.target.value)}
+                placeholder="Internal Invoice Memo / Project Reference..."
+                className="flex-1 px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-200"
+              />
+              <button
+                type="submit"
+                className="px-5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-xs font-bold text-slate-950 shadow cursor-pointer"
+              >
+                Save &amp; Post Invoice ({nextInvNum})
+              </button>
+            </div>
+          </form>
+
+          {/* Invoice Register Table */}
+          <div className="bg-slate-900/90 border border-slate-800 rounded-xl overflow-hidden">
+            <div className="px-5 py-3.5 bg-slate-950 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3">
+              <span className="text-xs font-bold uppercase tracking-wider text-slate-200">
+                All Customer Invoices ({filteredAllInvoices.length})
+              </span>
+              <div className="relative w-72">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={invoiceSearch}
+                  onChange={(e) => setInvoiceSearch(e.target.value)}
+                  placeholder="Search invoice #, customer, memo, item..."
+                  className="w-full pl-8 pr-6 py-1 rounded-lg bg-slate-900 border border-slate-800 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                />
+                {invoiceSearch && (
+                  <button
+                    type="button"
+                    onClick={() => setInvoiceSearch("")}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300 cursor-pointer"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs text-left">
+                <thead className="bg-slate-950/60 text-slate-400 uppercase text-[10px] border-b border-slate-800">
+                  <tr>
+                    <th className="py-2.5 px-4">Invoice #</th>
+                    <th className="py-2.5 px-4">Customer:Job</th>
+                    <th className="py-2.5 px-4">Date</th>
+                    <th className="py-2.5 px-4">Due Date</th>
+                    <th className="py-2.5 px-4">Status</th>
+                    <th className="py-2.5 px-4 text-right">Total</th>
+                    <th className="py-2.5 px-4 text-right">Paid</th>
+                    <th className="py-2.5 px-4 text-right">Balance Due</th>
+                    <th className="py-2.5 px-4 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800/60">
+                  {filteredAllInvoices.map((inv) => (
+                    <tr key={inv.id} className="hover:bg-slate-800/40">
+                      <td className="py-2.5 px-4 font-mono font-bold text-emerald-400">
+                        {inv.invoice_number}
+                      </td>
+                      <td className="py-2.5 px-4 font-medium text-white">
+                        {inv.customer_name}
+                      </td>
+                      <td className="py-2.5 px-4 font-mono text-slate-300">
+                        {inv.invoice_date}
+                      </td>
+                      <td className="py-2.5 px-4 font-mono text-slate-300">
+                        {inv.due_date}
+                      </td>
+                      <td className="py-2.5 px-4">
+                        <InvoiceStatusBadge status={inv.status} />
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono text-slate-200">
+                        {formatCents(inv.total_cents)}
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono text-emerald-400">
+                        {formatCents(inv.amount_paid_cents)}
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono font-bold text-amber-400">
+                        {formatCents(inv.balance_due_cents)}
+                      </td>
+                      <td className="py-2.5 px-4 text-right space-x-2">
+                        {inv.balance_due_cents > 0 && (
+                          <button
+                            onClick={() => {
+                              setPmtCustomerId(inv.customer_id);
+                              setSubTab("PAYMENTS");
+                            }}
+                            className="px-2 py-1 rounded bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25 text-[11px] font-semibold"
+                          >
+                            Receive Pmt
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 3: RECEIVE PAYMENTS */}
+      {subTab === "PAYMENTS" && (
+        <div className="space-y-6">
+          <form
+            onSubmit={handleReceivePayment}
+            className="bg-slate-900/90 border border-slate-800 rounded-xl p-6 space-y-5"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-4">
+              <div>
+                <h2 className="text-base font-bold text-white">
+                  Receive Customer Payment (QuickBooks Workflow)
+                </h2>
+                <p className="text-xs text-slate-400">
+                  Defaults to depositing into 1200 · Undeposited Funds so
+                  multiple checks can be grouped in Make Deposits
+                </p>
+              </div>
+              <CreditCard className="w-6 h-6 text-emerald-400" />
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-5 gap-4">
+              <div className="md:col-span-2">
+                <label className="block text-xs text-slate-400 mb-1">
+                  Received From (Customer:Job)
+                </label>
+                <ThemedSelect
+                  value={pmtCustomerId}
+                  onChange={(val) => setPmtCustomerId(val)}
+                  options={customers.map((c) => ({
+                    value: c.id,
+                    label: c.name,
+                    sublabel: `Open: ${formatCents(
+                      customerOpenBalances[c.id] ?? 0
+                    )}`,
+                  }))}
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">
+                  Payment Date
+                </label>
+                <input
+                  type="date"
+                  value={pmtDate}
+                  onChange={(e) => setPmtDate(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-100"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">
+                  Payment Method
+                </label>
+                <ThemedSelect
+                  value={pmtMethod}
+                  onChange={(val) => setPmtMethod(val)}
+                  options={[
+                    { value: "CHECK", label: "Check" },
+                    { value: "ACH", label: "ACH / EFT" },
+                    { value: "WIRE", label: "Wire Transfer" },
+                    { value: "CREDIT_CARD", label: "Credit Card" },
+                    { value: "CASH", label: "Cash" },
+                  ]}
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">
+                  Check / Ref #
+                </label>
+                <input
+                  type="text"
+                  value={pmtRef}
+                  onChange={(e) => setPmtRef(e.target.value)}
+                  placeholder="e.g. CHK-4098"
+                  className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs font-mono text-slate-100"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">
+                  Deposit To Account (1200 · Undeposited Funds or Bank)
+                </label>
+                <AccountSelect
+                  value={pmtDepositToId}
+                  onChange={(val) => setPmtDepositToId(val)}
+                  accounts={accounts.filter(
+                    (a) =>
+                      a.account.account_subtype === "Bank" ||
+                      a.account.code === "1200" ||
+                      a.account.name.toLowerCase().includes("undeposited")
+                  )}
+                />
+              </div>
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">
+                  Payment Memo
+                </label>
+                <input
+                  type="text"
+                  value={pmtMemo}
+                  onChange={(e) => setPmtMemo(e.target.value)}
+                  placeholder="Optional payment memo..."
+                  className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-100"
+                />
+              </div>
+            </div>
+
+            {/* Open Invoices Table for Allocation */}
+            <div className="rounded-xl border border-slate-800 overflow-hidden">
+              <div className="px-4 py-2.5 bg-slate-950 border-b border-slate-800 text-xs font-bold uppercase tracking-wider text-slate-300">
+                Open Invoices for Selected Customer (
+                {openInvoicesForPaymentCustomer.length})
+              </div>
+              <table className="w-full text-xs text-left">
+                <thead className="bg-slate-950/50 text-slate-400 uppercase text-[10px] border-b border-slate-800">
+                  <tr>
+                    <th className="py-2 px-4">Invoice #</th>
+                    <th className="py-2 px-4">Invoice Date</th>
+                    <th className="py-2 px-4">Due Date</th>
+                    <th className="py-2 px-4 text-right">Original Amount</th>
+                    <th className="py-2 px-4 text-right">Open Balance</th>
+                    <th className="py-2 px-4 w-40 text-right">
+                      Payment Applied ($)
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800/60">
+                  {openInvoicesForPaymentCustomer.length === 0 ? (
+                    <tr>
+                      <td
+                        colSpan={6}
+                        className="py-5 text-center text-slate-500"
+                      >
+                        This customer has no unpaid open invoices.
+                      </td>
+                    </tr>
+                  ) : (
+                    openInvoicesForPaymentCustomer.map((inv) => (
+                      <tr key={inv.id} className="hover:bg-slate-800/30">
+                        <td className="py-2 px-4 font-mono font-bold text-emerald-400">
+                          {inv.invoice_number}
+                        </td>
+                        <td className="py-2 px-4 font-mono text-slate-300">
+                          {inv.invoice_date}
+                        </td>
+                        <td className="py-2 px-4 font-mono text-slate-300">
+                          {inv.due_date}
+                        </td>
+                        <td className="py-2 px-4 text-right font-mono text-slate-300">
+                          {formatCents(inv.total_cents)}
+                        </td>
+                        <td className="py-2 px-4 text-right font-mono font-bold text-amber-400">
+                          {formatCents(inv.balance_due_cents)}
+                        </td>
+                        <td className="py-2 px-4">
+                          <input
+                            type="text"
+                            value={pmtAllocations[inv.id] ?? "0.00"}
+                            onChange={(e) =>
+                              setPmtAllocations((prev) => ({
+                                ...prev,
+                                [inv.id]: e.target.value,
+                              }))
+                            }
+                            className="w-full px-2.5 py-1 rounded bg-slate-950 border border-slate-700 text-right font-mono text-xs text-emerald-400"
+                          />
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="flex justify-end">
+              <button
+                type="submit"
+                disabled={openInvoicesForPaymentCustomer.length === 0}
+                className="px-5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-xs font-bold text-slate-950 shadow cursor-pointer"
+              >
+                Save &amp; Apply Customer Payment
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* TAB 4: MAKE DEPOSITS (UNDEPOSITED FUNDS BATCHING) */}
+      {subTab === "DEPOSITS" && (
+        <div className="space-y-6">
+          <form
+            onSubmit={handleMakeDeposit}
+            className="bg-slate-900/90 border border-slate-800 rounded-xl p-6 space-y-5"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-4">
+              <div>
+                <h2 className="text-base font-bold text-white">
+                  Make Deposits — Payments to Deposit (1200 · Undeposited Funds)
+                </h2>
+                <p className="text-xs text-slate-400">
+                  Group customer checks and payments sitting in Undeposited
+                  Funds into a single combined bank deposit slip
+                </p>
+              </div>
+              {undepositedFundsAccount && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onOpenRegister(undepositedFundsAccount.account.id)
+                  }
+                  className="text-xs font-mono text-emerald-400 hover:underline"
+                >
+                  Open 1200 · Undeposited Funds Register →
+                </button>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+              <div className="md:col-span-2">
+                <label className="block text-xs text-slate-400 mb-1">
+                  Deposit To Bank Account
+                </label>
+                <AccountSelect
+                  value={depBankAccountId}
+                  onChange={(val) => setDepBankAccountId(val)}
+                  accounts={accounts.filter(
+                    (a) => a.account.account_subtype === "Bank"
+                  )}
+                />
+              </div>
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">
+                  Deposit Date
+                </label>
+                <input
+                  type="date"
+                  value={depDate}
+                  onChange={(e) => setDepDate(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-100"
+                />
+              </div>
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">
+                  Bank / Merchant Fee ($)
+                </label>
+                <input
+                  type="text"
+                  value={depFeeStr}
+                  onChange={(e) => setDepFeeStr(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs font-mono text-right text-slate-100"
+                />
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-slate-800 overflow-hidden">
+              <div className="px-4 py-2.5 bg-slate-950 border-b border-slate-800 text-xs font-bold uppercase tracking-wider text-slate-300">
+                Payments Currently Sitting in 1200 · Undeposited Funds (
+                {undepositedPayments.length})
+              </div>
+              <table className="w-full text-xs text-left">
+                <thead className="bg-slate-950/50 text-slate-400 uppercase text-[10px] border-b border-slate-800">
+                  <tr>
+                    <th className="py-2 px-4 w-10">✓</th>
+                    <th className="py-2 px-4">Payment #</th>
+                    <th className="py-2 px-4">Date</th>
+                    <th className="py-2 px-4">Customer</th>
+                    <th className="py-2 px-4">Method / Ref</th>
+                    <th className="py-2 px-4 text-right">Amount</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800/60">
+                  {undepositedPayments.length === 0 ? (
+                    <tr>
+                      <td
+                        colSpan={6}
+                        className="py-5 text-center text-slate-500"
+                      >
+                        All customer payments have been deposited!
+                      </td>
+                    </tr>
+                  ) : (
+                    undepositedPayments.map((p) => {
+                      const checked = depSelectedPaymentIds.includes(p.id);
+                      return (
+                        <tr key={p.id} className="hover:bg-slate-800/30">
+                          <td className="py-2 px-4">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={(e) =>
+                                setDepSelectedPaymentIds((prev) =>
+                                  e.target.checked
+                                    ? [...prev, p.id]
+                                    : prev.filter((id) => id !== p.id)
+                                )
+                              }
+                            />
+                          </td>
+                          <td className="py-2 px-4 font-mono font-bold text-emerald-400">
+                            {p.payment_number}
+                          </td>
+                          <td className="py-2 px-4 font-mono text-slate-300">
+                            {p.payment_date}
+                          </td>
+                          <td className="py-2 px-4 font-medium text-white">
+                            {p.customer_name}
+                          </td>
+                          <td className="py-2 px-4 text-slate-300">
+                            {p.payment_method} · {p.reference_number}
+                          </td>
+                          <td className="py-2 px-4 text-right font-mono font-bold text-amber-400">
+                            {formatCents(p.total_amount_cents)}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="flex justify-end">
+              <button
+                type="submit"
+                disabled={depSelectedPaymentIds.length === 0}
+                className="px-5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-xs font-bold text-slate-950 shadow cursor-pointer"
+              >
+                Record Batch Bank Deposit ({depSelectedPaymentIds.length}{" "}
+                Payments)
+              </button>
+            </div>
+          </form>
+
+          {/* Historical Bank Deposits */}
+          <div className="bg-slate-900/90 border border-slate-800 rounded-xl overflow-hidden">
+            <div className="px-5 py-3 bg-slate-950 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3">
+              <span className="text-xs font-bold uppercase tracking-wider text-slate-300">
+                Recorded Bank Deposits ({filteredDeposits.length})
+              </span>
+              <div className="relative w-72">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={depositSearch}
+                  onChange={(e) => setDepositSearch(e.target.value)}
+                  placeholder="Search deposit #, bank account, memo..."
+                  className="w-full pl-8 pr-6 py-1 rounded-lg bg-slate-900 border border-slate-800 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                />
+                {depositSearch && (
+                  <button
+                    type="button"
+                    onClick={() => setDepositSearch("")}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300 cursor-pointer"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
+            </div>
+            <table className="w-full text-xs text-left">
+              <thead className="bg-slate-950/60 text-slate-400 uppercase text-[10px] border-b border-slate-800">
+                <tr>
+                  <th className="py-2 px-4">Deposit #</th>
+                  <th className="py-2 px-4">Date</th>
+                  <th className="py-2 px-4">Bank Account</th>
+                  <th className="py-2 px-4">Memo</th>
+                  <th className="py-2 px-4 text-right">Gross</th>
+                  <th className="py-2 px-4 text-right">Fee</th>
+                  <th className="py-2 px-4 text-right">Net Deposited</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/60">
+                {filteredDeposits.map((d) => (
+                  <tr key={d.id} className="hover:bg-slate-800/40">
+                    <td className="py-2 px-4 font-mono font-bold text-emerald-400">
+                      {d.deposit_number}
+                    </td>
+                    <td className="py-2 px-4 font-mono text-slate-300">
+                      {d.deposit_date}
+                    </td>
+                    <td className="py-2 px-4 text-slate-200">
+                      {d.bank_account_name}
+                    </td>
+                    <td className="py-2 px-4 text-slate-400">{d.memo}</td>
+                    <td className="py-2 px-4 text-right font-mono text-slate-300">
+                      {formatCents(d.gross_deposit_cents)}
+                    </td>
+                    <td className="py-2 px-4 text-right font-mono text-rose-400">
+                      {formatCents(d.fee_cents, true)}
+                    </td>
+                    <td className="py-2 px-4 text-right font-mono font-bold text-emerald-400">
+                      {formatCents(d.net_deposit_cents)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: NEW CUSTOMER / JOB */}
+      {showNewCustomerModal && (
+        <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
+          <form
+            onSubmit={handleSaveNewCustomer}
+            className="w-full max-w-md bg-slate-900 border border-slate-700 rounded-2xl p-6 space-y-4"
+          >
+            <h3 className="text-sm font-bold text-white">
+              Add Customer or Sub-Job (Customer:Job)
+            </h3>
+            <div>
+              <label className="block text-xs text-slate-400 mb-1">
+                Customer or Job Name
+              </label>
+              <input
+                type="text"
+                required
+                value={newCustName}
+                onChange={(e) => setNewCustName(e.target.value)}
+                placeholder="e.g. Stark Industries or Phase 2 Rollout"
+                className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs text-white"
+              />
+            </div>
+            <div>
+              <label className="block text-xs text-slate-400 mb-1">
+                Parent Customer (Optional — makes this a Sub-Job)
+              </label>
+              <ThemedSelect
+                value={newCustParentId}
+                onChange={(val) => setNewCustParentId(val)}
+                options={[
+                  { value: "", label: "Top-Level Customer (No Parent)" },
+                  ...customers
+                    .filter((c) => !c.parent_id)
+                    .map((c) => ({ value: c.id, label: c.name })),
+                ]}
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">
+                  Payment Terms
+                </label>
+                <ThemedSelect
+                  value={newCustTerms}
+                  onChange={(val) => setNewCustTerms(val)}
+                  options={[
+                    { value: "Due on Receipt", label: "Due on Receipt" },
+                    { value: "Net 15", label: "Net 15" },
+                    { value: "Net 30", label: "Net 30" },
+                    { value: "Net 60", label: "Net 60" },
+                  ]}
+                />
+              </div>
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">
+                  Credit Limit ($)
+                </label>
+                <input
+                  type="text"
+                  value={newCustCreditLimit}
+                  onChange={(e) => setNewCustCreditLimit(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs font-mono text-white"
+                />
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setShowNewCustomerModal(false)}
+                className="px-3 py-1.5 rounded-lg bg-slate-800 text-xs text-slate-300"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-1.5 rounded-lg bg-emerald-500 text-xs font-bold text-slate-950"
+              >
+                Save Customer
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* MODAL: NEW ITEM / SERVICE */}
+      {showNewItemModal && (
+        <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
+          <form
+            onSubmit={handleSaveNewItem}
+            className="w-full max-w-md bg-slate-900 border border-slate-700 rounded-2xl p-6 space-y-4"
+          >
+            <h3 className="text-sm font-bold text-white">
+              Add Item / Service to Catalog
+            </h3>
+            <div>
+              <label className="block text-xs text-slate-400 mb-1">
+                Item Name
+              </label>
+              <input
+                type="text"
+                required
+                value={newItemName}
+                onChange={(e) => setNewItemName(e.target.value)}
+                placeholder="e.g. Cloud Security Audit"
+                className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs text-white"
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">
+                  Item Type
+                </label>
+                <ThemedSelect
+                  value={newItemType}
+                  onChange={(val) => setNewItemType(val)}
+                  options={[
+                    { value: "SERVICE", label: "Service" },
+                    { value: "NON_INVENTORY", label: "Non-Inventory Part" },
+                    { value: "INVENTORY", label: "Inventory Part" },
+                    { value: "OTHER_CHARGE", label: "Other Charge" },
+                  ]}
+                />
+              </div>
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">
+                  Default Rate / Price ($)
+                </label>
+                <input
+                  type="text"
+                  value={newItemPrice}
+                  onChange={(e) => setNewItemPrice(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs font-mono text-white"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="block text-xs text-slate-400 mb-1">
+                Default Invoice Description
+              </label>
+              <input
+                type="text"
+                value={newItemDesc}
+                onChange={(e) => setNewItemDesc(e.target.value)}
+                className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs text-white"
+              />
+            </div>
+            <label className="flex items-center gap-2 text-xs text-slate-300">
+              <input
+                type="checkbox"
+                checked={newItemTaxable}
+                onChange={(e) => setNewItemTaxable(e.target.checked)}
+              />
+              Subject to Sales Tax by default
+            </label>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setShowNewItemModal(false)}
+                className="px-3 py-1.5 rounded-lg bg-slate-800 text-xs text-slate-300"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-1.5 rounded-lg bg-emerald-500 text-xs font-bold text-slate-950"
+              >
+                Save Item
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+};
+
+const InvoiceStatusBadge: React.FC<{ status: Invoice["status"] }> = ({
+  status,
+}) => {
+  const styles =
+    status === "Paid"
+      ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
+      : status === "Partial"
+      ? "bg-sky-500/15 text-sky-300 border-sky-500/30"
+      : status === "Open"
+      ? "bg-amber-500/15 text-amber-300 border-amber-500/30"
+      : "bg-slate-800 text-slate-400 border-slate-700";
+  return (
+    <span
+      className={`px-2 py-0.5 rounded border text-[10px] font-mono uppercase ${styles}`}
+    >
+      {status}
+    </span>
+  );
+};
