@@ -20,7 +20,20 @@ jobs:
       run: |
         sudo apt-get update
         sudo apt-get install -y pkg-config libglib2.0-dev libgtk-3-dev libwebkit2gtk-4.1-dev
-    - name: Build
+    - 
+      name: Setup Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: 20 # or your preferred version
+        cache: 'npm'
+
+    # 3. Install frontend dependencies and build the frontend (creates the ../dist folder)
+    - name: Build Frontend
+      run: |
+        npm ci
+        npm run build  # or whatever your build script is (e.g., vite build)
+    - 
+      name: Build
       run: cargo build --verbose
     - name: Run tests
       run: cargo test --verbose
