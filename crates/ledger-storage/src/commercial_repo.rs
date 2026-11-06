@@ -17,7 +17,7 @@ use std::time::Instant;
 use uuid::Uuid;
 
 impl LedgerStorage {
-    fn next_doc_number(&self, table: &str, column: &str, prefix: &str) -> LedgerResult<String> {
+    pub(crate) fn next_doc_number(&self, table: &str, column: &str, prefix: &str) -> LedgerResult<String> {
         let count_sql = format!("SELECT COUNT(*) FROM {}", table);
         let count: i64 = self
             .sqlite

@@ -2,6 +2,7 @@ pub mod ap_repo;
 pub mod ar_repo;
 pub mod banking_repo;
 pub mod commercial_repo;
+pub mod enterprise_repo;
 pub mod entities_repo;
 pub mod operations_repo;
 pub mod qbb_crypto;

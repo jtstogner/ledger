@@ -7,12 +7,18 @@ import {
   AccountingClass,
   ApAgingReport,
   ArAgingReport,
+  AssemblyBuildRecord,
+  AssessFinanceChargeInput,
   AuditLogEntry,
   BalanceSheetReport,
   BankDeposit,
   BankFeedItem,
   BankFeedRule,
   BankReconciliationRecord,
+  BomComponent,
+  BudgetAccountTarget,
+  BudgetVsActualReport,
+  BuildAssemblyInput,
   CashFlowReport,
   CatalogItem,
   CompanyFileEntry,
@@ -20,12 +26,17 @@ import {
   CompanyStatusResponse,
   ConvertTimeToInvoiceInput,
   CreditMemo,
+  CurrencyExchangeRate,
   Customer,
   CustomerPayment,
+  CustomerStatementReport,
   DirectDisbursement,
+  Employee,
   Estimate,
   ExecuteYearEndCloseInput,
   FinishReconciliationInput,
+  FixedAsset,
+  FulfillSalesOrderInput,
   FundsTransferRecord,
   GeneralLedgerReport,
   GlobalFindResultRow,
@@ -45,13 +56,16 @@ import {
   NewCustomerInput,
   NewCustomerPaymentInput,
   NewDirectDisbursementInput,
+  NewEmployeeInput,
   NewEstimateInput,
+  NewFixedAssetInput,
   NewFundsTransferInput,
   NewInventoryAdjustmentInput,
   NewInvoiceInput,
   NewJournalEntryInput,
   NewMemorizedTransactionInput,
   NewPurchaseOrderInput,
+  NewSalesOrderInput,
   NewSalesReceiptInput,
   NewSalesTaxCodeInput,
   NewTimeActivityInput,
@@ -59,22 +73,35 @@ import {
   NewVendorBillPaymentInput,
   NewVendorCreditInput,
   NewVendorInput,
+  PayPayrollLiabilitiesInput,
   PaySalesTaxInput,
+  PaycheckRecord,
+  PayrollSummaryReport,
+  PriceLevel,
   ProfitAndLossByClassReport,
   ProfitAndLossReport,
+  ProgressInvoiceEstimateInput,
   PurchaseOrder,
   QbImportCommitResult,
   QbImportPreview,
+  ReceivePurchaseOrderPartialInput,
   ReconciliationWorkspace,
+  RecordDepreciationInput,
   ReportEngine,
+  RunPayrollInput,
+  SalesOrder,
   SalesReceipt,
   SalesTaxCode,
   SalesTaxLiabilityReport,
   SalesTaxRemittanceRecord,
   SampleQbFileResponse,
+  SaveItemBomInput,
   TimeActivityEntry,
   TrialBalanceReport,
   UpdateAccountInput,
+  UpsertBudgetTargetInput,
+  UpsertCurrencyRateInput,
+  UpsertPriceLevelInput,
   Vendor,
   Vendor1099Report,
   VendorBill,
@@ -669,5 +696,152 @@ export const ledgerApi = {
 
   getOsTheme(): Promise<"light" | "dark"> {
     return invoke("get_os_theme");
+  },
+
+  // Phases 12–16: Employees/Payroll, Budgets, Sales Orders, BOM, Statements & Fixed Assets
+  listEmployees(): Promise<Employee[]> {
+    return invoke("list_employees");
+  },
+
+  upsertEmployee(input: NewEmployeeInput): Promise<Employee> {
+    return invoke("upsert_employee", { input });
+  },
+
+  runEmployeePayroll(input: RunPayrollInput): Promise<PaycheckRecord> {
+    return invoke("run_employee_payroll", { input });
+  },
+
+  payPayrollLiabilities(
+    input: PayPayrollLiabilitiesInput
+  ): Promise<JournalEntry> {
+    return invoke("pay_payroll_liabilities", { input });
+  },
+
+  getPayrollSummaryReport(
+    startDate: string,
+    endDate: string
+  ): Promise<PayrollSummaryReport> {
+    return invoke("get_payroll_summary_report", { startDate, endDate });
+  },
+
+  listBudgetTargets(fiscalYear: number): Promise<BudgetAccountTarget[]> {
+    return invoke("list_budget_targets", { fiscalYear });
+  },
+
+  upsertBudgetTarget(
+    input: UpsertBudgetTargetInput
+  ): Promise<BudgetAccountTarget> {
+    return invoke("upsert_budget_target", { input });
+  },
+
+  autofillBudgetFromActuals(
+    fiscalYear: number,
+    growthBps: number
+  ): Promise<BudgetAccountTarget[]> {
+    return invoke("autofill_budget_from_actuals", { fiscalYear, growthBps });
+  },
+
+  getBudgetVsActualReport(
+    fiscalYear: number,
+    startDate: string,
+    endDate: string,
+    engine: ReportEngine
+  ): Promise<BudgetVsActualReport> {
+    return invoke("get_budget_vs_actual_report", {
+      fiscalYear,
+      startDate,
+      endDate,
+      engine,
+    });
+  },
+
+  listSalesOrders(): Promise<SalesOrder[]> {
+    return invoke("list_sales_orders");
+  },
+
+  createSalesOrder(input: NewSalesOrderInput): Promise<SalesOrder> {
+    return invoke("create_sales_order", { input });
+  },
+
+  fulfillSalesOrderToInvoice(input: FulfillSalesOrderInput): Promise<Invoice> {
+    return invoke("fulfill_sales_order_to_invoice", { input });
+  },
+
+  getItemBom(assemblyItemId: string): Promise<BomComponent[]> {
+    return invoke("get_item_bom", { assemblyItemId });
+  },
+
+  saveItemBom(input: SaveItemBomInput): Promise<BomComponent[]> {
+    return invoke("save_item_bom", { input });
+  },
+
+  listAssemblyBuilds(): Promise<AssemblyBuildRecord[]> {
+    return invoke("list_assembly_builds");
+  },
+
+  buildInventoryAssembly(
+    input: BuildAssemblyInput
+  ): Promise<AssemblyBuildRecord> {
+    return invoke("build_inventory_assembly", { input });
+  },
+
+  receivePurchaseOrderPartial(
+    input: ReceivePurchaseOrderPartialInput
+  ): Promise<VendorBill> {
+    return invoke("receive_purchase_order_partial", { input });
+  },
+
+  getCustomerStatement(
+    customerId: string,
+    startDate: string,
+    endDate: string
+  ): Promise<CustomerStatementReport> {
+    return invoke("get_customer_statement", {
+      customerId,
+      startDate,
+      endDate,
+    });
+  },
+
+  assessFinanceCharges(input: AssessFinanceChargeInput): Promise<Invoice[]> {
+    return invoke("assess_finance_charges", { input });
+  },
+
+  convertEstimateProgressToInvoice(
+    input: ProgressInvoiceEstimateInput
+  ): Promise<Invoice> {
+    return invoke("convert_estimate_progress_to_invoice", { input });
+  },
+
+  listPriceLevels(): Promise<PriceLevel[]> {
+    return invoke("list_price_levels");
+  },
+
+  upsertPriceLevel(input: UpsertPriceLevelInput): Promise<PriceLevel> {
+    return invoke("upsert_price_level", { input });
+  },
+
+  listFixedAssets(): Promise<FixedAsset[]> {
+    return invoke("list_fixed_assets");
+  },
+
+  upsertFixedAsset(input: NewFixedAssetInput): Promise<FixedAsset> {
+    return invoke("upsert_fixed_asset", { input });
+  },
+
+  recordFixedAssetDepreciation(
+    input: RecordDepreciationInput
+  ): Promise<FixedAsset> {
+    return invoke("record_fixed_asset_depreciation", { input });
+  },
+
+  listCurrencyRates(): Promise<CurrencyExchangeRate[]> {
+    return invoke("list_currency_rates");
+  },
+
+  upsertCurrencyRate(
+    input: UpsertCurrencyRateInput
+  ): Promise<CurrencyExchangeRate> {
+    return invoke("upsert_currency_rate", { input });
   },
 };

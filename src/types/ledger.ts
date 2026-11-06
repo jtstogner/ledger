@@ -1538,11 +1538,25 @@ export interface PurchaseOrderLine {
   item_name: string | null;
   description: string;
   quantity: number;
+  quantity_received?: number;
   unit_cost_cents: number;
   amount_cents: number;
   customer_job_id: string | null;
   customer_job_name: string | null;
   class_name: string | null;
+}
+
+export interface ReceivePurchaseOrderLineSpec {
+  line_number: number;
+  quantity_to_receive: number;
+}
+
+export interface ReceivePurchaseOrderPartialInput {
+  po_id: string;
+  bill_date: string;
+  due_date: string;
+  ap_account_id: string | null;
+  line_specs: ReceivePurchaseOrderLineSpec[];
 }
 
 export interface PurchaseOrder {
@@ -1688,5 +1702,358 @@ export interface GlobalFindResultRow {
   memo: string;
   amount_cents: number;
   cleared_status: string;
+}
+
+// ============================================================================
+// Phases 12–16: Employees/Payroll, Budgets, Sales Orders, BOM, Statements & Fixed Assets
+// ============================================================================
+
+export interface Employee {
+  id: string;
+  name: string;
+  email: string;
+  phone: string;
+  role_title: string;
+  compensation_type: string; // "HOURLY" | "SALARY"
+  hourly_rate_cents: number;
+  annual_salary_cents: number;
+  filing_status: string; // "SINGLE" | "MARRIED" | "HEAD_OF_HOUSEHOLD"
+  allowances: number;
+  bank_routing_masked: string;
+  is_active: boolean;
+  created_at: string;
+}
+
+export interface NewEmployeeInput {
+  id: string | null;
+  name: string;
+  email: string;
+  phone: string;
+  role_title: string;
+  compensation_type: string;
+  hourly_rate_cents: number;
+  annual_salary_cents: number;
+  filing_status: string;
+  allowances: number;
+  bank_routing_masked: string;
+}
+
+export interface PaycheckRecord {
+  id: string;
+  check_number: string;
+  employee_id: string;
+  employee_name: string;
+  pay_period_start: string;
+  pay_period_end: string;
+  pay_date: string;
+  hours_worked_hundredths: number;
+  gross_pay_cents: number;
+  federal_withholding_cents: number;
+  state_withholding_cents: number;
+  employee_ss_cents: number;
+  employee_medicare_cents: number;
+  employer_taxes_cents: number;
+  net_pay_cents: number;
+  bank_account_id: string;
+  expense_account_id: string;
+  liability_account_id: string;
+  journal_entry_id: string;
+  created_at: string;
+}
+
+export interface RunPayrollInput {
+  employee_id: string;
+  pay_period_start: string;
+  pay_period_end: string;
+  pay_date: string;
+  hours_worked_hundredths: number;
+  bank_account_id: string;
+  expense_account_id: string | null;
+  liability_account_id: string | null;
+  memo: string;
+}
+
+export interface PayPayrollLiabilitiesInput {
+  payment_date: string;
+  reference_number: string;
+  bank_account_id: string;
+  liability_account_id: string;
+  amount_cents: number;
+  memo: string;
+}
+
+export interface PayrollSummaryReport {
+  start_date: string;
+  end_date: string;
+  paychecks: PaycheckRecord[];
+  total_gross_pay_cents: number;
+  total_employee_withholdings_cents: number;
+  total_employer_taxes_cents: number;
+  total_net_pay_cents: number;
+  current_payroll_liability_balance_cents: number;
+}
+
+export interface BudgetAccountTarget {
+  fiscal_year: number;
+  account_id: string;
+  account_code: string;
+  account_name: string;
+  account_type: AccountType;
+  account_subtype: AccountSubtype;
+  monthly_cents: number[];
+  annual_cents: number;
+}
+
+export interface UpsertBudgetTargetInput {
+  fiscal_year: number;
+  account_id: string;
+  monthly_cents: number[];
+}
+
+export interface BudgetVsActualRow {
+  account_id: string;
+  account_code: string;
+  account_name: string;
+  account_type: AccountType;
+  actual_cents: number;
+  budget_cents: number;
+  variance_cents: number;
+  pct_of_budget_bps: number;
+}
+
+export interface BudgetVsActualReport {
+  engine: ReportEngine;
+  fiscal_year: number;
+  start_date: string;
+  end_date: string;
+  execution_time_us: number;
+  income_rows: BudgetVsActualRow[];
+  expense_rows: BudgetVsActualRow[];
+  total_actual_income_cents: number;
+  total_budget_income_cents: number;
+  total_actual_expense_cents: number;
+  total_budget_expense_cents: number;
+  actual_net_income_cents: number;
+  budget_net_income_cents: number;
+  variance_net_income_cents: number;
+  pct_of_budget_net_bps: number;
+}
+
+export interface SalesOrderLine {
+  id: string;
+  so_id: string;
+  line_number: number;
+  item_id: string | null;
+  item_name: string;
+  description: string;
+  quantity_ordered_hundredths: number;
+  quantity_fulfilled_hundredths: number;
+  unit_price_cents: number;
+  amount_cents: number;
+  income_account_id: string;
+  class_name: string | null;
+  is_taxable: boolean;
+}
+
+export interface SalesOrder {
+  id: string;
+  so_number: string;
+  customer_id: string;
+  customer_name: string;
+  so_date: string;
+  ship_date: string;
+  status: string; // "OPEN" | "PARTIAL" | "FULFILLED" | "CLOSED"
+  memo: string;
+  customer_message: string;
+  subtotal_cents: number;
+  tax_rate_bps: number;
+  tax_cents: number;
+  total_cents: number;
+  converted_invoice_id: string | null;
+  converted_invoice_number: string | null;
+  created_at: string;
+  lines: SalesOrderLine[];
+}
+
+export interface NewSalesOrderInput {
+  so_number: string | null;
+  customer_id: string;
+  so_date: string;
+  ship_date: string;
+  memo: string;
+  customer_message: string;
+  tax_rate_bps: number;
+  lines: NewInvoiceLineInput[];
+}
+
+export interface FulfillSalesOrderLineSpec {
+  line_number: number;
+  quantity_to_fulfill_hundredths: number;
+}
+
+export interface FulfillSalesOrderInput {
+  sales_order_id: string;
+  invoice_date: string;
+  due_date: string;
+  ar_account_id: string | null;
+  line_specs: FulfillSalesOrderLineSpec[] | null;
+}
+
+export interface BomComponent {
+  id: string;
+  assembly_item_id: string;
+  component_item_id: string;
+  component_item_name: string;
+  quantity_per_assembly: number;
+  unit_cost_cents: number;
+  extended_cost_cents: number;
+  available_on_hand: number;
+}
+
+export interface BomComponentInput {
+  component_item_id: string;
+  quantity_per_assembly: number;
+}
+
+export interface SaveItemBomInput {
+  assembly_item_id: string;
+  components: BomComponentInput[];
+}
+
+export interface AssemblyBuildRecord {
+  id: string;
+  build_number: string;
+  build_date: string;
+  assembly_item_id: string;
+  assembly_item_name: string;
+  quantity_built: number;
+  unit_build_cost_cents: number;
+  total_build_cost_cents: number;
+  memo: string;
+  created_at: string;
+}
+
+export interface BuildAssemblyInput {
+  assembly_item_id: string;
+  quantity_to_build: number;
+  build_date: string;
+  memo: string;
+}
+
+export interface ProgressInvoiceEstimateInput {
+  estimate_id: string;
+  percentage_bps: number;
+  invoice_date: string;
+  due_date: string;
+  ar_account_id: string | null;
+}
+
+export interface CustomerStatementLine {
+  date: string;
+  doc_type: string;
+  doc_number: string;
+  description: string;
+  charge_cents: number;
+  credit_cents: number;
+  running_balance_cents: number;
+}
+
+export interface CustomerStatementReport {
+  customer_id: string;
+  customer_name: string;
+  company_name: string;
+  billing_address: string;
+  start_date: string;
+  end_date: string;
+  opening_balance_cents: number;
+  lines: CustomerStatementLine[];
+  total_charges_cents: number;
+  total_credits_cents: number;
+  ending_balance_cents: number;
+  current_cents: number;
+  days_1_30_cents: number;
+  days_31_60_cents: number;
+  days_61_90_cents: number;
+  over_90_cents: number;
+}
+
+export interface AssessFinanceChargeInput {
+  as_of_date: string;
+  annual_rate_bps: number;
+  min_charge_cents: number;
+  grace_days: number;
+  ar_account_id: string | null;
+  income_account_id: string | null;
+}
+
+export interface PriceLevel {
+  id: string;
+  name: string;
+  level_type: string;
+  adjustment_bps: number;
+  is_active: boolean;
+  created_at: string;
+}
+
+export interface UpsertPriceLevelInput {
+  id: string | null;
+  name: string;
+  adjustment_bps: number;
+}
+
+export interface FixedAsset {
+  id: string;
+  asset_number: string;
+  name: string;
+  category: string;
+  purchase_date: string;
+  purchase_cost_cents: number;
+  salvage_value_cents: number;
+  useful_life_months: number;
+  depreciation_method: string;
+  accumulated_depreciation_cents: number;
+  net_book_value_cents: number;
+  asset_account_id: string;
+  accum_depr_account_id: string;
+  depr_expense_account_id: string;
+  last_depreciation_date: string | null;
+  created_at: string;
+}
+
+export interface NewFixedAssetInput {
+  id: string | null;
+  asset_number: string | null;
+  name: string;
+  category: string;
+  purchase_date: string;
+  purchase_cost_cents: number;
+  salvage_value_cents: number;
+  useful_life_months: number;
+  depreciation_method: string;
+  asset_account_id: string | null;
+  accum_depr_account_id: string | null;
+  depr_expense_account_id: string | null;
+}
+
+export interface RecordDepreciationInput {
+  asset_id: string;
+  depreciation_date: string;
+  months_to_depreciate: number;
+  memo: string;
+}
+
+export interface CurrencyExchangeRate {
+  currency_code: string;
+  currency_name: string;
+  symbol: string;
+  rate_to_usd_micros: number;
+  updated_at: string;
+}
+
+export interface UpsertCurrencyRateInput {
+  currency_code: string;
+  currency_name: string;
+  symbol: string;
+  rate_to_usd_micros: number;
 }
 
