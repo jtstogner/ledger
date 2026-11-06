@@ -36,6 +36,7 @@ import {
   SalesReceipt,
   formatCents,
   parseDollarsToCents,
+  todayIsoDate,
 } from "../types/ledger";
 import { ledgerApi } from "../lib/api";
 import { AccountSelect, ThemedSelect } from "./ThemedSelect";
@@ -92,8 +93,8 @@ export const CustomersArView: React.FC<Props> = ({
 
   // Estimate Form State
   const [estCustomerId, setEstCustomerId] = useState("");
-  const [estDate, setEstDate] = useState("2026-11-04");
-  const [estExpDate, setEstExpDate] = useState("2026-12-04");
+  const [estDate, setEstDate] = useState(todayIsoDate);
+  const [estExpDate, setEstExpDate] = useState(todayIsoDate);
   const [estItemId, setEstItemId] = useState("");
   const [estDesc, setEstDesc] = useState("");
   const [estQtyStr, setEstQtyStr] = useState("1");
@@ -103,8 +104,8 @@ export const CustomersArView: React.FC<Props> = ({
 
   // Sales Order Form State
   const [soCustomerId, setSoCustomerId] = useState("");
-  const [soDate, setSoDate] = useState("2026-11-04");
-  const [soShipDate, setSoShipDate] = useState("2026-11-18");
+  const [soDate, setSoDate] = useState(todayIsoDate);
+  const [soShipDate, setSoShipDate] = useState(todayIsoDate);
   const [soItemId, setSoItemId] = useState("");
   const [soDesc, setSoDesc] = useState("");
   const [soQtyStr, setSoQtyStr] = useState("10");
@@ -114,7 +115,7 @@ export const CustomersArView: React.FC<Props> = ({
 
   // Sales Receipt Form State
   const [srCustomerId, setSrCustomerId] = useState("");
-  const [srDate, setSrDate] = useState("2026-11-04");
+  const [srDate, setSrDate] = useState(todayIsoDate);
   const [srMethod, setSrMethod] = useState("CREDIT_CARD");
   const [srRef, setSrRef] = useState("");
   const [srItemId, setSrItemId] = useState("");
@@ -126,7 +127,7 @@ export const CustomersArView: React.FC<Props> = ({
 
   // Credit Memo Form State
   const [cmCustomerId, setCmCustomerId] = useState("");
-  const [cmDate, setCmDate] = useState("2026-11-04");
+  const [cmDate, setCmDate] = useState(todayIsoDate);
   const [cmItemId, setCmItemId] = useState("");
   const [cmDesc, setCmDesc] = useState("");
   const [cmAmountStr, setCmAmountStr] = useState("250.00");
@@ -163,9 +164,9 @@ export const CustomersArView: React.FC<Props> = ({
   // Create Invoice Form State
   const [invCustomerId, setInvCustomerId] = useState("");
   const [invNumber, setInvNumber] = useState("");
-  const [invDate, setInvDate] = useState("2026-11-04");
+  const [invDate, setInvDate] = useState(todayIsoDate);
   const [invTerms, setInvTerms] = useState("Net 30");
-  const [invDueDate, setInvDueDate] = useState("2026-12-04");
+  const [invDueDate, setInvDueDate] = useState(todayIsoDate);
   const [invMemo, setInvMemo] = useState("");
   const [invMessage, setInvMessage] = useState(
     "Thank you for your business! Please remit via ACH or check."
@@ -197,7 +198,7 @@ export const CustomersArView: React.FC<Props> = ({
 
   // Receive Payments Form State
   const [pmtCustomerId, setPmtCustomerId] = useState("");
-  const [pmtDate, setPmtDate] = useState("2026-11-04");
+  const [pmtDate, setPmtDate] = useState(todayIsoDate);
   const [pmtMethod, setPmtMethod] = useState("CHECK");
   const [pmtRef, setPmtRef] = useState("");
   const [pmtDepositToId, setPmtDepositToId] = useState("");
@@ -207,7 +208,7 @@ export const CustomersArView: React.FC<Props> = ({
   );
 
   // Make Deposits Form State
-  const [depDate, setDepDate] = useState("2026-11-04");
+  const [depDate, setDepDate] = useState(todayIsoDate);
   const [depBankAccountId, setDepBankAccountId] = useState("");
   const [depMemo, setDepMemo] = useState(
     "Batch deposit from Undeposited Funds"
@@ -901,7 +902,7 @@ export const CustomersArView: React.FC<Props> = ({
     setError(null);
     try {
       const created = await ledgerApi.assessFinanceCharges({
-        as_of_date: "2026-11-04",
+        as_of_date: todayIsoDate(),
         annual_rate_bps: 1800,
         min_charge_cents: 500,
         grace_days: 30,
@@ -1078,7 +1079,7 @@ export const CustomersArView: React.FC<Props> = ({
       );
       setPrintDoc({
         kind: "STATEMENT",
-        statementDate: "2026-11-04",
+        statementDate: todayIsoDate(),
         customerName: stmt.customer_name || cust.name,
         customerCompany: cust.company_name,
         customerAddress: cust.billing_address,
@@ -1119,7 +1120,7 @@ export const CustomersArView: React.FC<Props> = ({
 
       setPrintDoc({
         kind: "STATEMENT",
-        statementDate: "2026-11-04",
+        statementDate: todayIsoDate(),
         customerName: cust.name,
         customerCompany: cust.company_name,
         customerAddress: cust.billing_address,
@@ -1640,6 +1641,8 @@ export const CustomersArView: React.FC<Props> = ({
                   onClick={() => {
                     setBrowsedInvoiceIdx(-1);
                     setInvNumber(nextInvNum);
+                    setInvDate(todayIsoDate());
+                    setInvDueDate(todayIsoDate());
                     setInvMemo("");
                   }}
                   className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-emerald-300 border border-slate-700 cursor-pointer"

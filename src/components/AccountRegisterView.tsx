@@ -19,6 +19,7 @@ import {
   formatCents,
   formatSubtypeLabel,
   parseDollarsToCents,
+  todayIsoDate,
 } from "../types/ledger";
 import { ledgerApi } from "../lib/api";
 import { AccountSelect } from "./ThemedSelect";
@@ -46,7 +47,7 @@ export const AccountRegisterView: React.FC<Props> = ({
   const [loading, setLoading] = useState(false);
 
   // QuickBooks 2-Line Inline Checkbook Register Entry state
-  const [entryDate, setEntryDate] = useState("2026-11-04");
+  const [entryDate, setEntryDate] = useState(todayIsoDate);
   const [refNumber, setRefNumber] = useState("");
   const [payeeOrDesc, setPayeeOrDesc] = useState("");
   const [memoText, setMemoText] = useState("");

@@ -41,6 +41,7 @@ import {
   centsToInputString,
   formatCents,
   parseDollarsToCents,
+  todayIsoDate,
 } from "../types/ledger";
 import { ledgerApi } from "../lib/api";
 import { AccountSelect, ThemedSelect } from "./ThemedSelect";
@@ -84,7 +85,7 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
   const [items, setItems] = useState<CatalogItem[]>([]);
 
   // 1. Inventory state
-  const [invAsOfDate, setInvAsOfDate] = useState<string>("2026-11-30");
+  const [invAsOfDate, setInvAsOfDate] = useState<string>(todayIsoDate);
   const [invReport, setInvReport] = useState<InventoryValuationReport | null>(
     null
   );
@@ -92,7 +93,7 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
     InventoryAdjustmentRecord[]
   >([]);
   const [adjItemId, setAdjItemId] = useState<string>("");
-  const [adjDate, setAdjDate] = useState<string>("2026-11-10");
+  const [adjDate, setAdjDate] = useState<string>(todayIsoDate);
   const [adjRefNo, setAdjRefNo] = useState<string>("ADJ-1001");
   const [adjNewQty, setAdjNewQty] = useState<string>("12");
   const [adjUnitCostStr, setAdjUnitCostStr] = useState<string>("");
@@ -125,7 +126,7 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
   const [memName, setMemName] = useState<string>("");
   const [memCategory, setMemCategory] = useState<string>("BILL");
   const [memFrequency, setMemFrequency] = useState<string>("MONTHLY");
-  const [memNextDue, setMemNextDue] = useState<string>("2026-12-01");
+  const [memNextDue, setMemNextDue] = useState<string>(todayIsoDate);
   const [memAutoPost, setMemAutoPost] = useState<boolean>(false);
   const [memMemo, setMemMemo] = useState<string>("");
   const [memDebitAcctId, setMemDebitAcctId] = useState<string>("");
@@ -139,8 +140,8 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
   const [taxReport, setTaxReport] = useState<SalesTaxLiabilityReport | null>(
     null
   );
-  const [payTaxDate, setPayTaxDate] = useState<string>("2026-11-20");
-  const [payTaxPeriodEnd, setPayTaxPeriodEnd] = useState<string>("2026-10-31");
+  const [payTaxDate, setPayTaxDate] = useState<string>(todayIsoDate);
+  const [payTaxPeriodEnd, setPayTaxPeriodEnd] = useState<string>(todayIsoDate);
   const [payTaxRefNo, setPayTaxRefNo] = useState<string>("STAX-2026Q4");
   const [payTaxVendorId, setPayTaxVendorId] = useState<string>("");
   const [payTaxBankAcctId, setPayTaxBankAcctId] = useState<string>("");
@@ -159,7 +160,7 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
   const [selectedTimeIds, setSelectedTimeIds] = useState<Set<string>>(
     new Set()
   );
-  const [timeDate, setTimeDate] = useState<string>("2026-11-12");
+  const [timeDate, setTimeDate] = useState<string>(todayIsoDate);
   const [timeWorker, setTimeWorker] = useState<string>(
     "Elena Vance (Principal Architect)"
   );
@@ -171,14 +172,14 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
     "Production cluster telemetry architecture & load testing"
   );
   const [timeBillable, setTimeBillable] = useState<boolean>(true);
-  const [convInvDate, setConvInvDate] = useState<string>("2026-11-15");
-  const [convDueDate, setConvDueDate] = useState<string>("2026-12-15");
+  const [convInvDate, setConvInvDate] = useState<string>(todayIsoDate);
+  const [convDueDate, setConvDueDate] = useState<string>(todayIsoDate);
   const [convArAcctId, setConvArAcctId] = useState<string>("");
   const [convIncomeAcctId, setConvIncomeAcctId] = useState<string>("");
   const [timesheetMode, setTimesheetMode] = useState<"SINGLE" | "WEEKLY">(
     "WEEKLY"
   );
-  const [weekStartMonday, setWeekStartMonday] = useState<string>("2026-11-02");
+  const [weekStartMonday, setWeekStartMonday] = useState<string>(todayIsoDate);
   const [weeklyDaysHours, setWeeklyDaysHours] = useState<string[]>([
     "4.0",
     "3.5",
@@ -217,9 +218,9 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
   const [empAnnualSalaryStr, setEmpAnnualSalaryStr] = useState("120000.00");
   const [empHourlyRateStr, setEmpHourlyRateStr] = useState("65.00");
   const [empFilingStatus, setEmpFilingStatus] = useState("SINGLE");
-  const [payPeriodStart, setPayPeriodStart] = useState("2026-11-01");
-  const [payPeriodEnd, setPayPeriodEnd] = useState("2026-11-15");
-  const [payDateStr, setPayDateStr] = useState("2026-11-15");
+  const [payPeriodStart, setPayPeriodStart] = useState(todayIsoDate);
+  const [payPeriodEnd, setPayPeriodEnd] = useState(todayIsoDate);
+  const [payDateStr, setPayDateStr] = useState(todayIsoDate);
   const [payLiabAmountStr, setPayLiabAmountStr] = useState("2500.00");
 
   // 7. Budgets & Forecasting state (Phase 13)
@@ -234,7 +235,7 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
   const [faNumber, setFaNumber] = useState("FA-1003");
   const [faName, setFaName] = useState("");
   const [faCategory, setFaCategory] = useState("Equipment & Machinery");
-  const [faPurchaseDate, setFaPurchaseDate] = useState("2026-01-15");
+  const [faPurchaseDate, setFaPurchaseDate] = useState(todayIsoDate);
   const [faCostStr, setFaCostStr] = useState("24000.00");
   const [faSalvageStr, setFaSalvageStr] = useState("2400.00");
   const [faUsefulMonths, setFaUsefulMonths] = useState("60");
@@ -1150,7 +1151,7 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
     try {
       const updated = await ledgerApi.recordFixedAssetDepreciation({
         asset_id: assetId,
-        depreciation_date: "2026-11-30",
+        depreciation_date: todayIsoDate(),
         months_to_depreciate: 1,
         memo: "Automated Monthly Fixed Asset Depreciation",
       });

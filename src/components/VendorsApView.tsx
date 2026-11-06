@@ -40,6 +40,7 @@ import {
   VendorCredit,
   formatCents,
   parseDollarsToCents,
+  todayIsoDate,
 } from "../types/ledger";
 import { ledgerApi } from "../lib/api";
 import { AccountSelect, ThemedSelect } from "./ThemedSelect";
@@ -106,8 +107,8 @@ export const VendorsApView: React.FC<Props> = ({
   // Purchase Order Form state
   const [poVendorId, setPoVendorId] = useState("");
   const [poNumber, setPoNumber] = useState("PO-1002");
-  const [poDate, setPoDate] = useState("2026-11-04");
-  const [poExpectedDate, setPoExpectedDate] = useState("2026-11-18");
+  const [poDate, setPoDate] = useState(todayIsoDate);
+  const [poExpectedDate, setPoExpectedDate] = useState(todayIsoDate);
   const [poMemo, setPoMemo] = useState("");
   const [poLines, setPoLines] = useState<
     {
@@ -134,7 +135,7 @@ export const VendorsApView: React.FC<Props> = ({
   // Vendor Credit Form state
   const [vcVendorId, setVcVendorId] = useState("");
   const [vcNumber, setVcNumber] = useState("VC-1002");
-  const [vcDate, setVcDate] = useState("2026-11-04");
+  const [vcDate, setVcDate] = useState(todayIsoDate);
   const [vcRefNo, setVcRefNo] = useState("");
   const [vcApAccountId, setVcApAccountId] = useState("");
   const [vcMemo, setVcMemo] = useState("");
@@ -175,9 +176,9 @@ export const VendorsApView: React.FC<Props> = ({
   const [billVendorId, setBillVendorId] = useState("");
   const [billNumber, setBillNumber] = useState("BILL-1003");
   const [billRefNumber, setBillRefNumber] = useState("");
-  const [billDate, setBillDate] = useState("2026-11-04");
+  const [billDate, setBillDate] = useState(todayIsoDate);
   const [billTerms, setBillTerms] = useState("Net 30");
-  const [billDueDate, setBillDueDate] = useState("2026-12-04");
+  const [billDueDate, setBillDueDate] = useState(todayIsoDate);
   const [billApAccountId, setBillApAccountId] = useState("");
   const [billMemo, setBillMemo] = useState("");
   const [billLines, setBillLines] = useState<
@@ -202,7 +203,7 @@ export const VendorsApView: React.FC<Props> = ({
 
   // Pay Bills Form state
   const [payVendorFilter, setPayVendorFilter] = useState<string>("ALL");
-  const [payDate, setPayDate] = useState("2026-11-04");
+  const [payDate, setPayDate] = useState(todayIsoDate);
   const [payMethod, setPayMethod] = useState("Check");
   const [payRefNumber, setPayRefNumber] = useState("CHK-5002");
   const [payAccountId, setPayAccountId] = useState("");
@@ -216,7 +217,7 @@ export const VendorsApView: React.FC<Props> = ({
   const [disbPaymentAccountId, setDisbPaymentAccountId] = useState("");
   const [disbVendorId, setDisbVendorId] = useState("");
   const [disbPayeeName, setDisbPayeeName] = useState("");
-  const [disbDate, setDisbDate] = useState("2026-11-04");
+  const [disbDate, setDisbDate] = useState(todayIsoDate);
   const [disbRefNumber, setDisbRefNumber] = useState("CHK-5002");
   const [disbMemo, setDisbMemo] = useState("");
   const [disbLines, setDisbLines] = useState<
@@ -1889,6 +1890,8 @@ export const VendorsApView: React.FC<Props> = ({
                   onClick={() => {
                     setPoHistoryCursor(-1);
                     setPoNumber(`PO-${1001 + purchaseOrders.length}`);
+                    setPoDate(todayIsoDate());
+                    setPoExpectedDate(todayIsoDate());
                     setPoMemo("");
                     setPoLines([
                       {
@@ -2554,6 +2557,8 @@ export const VendorsApView: React.FC<Props> = ({
                   type="button"
                   onClick={() => {
                     setBillHistoryCursor(-1);
+                    setBillDate(todayIsoDate());
+                    setBillDueDate(todayIsoDate());
                     setBillRefNumber("");
                     setBillMemo("");
                   }}

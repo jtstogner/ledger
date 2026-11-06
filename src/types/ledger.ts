@@ -2057,3 +2057,15 @@ export interface UpsertCurrencyRateInput {
   rate_to_usd_micros: number;
 }
 
+/**
+ * Returns the user's current local date formatted as YYYY-MM-DD for HTML date inputs.
+ */
+export function todayIsoDate(): string {
+  const now = new Date();
+  const yyyy = now.getFullYear();
+  const mm = String(now.getMonth() + 1).padStart(2, "0");
+  const dd = String(now.getDate()).padStart(2, "0");
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+

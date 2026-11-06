@@ -31,6 +31,7 @@ import {
   ReconciliationWorkspace,
   formatCents,
   parseDollarsToCents,
+  todayIsoDate,
 } from "../types/ledger";
 import { ledgerApi } from "../lib/api";
 import { AccountSelect, ThemedSelect } from "./ThemedSelect";
@@ -87,7 +88,7 @@ export const BankingView: React.FC<Props> = ({
   const [banner, setBanner] = useState<string | null>(null);
 
   // --- Reconcile State ---
-  const [statementDate, setStatementDate] = useState<string>("2026-11-30");
+  const [statementDate, setStatementDate] = useState<string>(todayIsoDate);
   const [statementEndingInput, setStatementEndingInput] =
     useState<string>("43175.00");
   const [workspace, setWorkspace] = useState<ReconciliationWorkspace | null>(
@@ -131,7 +132,7 @@ export const BankingView: React.FC<Props> = ({
 
   // --- Funds Transfer State ---
   const [transfers, setTransfers] = useState<FundsTransferRecord[]>([]);
-  const [transferDate, setTransferDate] = useState<string>("2026-11-04");
+  const [transferDate, setTransferDate] = useState<string>(todayIsoDate);
   const [transferFromId, setTransferFromId] = useState<string>("");
   const [transferToId, setTransferToId] = useState<string>("");
   const [transferAmountInput, setTransferAmountInput] =

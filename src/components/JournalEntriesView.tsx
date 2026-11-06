@@ -19,6 +19,7 @@ import {
   NewJournalEntryInput,
   formatCents,
   parseDollarsToCents,
+  todayIsoDate,
 } from "../types/ledger";
 import { AccountSelect } from "./ThemedSelect";
 
@@ -59,7 +60,7 @@ export const JournalEntriesView: React.FC<Props> = ({
   );
 
   const [entryNumber, setEntryNumber] = useState(nextEntryNumber);
-  const [entryDate, setEntryDate] = useState("2026-11-04");
+  const [entryDate, setEntryDate] = useState(todayIsoDate);
   const [memo, setMemo] = useState("");
   const [lines, setLines] = useState<DraftLineRow[]>([
     {
@@ -625,7 +626,7 @@ export const JournalEntriesView: React.FC<Props> = ({
                         {entry.status === "Posted" && !entry.reversed_by_id && (
                           <button
                             onClick={() =>
-                              onReverseEntry(entry.id, "2026-11-04")
+                              onReverseEntry(entry.id, todayIsoDate())
                             }
                             title="Create reversing journal entry"
                             className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-indigo-300 text-xs font-medium cursor-pointer"

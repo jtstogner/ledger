@@ -16,6 +16,7 @@ import {
   PriceLevel,
   formatCents,
   parseDollarsToCents,
+  todayIsoDate,
 } from "../types/ledger";
 import { ledgerApi } from "../lib/api";
 import { AccountSelect, ThemedSelect } from "./ThemedSelect";
@@ -73,7 +74,7 @@ export const ItemsCenterView: React.FC<ItemsCenterViewProps> = ({
   const [newBomCompId, setNewBomCompId] = useState("");
   const [newBomCompQty, setNewBomCompQty] = useState("1");
   const [buildQty, setBuildQty] = useState("2");
-  const [buildDate, setBuildDate] = useState("2026-11-06");
+  const [buildDate, setBuildDate] = useState(todayIsoDate);
   const [buildMemo, setBuildMemo] = useState("Scheduled warehouse assembly build");
   const [assemblyBuilds, setAssemblyBuilds] = useState<AssemblyBuildRecord[]>([]);
 

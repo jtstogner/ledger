@@ -19,6 +19,7 @@ import {
   formatCents,
   formatSubtypeLabel,
   parseDollarsToCents,
+  todayIsoDate,
 } from "../types/ledger";
 import { AccountSelect, ThemedSelect } from "./ThemedSelect";
 import { QuickBooksContextMenu } from "./QuickBooksContextMenu";
@@ -59,7 +60,7 @@ export const ChartOfAccountsView: React.FC<Props> = ({
   const [parentId, setParentId] = useState<string>("");
   const [description, setDescription] = useState("");
   const [openingBalanceStr, setOpeningBalanceStr] = useState("");
-  const [openingBalanceDate, setOpeningBalanceDate] = useState("2026-10-01");
+  const [openingBalanceDate, setOpeningBalanceDate] = useState(todayIsoDate);
   const [isActive, setIsActive] = useState(true);
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -145,7 +146,7 @@ export const ChartOfAccountsView: React.FC<Props> = ({
     setParentId("");
     setDescription("");
     setOpeningBalanceStr("");
-    setOpeningBalanceDate("2026-10-01");
+    setOpeningBalanceDate(todayIsoDate());
     setIsActive(true);
     setFormError(null);
     setModalOpen(true);
