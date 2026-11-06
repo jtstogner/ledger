@@ -42,6 +42,12 @@ pub struct CatalogItem {
     pub income_account_id: Option<String>,
     pub expense_account_id: Option<String>,
     pub asset_account_id: Option<String>,
+    #[serde(default)]
+    pub quantity_on_hand: i64,
+    #[serde(default)]
+    pub reorder_point: i64,
+    #[serde(default)]
+    pub average_cost_cents: i64,
     pub is_taxable: bool,
     pub is_active: bool,
     pub created_at: String,

@@ -97,7 +97,6 @@ impl LedgerStorage {
             ));
         }
 
-        let id = Uuid::new_v4().to_string();
         let now = Utc::now().to_rfc3339();
         let item_type = if input.item_type.trim().is_empty() {
             "SERVICE"
@@ -114,39 +113,165 @@ impl LedgerStorage {
             .as_ref()
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
+        let asset_account_id = input
+            .asset_account_id
+            .as_ref()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        let existing_id = input
+            .id
+            .as_ref()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
 
-        self.sqlite
-            .execute(
-                "INSERT INTO items (
-                    id, name, item_type, description, sales_price_cents, purchase_cost_cents,
-                    income_account_id, expense_account_id, asset_account_id, is_taxable, is_active, created_at
-                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, NULL, ?9, 1, ?10)
-                ON CONFLICT(name) DO UPDATE SET
-                    item_type = excluded.item_type,
-                    description = excluded.description,
-                    sales_price_cents = excluded.sales_price_cents,
-                    purchase_cost_cents = excluded.purchase_cost_cents,
-                    income_account_id = excluded.income_account_id,
-                    expense_account_id = excluded.expense_account_id,
-                    is_taxable = excluded.is_taxable",
-                params![
-                    id,
-                    name,
-                    item_type,
-                    input.description.trim(),
-                    input.sales_price_cents,
-                    input.purchase_cost_cents,
-                    income_account_id,
-                    expense_account_id,
-                    if input.is_taxable { 1 } else { 0 },
-                    now
-                ],
-            )
-            .map_err(|e| LedgerError::Storage(format!("Failed to save item: {}", e)))?;
+        let resolved_id = if let Some(ref target_id) = existing_id {
+            let updated = self
+                .sqlite
+                .execute(
+                    "UPDATE items SET
+                        name = ?1,
+                        item_type = ?2,
+                        description = ?3,
+                        sales_price_cents = ?4,
+                        purchase_cost_cents = ?5,
+                        income_account_id = ?6,
+                        expense_account_id = ?7,
+                        asset_account_id = ?8,
+                        is_taxable = ?9
+                     WHERE id = ?10",
+                    params![
+                        name,
+                        item_type,
+                        input.description.trim(),
+                        input.sales_price_cents,
+                        input.purchase_cost_cents,
+                        income_account_id,
+                        expense_account_id,
+                        asset_account_id,
+                        if input.is_taxable { 1 } else { 0 },
+                        target_id
+                    ],
+                )
+                .map_err(|e| LedgerError::Storage(format!("Failed to update item: {}", e)))?;
+
+            if updated > 0 {
+                // Keep sub-ledger line item labels in sync when an item is renamed
+                for tbl in &[
+                    "invoice_lines",
+                    "vendor_bill_lines",
+                    "purchase_order_lines",
+                    "estimate_lines",
+                    "sales_receipt_lines",
+                    "credit_memo_lines",
+                ] {
+                    let sql = format!("UPDATE {} SET item_name = ?1 WHERE item_id = ?2", tbl);
+                    let _ = self.sqlite.execute(&sql, params![name, target_id]);
+                }
+                target_id.clone()
+            } else {
+                let id = Uuid::new_v4().to_string();
+                self.sqlite
+                    .execute(
+                        "INSERT INTO items (
+                            id, name, item_type, description, sales_price_cents, purchase_cost_cents,
+                            income_account_id, expense_account_id, asset_account_id, is_taxable, is_active, created_at
+                        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 1, ?11)",
+                        params![
+                            id,
+                            name,
+                            item_type,
+                            input.description.trim(),
+                            input.sales_price_cents,
+                            input.purchase_cost_cents,
+                            income_account_id,
+                            expense_account_id,
+                            asset_account_id,
+                            if input.is_taxable { 1 } else { 0 },
+                            now
+                        ],
+                    )
+                    .map_err(|e| LedgerError::Storage(format!("Failed to save item: {}", e)))?;
+                id
+            }
+        } else {
+            let id = Uuid::new_v4().to_string();
+            self.sqlite
+                .execute(
+                    "INSERT INTO items (
+                        id, name, item_type, description, sales_price_cents, purchase_cost_cents,
+                        income_account_id, expense_account_id, asset_account_id, is_taxable, is_active, created_at
+                    ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 1, ?11)
+                    ON CONFLICT(name) DO UPDATE SET
+                        item_type = excluded.item_type,
+                        description = excluded.description,
+                        sales_price_cents = excluded.sales_price_cents,
+                        purchase_cost_cents = excluded.purchase_cost_cents,
+                        income_account_id = excluded.income_account_id,
+                        expense_account_id = excluded.expense_account_id,
+                        asset_account_id = COALESCE(excluded.asset_account_id, items.asset_account_id),
+                        is_taxable = excluded.is_taxable",
+                    params![
+                        id,
+                        name,
+                        item_type,
+                        input.description.trim(),
+                        input.sales_price_cents,
+                        input.purchase_cost_cents,
+                        income_account_id,
+                        expense_account_id,
+                        asset_account_id,
+                        if input.is_taxable { 1 } else { 0 },
+                        now
+                    ],
+                )
+                .map_err(|e| LedgerError::Storage(format!("Failed to save item: {}", e)))?;
+
+            self.sqlite
+                .query_row("SELECT id FROM items WHERE name = ?1", params![name], |r| {
+                    r.get::<_, String>(0)
+                })
+                .unwrap_or(id)
+        };
+
+        if item_type.to_uppercase().contains("INVENTORY")
+            || input.quantity_on_hand.is_some()
+            || input.reorder_point.is_some()
+        {
+            let existing_stock: Option<(i64, i64, i64)> = self
+                .sqlite
+                .query_row(
+                    "SELECT quantity_on_hand, reorder_point, average_cost_cents FROM inventory_item_stock WHERE item_id = ?1",
+                    params![resolved_id],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .optional()
+                .map_err(|e| LedgerError::Storage(e.to_string()))?;
+
+            let qty = input
+                .quantity_on_hand
+                .unwrap_or_else(|| existing_stock.map(|s| s.0).unwrap_or(0));
+            let reorder_pt = input
+                .reorder_point
+                .unwrap_or_else(|| existing_stock.map(|s| s.1).unwrap_or(5));
+            let avg_cost = if input.purchase_cost_cents > 0 {
+                input.purchase_cost_cents
+            } else {
+                existing_stock
+                    .map(|s| s.2)
+                    .unwrap_or(input.purchase_cost_cents)
+            };
+
+            let _ = self.sqlite.execute(
+                "INSERT OR REPLACE INTO inventory_item_stock (
+                    item_id, quantity_on_hand, reorder_point, average_cost_cents, updated_at
+                ) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![resolved_id, qty, reorder_pt, avg_cost, now],
+            );
+        }
 
         self.list_items()?
             .into_iter()
-            .find(|i| i.name == name)
+            .find(|i| i.id == resolved_id || i.name == name)
             .ok_or_else(|| LedgerError::NotFound("Item missing after save".to_string()))
     }
 

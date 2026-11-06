@@ -4,6 +4,7 @@ import {
   ArrowUpRight,
   Building2,
   CheckCircle2,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   ClipboardList,
@@ -96,6 +97,11 @@ export const VendorsApView: React.FC<Props> = ({
     null
   );
   const [billHistoryCursor, setBillHistoryCursor] = useState<number>(-1);
+  const [poHistoryCursor, setPoHistoryCursor] = useState<number>(-1);
+  const [expandedPoId, setExpandedPoId] = useState<string | null>(null);
+  const [expandedVendorDocId, setExpandedVendorDocId] = useState<string | null>(
+    null
+  );
 
   // Purchase Order Form state
   const [poVendorId, setPoVendorId] = useState("");
@@ -467,6 +473,26 @@ export const VendorsApView: React.FC<Props> = ({
         b.lines.some((l) => l.description.toLowerCase().includes(q))
     );
   }, [bills, selectedVendorId, vendorTxSearch]);
+
+  const selectedVendorPurchaseOrders = useMemo(() => {
+    const base = purchaseOrders.filter((po) => po.vendor_id === selectedVendorId);
+    const q = vendorTxSearch.trim().toLowerCase();
+    if (!q) return base;
+    return base.filter(
+      (po) =>
+        po.po_number.toLowerCase().includes(q) ||
+        po.po_date.toLowerCase().includes(q) ||
+        po.expected_date.toLowerCase().includes(q) ||
+        po.memo.toLowerCase().includes(q) ||
+        po.status.toLowerCase().includes(q) ||
+        formatCents(po.total_cents).toLowerCase().includes(q) ||
+        po.lines.some(
+          (l) =>
+            l.description.toLowerCase().includes(q) ||
+            (l.item_name || "").toLowerCase().includes(q)
+        )
+    );
+  }, [purchaseOrders, selectedVendorId, vendorTxSearch]);
 
   const selectedVendorDisbursements = useMemo(() => {
     const base = disbursements.filter((d) => d.vendor_id === selectedVendorId);
@@ -1009,6 +1035,33 @@ export const VendorsApView: React.FC<Props> = ({
     }
   };
 
+  const loadPoIntoForm = (po: PurchaseOrder, idx: number) => {
+    setPoHistoryCursor(idx);
+    setPoVendorId(po.vendor_id);
+    setPoNumber(po.po_number);
+    setPoDate(po.po_date);
+    setPoExpectedDate(po.expected_date);
+    setPoMemo(po.memo);
+    if (po.lines.length > 0) {
+      setPoLines(
+        po.lines.map((l) => ({
+          itemId: l.item_id || "",
+          expenseAccountId:
+            l.expense_account_id ||
+            expenseAndAssetAccounts[0]?.account.id ||
+            "",
+          description: l.description,
+          quantity: String(l.quantity || 1),
+          rateStr: (
+            (l.unit_cost_cents || l.amount_cents) / 100
+          ).toFixed(2),
+          customerId: l.customer_job_id || "",
+          className: l.class_name || "",
+        }))
+      );
+    }
+  };
+
   const loadBillIntoForm = (bill: VendorBill, idx: number) => {
     setBillHistoryCursor(idx);
     setBillVendorId(bill.vendor_id);
@@ -1381,8 +1434,9 @@ export const VendorsApView: React.FC<Props> = ({
                 <div>
                   <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
                     <h4 className="text-xs font-bold uppercase tracking-wider text-slate-300">
-                      Vendor Bills & Direct Disbursements (
-                      {selectedVendorBills.length +
+                      Purchase Orders, Vendor Bills & Disbursements (
+                      {selectedVendorPurchaseOrders.length +
+                        selectedVendorBills.length +
                         selectedVendorDisbursements.length}
                       )
                     </h4>
@@ -1392,7 +1446,7 @@ export const VendorsApView: React.FC<Props> = ({
                         type="text"
                         value={vendorTxSearch}
                         onChange={(e) => setVendorTxSearch(e.target.value)}
-                        placeholder="Filter vendor bills & checks..."
+                        placeholder="Filter POs, bills & checks..."
                         className="w-full pl-8 pr-6 py-1 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-emerald-500"
                       />
                       {vendorTxSearch && (
@@ -1413,14 +1467,154 @@ export const VendorsApView: React.FC<Props> = ({
                           <th className="py-2 px-3">Type</th>
                           <th className="py-2 px-3">Num / Ref</th>
                           <th className="py-2 px-3">Date</th>
-                          <th className="py-2 px-3">Due Date</th>
+                          <th className="py-2 px-3">Due / Expected</th>
                           <th className="py-2 px-3">Status</th>
                           <th className="py-2 px-3 text-right">Total</th>
                           <th className="py-2 px-3 text-right">Open Balance</th>
-                          <th className="py-2 px-3 text-right">GL Audit</th>
+                          <th className="py-2 px-3 text-right">Actions</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-800/60 text-xs">
+                        {selectedVendorPurchaseOrders.map((po) => {
+                          const isExpanded = expandedVendorDocId === po.id;
+                          return (
+                            <React.Fragment key={po.id}>
+                              <tr
+                                onClick={() =>
+                                  setExpandedVendorDocId((prev) =>
+                                    prev === po.id ? null : po.id
+                                  )
+                                }
+                                className={`cursor-pointer transition-colors ${
+                                  isExpanded
+                                    ? "bg-emerald-500/10"
+                                    : "hover:bg-slate-800/40"
+                                }`}
+                              >
+                                <td className="py-2 px-3 font-medium text-amber-300 flex items-center gap-1.5">
+                                  {isExpanded ? (
+                                    <ChevronDown className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                                  ) : (
+                                    <ChevronRight className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                                  )}
+                                  Purchase Order
+                                </td>
+                                <td className="py-2 px-3 font-mono text-emerald-400">
+                                  {po.po_number}{" "}
+                                  <span className="text-[10px] text-slate-500">
+                                    ({po.lines.length}{" "}
+                                    {po.lines.length === 1 ? "line" : "lines"})
+                                  </span>
+                                </td>
+                                <td className="py-2 px-3 font-mono text-slate-300">
+                                  {po.po_date}
+                                </td>
+                                <td className="py-2 px-3 font-mono text-slate-400">
+                                  {po.expected_date}
+                                </td>
+                                <td className="py-2 px-3">
+                                  <span
+                                    className={`px-2 py-0.5 rounded text-[10px] font-semibold ${
+                                      po.status === "Received"
+                                        ? "bg-emerald-500/20 text-emerald-300"
+                                        : "bg-amber-500/20 text-amber-300"
+                                    }`}
+                                  >
+                                    {po.status}
+                                  </span>
+                                </td>
+                                <td className="py-2 px-3 text-right font-mono text-slate-200">
+                                  {formatCents(po.total_cents)}
+                                </td>
+                                <td className="py-2 px-3 text-right font-mono text-slate-500">
+                                  Non-Posting
+                                </td>
+                                <td
+                                  className="py-2 px-3 text-right"
+                                  onClick={(e) => e.stopPropagation()}
+                                >
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const idx = purchaseOrders.findIndex(
+                                        (x) => x.id === po.id
+                                      );
+                                      loadPoIntoForm(po, idx >= 0 ? idx : 0);
+                                      setExpandedPoId(po.id);
+                                      setSubTab("PURCHASE_ORDERS");
+                                    }}
+                                    className="inline-flex items-center gap-1 text-[11px] text-emerald-400 hover:text-emerald-300"
+                                  >
+                                    Open PO <ArrowUpRight className="w-3 h-3" />
+                                  </button>
+                                </td>
+                              </tr>
+                              {isExpanded && (
+                                <tr className="bg-slate-950/90">
+                                  <td colSpan={8} className="p-3.5">
+                                    <div className="border border-emerald-500/30 rounded-lg bg-slate-900/80 p-3 space-y-2.5">
+                                      <div className="flex flex-wrap items-center justify-between gap-2">
+                                        <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-300">
+                                          Purchase Order {po.po_number} Line Items (
+                                          {po.lines.length})
+                                        </span>
+                                        {po.memo && (
+                                          <span className="text-[11px] text-slate-400">
+                                            Memo: {po.memo}
+                                          </span>
+                                        )}
+                                      </div>
+                                      <table className="w-full text-left border-collapse text-[11px]">
+                                        <thead>
+                                          <tr className="text-[10px] uppercase text-slate-400 border-b border-slate-800">
+                                            <th className="py-1.5 px-2">#</th>
+                                            <th className="py-1.5 px-2">Item</th>
+                                            <th className="py-1.5 px-2">
+                                              Description
+                                            </th>
+                                            <th className="py-1.5 px-2 text-right">
+                                              Qty
+                                            </th>
+                                            <th className="py-1.5 px-2 text-right">
+                                              Unit Cost
+                                            </th>
+                                            <th className="py-1.5 px-2 text-right">
+                                              Amount
+                                            </th>
+                                          </tr>
+                                        </thead>
+                                        <tbody className="divide-y divide-slate-800/50">
+                                          {po.lines.map((l) => (
+                                            <tr key={l.id}>
+                                              <td className="py-1.5 px-2 font-mono text-slate-500">
+                                                {l.line_number}
+                                              </td>
+                                              <td className="py-1.5 px-2 font-mono font-semibold text-emerald-300">
+                                                {l.item_name || "Item"}
+                                              </td>
+                                              <td className="py-1.5 px-2 text-slate-300">
+                                                {l.description || "—"}
+                                              </td>
+                                              <td className="py-1.5 px-2 text-right font-mono text-slate-200">
+                                                {l.quantity}
+                                              </td>
+                                              <td className="py-1.5 px-2 text-right font-mono text-slate-300">
+                                                {formatCents(l.unit_cost_cents)}
+                                              </td>
+                                              <td className="py-1.5 px-2 text-right font-mono font-semibold text-slate-100">
+                                                {formatCents(l.amount_cents)}
+                                              </td>
+                                            </tr>
+                                          ))}
+                                        </tbody>
+                                      </table>
+                                    </div>
+                                  </td>
+                                </tr>
+                              )}
+                            </React.Fragment>
+                          );
+                        })}
                         {selectedVendorBills.map((b) => (
                           <tr key={b.id} className="hover:bg-slate-800/40">
                             <td className="py-2 px-3 font-medium text-slate-200">
@@ -1508,15 +1702,16 @@ export const VendorsApView: React.FC<Props> = ({
                             </td>
                           </tr>
                         ))}
-                        {selectedVendorBills.length === 0 &&
+                        {selectedVendorPurchaseOrders.length === 0 &&
+                          selectedVendorBills.length === 0 &&
                           selectedVendorDisbursements.length === 0 && (
                             <tr>
                               <td
                                 colSpan={8}
                                 className="py-6 text-center text-slate-500"
                               >
-                                No bills or disbursements recorded for this
-                                vendor yet.
+                                No purchase orders, bills, or disbursements
+                                recorded for this vendor yet.
                               </td>
                             </tr>
                           )}
@@ -1615,6 +1810,78 @@ export const VendorsApView: React.FC<Props> = ({
             onSubmit={handleCreatePurchaseOrder}
             className="bg-slate-900/70 border border-slate-800 rounded-xl p-5 space-y-5"
           >
+            {/* QuickBooks Classic Paper-Form Top Ribbon for Purchase Orders */}
+            <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-950/80 border border-slate-800 rounded-lg px-3 py-2">
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={purchaseOrders.length === 0}
+                  onClick={() => {
+                    if (purchaseOrders.length === 0) return;
+                    const nextIdx =
+                      poHistoryCursor < purchaseOrders.length - 1
+                        ? poHistoryCursor + 1
+                        : 0;
+                    const target = purchaseOrders[nextIdx];
+                    loadPoIntoForm(target, nextIdx);
+                    setExpandedPoId(target.id);
+                  }}
+                  className="flex items-center gap-1 px-2.5 py-1 rounded bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[11px] font-medium text-slate-200 disabled:opacity-40"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" /> Previous
+                </button>
+                <button
+                  type="button"
+                  disabled={purchaseOrders.length === 0}
+                  onClick={() => {
+                    if (purchaseOrders.length === 0) return;
+                    const prevIdx =
+                      poHistoryCursor > 0
+                        ? poHistoryCursor - 1
+                        : purchaseOrders.length - 1;
+                    const target = purchaseOrders[prevIdx];
+                    loadPoIntoForm(target, prevIdx);
+                    setExpandedPoId(target.id);
+                  }}
+                  className="flex items-center gap-1 px-2.5 py-1 rounded bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[11px] font-medium text-slate-200 disabled:opacity-40"
+                >
+                  Next <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPoHistoryCursor(-1);
+                    setPoNumber(`PO-${1001 + purchaseOrders.length}`);
+                    setPoMemo("");
+                    setPoLines([
+                      {
+                        itemId: "",
+                        expenseAccountId:
+                          expenseAndAssetAccounts[0]?.account.id || "",
+                        description: "",
+                        quantity: "1",
+                        rateStr: "",
+                        customerId: "",
+                        className: "",
+                      },
+                    ]);
+                  }}
+                  className="flex items-center gap-1 px-2.5 py-1 rounded bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[11px] font-medium text-emerald-300"
+                >
+                  <FilePlus2 className="w-3.5 h-3.5" /> New Blank
+                </button>
+              </div>
+              <div className="flex items-center gap-2">
+                {poHistoryCursor >= 0 && purchaseOrders[poHistoryCursor] && (
+                  <span className="text-[11px] font-mono text-amber-300">
+                    Viewing Purchase Order:{" "}
+                    {purchaseOrders[poHistoryCursor].po_number} (
+                    {purchaseOrders[poHistoryCursor].vendor_name})
+                  </span>
+                )}
+              </div>
+            </div>
+
             <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-4">
               <div>
                 <h2 className="text-sm font-bold uppercase tracking-wider text-emerald-400 flex items-center gap-2">
@@ -1897,8 +2164,8 @@ export const VendorsApView: React.FC<Props> = ({
                   Purchase Orders Register ({filteredPurchaseOrders.length})
                 </h3>
                 <p className="text-[11px] text-slate-400">
-                  Receive open purchase orders directly into Vendor Bills with 1
-                  click
+                  Click any purchase order row to open and inspect its line
+                  items, or receive open POs into Vendor Bills with 1 click
                 </p>
               </div>
               <div className="relative w-72">
@@ -1907,7 +2174,7 @@ export const VendorsApView: React.FC<Props> = ({
                   type="text"
                   value={poSearch}
                   onChange={(e) => setPoSearch(e.target.value)}
-                  placeholder="Search PO #, vendor, memo, status..."
+                  placeholder="Search PO #, vendor, item, memo, status..."
                   className="w-full pl-8 pr-6 py-1 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-emerald-500"
                 />
                 {poSearch && (
@@ -1930,6 +2197,7 @@ export const VendorsApView: React.FC<Props> = ({
                     <th className="py-2.5 px-3">Vendor</th>
                     <th className="py-2.5 px-3">P.O. Date</th>
                     <th className="py-2.5 px-3">Expected</th>
+                    <th className="py-2.5 px-3">Items</th>
                     <th className="py-2.5 px-3">Status</th>
                     <th className="py-2.5 px-3">Memo</th>
                     <th className="py-2.5 px-3 text-right">Total</th>
@@ -1937,90 +2205,250 @@ export const VendorsApView: React.FC<Props> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800/60 text-xs">
-                  {filteredPurchaseOrders.map((po) => (
-                    <tr key={po.id} className="hover:bg-slate-800/40">
-                      <td className="py-2.5 px-3 font-mono font-semibold text-emerald-400">
-                        {po.po_number}
-                      </td>
-                      <td className="py-2.5 px-3 font-medium text-slate-100">
-                        {po.vendor_name}
-                      </td>
-                      <td className="py-2.5 px-3 font-mono text-slate-300">
-                        {po.po_date}
-                      </td>
-                      <td className="py-2.5 px-3 font-mono text-slate-400">
-                        {po.expected_date}
-                      </td>
-                      <td className="py-2.5 px-3">
-                        <span
-                          className={`px-2 py-0.5 rounded text-[10px] font-semibold ${
-                            po.status === "Received"
-                              ? "bg-emerald-500/20 text-emerald-300"
-                              : "bg-amber-500/20 text-amber-300"
+                  {filteredPurchaseOrders.map((po, idx) => {
+                    const isExpanded = expandedPoId === po.id;
+                    return (
+                      <React.Fragment key={po.id}>
+                        <tr
+                          onClick={() => {
+                            setExpandedPoId((prev) =>
+                              prev === po.id ? null : po.id
+                            );
+                            loadPoIntoForm(po, idx);
+                          }}
+                          className={`cursor-pointer transition-colors ${
+                            isExpanded
+                              ? "bg-emerald-500/15"
+                              : "hover:bg-slate-800/60"
                           }`}
                         >
-                          {po.status}
-                        </span>
-                      </td>
-                      <td className="py-2.5 px-3 text-slate-400 truncate max-w-[200px]">
-                        {po.memo || "—"}
-                      </td>
-                      <td className="py-2.5 px-3 text-right font-mono font-bold text-slate-200">
-                        {formatCents(po.total_cents)}
-                      </td>
-                      <td className="py-2.5 px-3 text-right space-x-2">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const v = vendors.find((x) => x.id === po.vendor_id);
-                            setPrintableDoc({
-                              kind: "VOUCHER",
-                              docTypeTitle: "PURCHASE ORDER",
-                              docNumber: po.po_number,
-                              docDate: po.po_date,
-                              dueOrExpDate: po.expected_date,
-                              dueOrExpLabel: "Expected Delivery",
-                              partyLabel: "Vendor",
-                              partyName: po.vendor_name,
-                              partyAddress: v?.address,
-                              statusBadge: po.status,
-                              memo: po.memo,
-                              subtotalCents: po.total_cents,
-                              totalCents: po.total_cents,
-                              lines: po.lines.map((l) => {
-                                const acct = expenseAndAssetAccounts.find(
-                                  (a) => a.account.id === l.expense_account_id
-                                );
-                                return {
-                                  item:
-                                    l.item_name ||
-                                    (acct
-                                      ? `${acct.account.code} · ${acct.account.name}`
-                                      : "Item"),
-                                  description: l.description,
-                                  qty: String(l.quantity),
-                                  rateCents: l.unit_cost_cents,
-                                  amountCents: l.amount_cents,
-                                };
-                              }),
-                            });
-                          }}
-                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px]"
-                        >
-                          <Printer className="w-3 h-3" /> Print
-                        </button>
-                        {po.status === "Open" && (
-                          <button
-                            type="button"
-                            onClick={() => handleReceivePoIntoBill(po)}
-                            className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/30 border border-emerald-500/30 text-[11px] font-semibold"
+                          <td className="py-2.5 px-3 font-mono font-semibold text-emerald-400">
+                            <div className="flex items-center gap-1.5">
+                              {isExpanded ? (
+                                <ChevronDown className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                              ) : (
+                                <ChevronRight className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                              )}
+                              <span>{po.po_number}</span>
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-3 font-medium text-slate-100">
+                            {po.vendor_name}
+                          </td>
+                          <td className="py-2.5 px-3 font-mono text-slate-300">
+                            {po.po_date}
+                          </td>
+                          <td className="py-2.5 px-3 font-mono text-slate-400">
+                            {po.expected_date}
+                          </td>
+                          <td className="py-2.5 px-3">
+                            <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 font-mono text-[10px]">
+                              {po.lines.length}{" "}
+                              {po.lines.length === 1 ? "line" : "lines"}
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-3">
+                            <span
+                              className={`px-2 py-0.5 rounded text-[10px] font-semibold ${
+                                po.status === "Received"
+                                  ? "bg-emerald-500/20 text-emerald-300"
+                                  : "bg-amber-500/20 text-amber-300"
+                              }`}
+                            >
+                              {po.status}
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-3 text-slate-400 truncate max-w-[200px]">
+                            {po.memo || "—"}
+                          </td>
+                          <td className="py-2.5 px-3 text-right font-mono font-bold text-slate-200">
+                            {formatCents(po.total_cents)}
+                          </td>
+                          <td
+                            className="py-2.5 px-3 text-right space-x-2"
+                            onClick={(e) => e.stopPropagation()}
                           >
-                            Receive Into Bill <ArrowRight className="w-3 h-3" />
-                          </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setExpandedPoId((prev) =>
+                                  prev === po.id ? null : po.id
+                                );
+                                loadPoIntoForm(po, idx);
+                              }}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-emerald-300 text-[11px] font-medium"
+                            >
+                              {isExpanded ? "Hide Lines" : "View Lines"}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const v = vendors.find(
+                                  (x) => x.id === po.vendor_id
+                                );
+                                setPrintableDoc({
+                                  kind: "VOUCHER",
+                                  docTypeTitle: "PURCHASE ORDER",
+                                  docNumber: po.po_number,
+                                  docDate: po.po_date,
+                                  dueOrExpDate: po.expected_date,
+                                  dueOrExpLabel: "Expected Delivery",
+                                  partyLabel: "Vendor",
+                                  partyName: po.vendor_name,
+                                  partyAddress: v?.address,
+                                  statusBadge: po.status,
+                                  memo: po.memo,
+                                  subtotalCents: po.total_cents,
+                                  totalCents: po.total_cents,
+                                  lines: po.lines.map((l) => {
+                                    const acct = expenseAndAssetAccounts.find(
+                                      (a) =>
+                                        a.account.id === l.expense_account_id
+                                    );
+                                    return {
+                                      item:
+                                        l.item_name ||
+                                        (acct
+                                          ? `${acct.account.code} · ${acct.account.name}`
+                                          : "Item"),
+                                      description: l.description,
+                                      qty: String(l.quantity),
+                                      rateCents: l.unit_cost_cents,
+                                      amountCents: l.amount_cents,
+                                    };
+                                  }),
+                                });
+                              }}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px]"
+                            >
+                              <Printer className="w-3 h-3" /> Print
+                            </button>
+                            {po.status === "Open" && (
+                              <button
+                                type="button"
+                                onClick={() => handleReceivePoIntoBill(po)}
+                                className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/30 border border-emerald-500/30 text-[11px] font-semibold"
+                              >
+                                Receive Into Bill{" "}
+                                <ArrowRight className="w-3 h-3" />
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+
+                        {isExpanded && (
+                          <tr className="bg-slate-950/90">
+                            <td colSpan={9} className="p-4">
+                              <div className="border border-emerald-500/30 rounded-xl bg-slate-900/90 p-4 space-y-3 shadow-lg">
+                                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-2.5">
+                                  <div>
+                                    <div className="flex items-center gap-2">
+                                      <span className="text-xs font-bold uppercase tracking-wider text-emerald-400">
+                                        Purchase Order {po.po_number} — Line
+                                        Items ({po.lines.length})
+                                      </span>
+                                      <span className="px-2 py-0.5 rounded bg-slate-800 text-[10px] font-mono text-slate-300">
+                                        Vendor: {po.vendor_name}
+                                      </span>
+                                    </div>
+                                    {po.memo && (
+                                      <p className="text-[11px] text-slate-400 mt-0.5">
+                                        Memo: {po.memo}
+                                      </p>
+                                    )}
+                                  </div>
+                                  <div className="flex items-center gap-2">
+                                    <span className="text-xs font-mono text-slate-300">
+                                      PO Total:{" "}
+                                      <strong className="text-emerald-400">
+                                        {formatCents(po.total_cents)}
+                                      </strong>
+                                    </span>
+                                  </div>
+                                </div>
+
+                                <div className="overflow-x-auto border border-slate-800 rounded-lg">
+                                  <table className="w-full text-left border-collapse text-xs">
+                                    <thead>
+                                      <tr className="bg-slate-950/80 text-[10px] uppercase tracking-wider text-slate-400 border-b border-slate-800">
+                                        <th className="py-2 px-3 w-12">
+                                          Line #
+                                        </th>
+                                        <th className="py-2 px-3">
+                                          Item / SKU
+                                        </th>
+                                        <th className="py-2 px-3">
+                                          Expense / Asset Account
+                                        </th>
+                                        <th className="py-2 px-3">
+                                          Description
+                                        </th>
+                                        <th className="py-2 px-3 text-right">
+                                          Qty
+                                        </th>
+                                        <th className="py-2 px-3 text-right">
+                                          Unit Cost
+                                        </th>
+                                        <th className="py-2 px-3">Class</th>
+                                        <th className="py-2 px-3 text-right">
+                                          Amount
+                                        </th>
+                                      </tr>
+                                    </thead>
+                                    <tbody className="divide-y divide-slate-800/60">
+                                      {po.lines.map((line) => {
+                                        const acct =
+                                          expenseAndAssetAccounts.find(
+                                            (a) =>
+                                              a.account.id ===
+                                              line.expense_account_id
+                                          );
+                                        return (
+                                          <tr
+                                            key={line.id}
+                                            className="hover:bg-slate-800/40"
+                                          >
+                                            <td className="py-2 px-3 font-mono text-slate-500">
+                                              {line.line_number}
+                                            </td>
+                                            <td className="py-2 px-3 font-mono font-semibold text-emerald-300">
+                                              {line.item_name || "—"}
+                                            </td>
+                                            <td className="py-2 px-3 text-slate-300">
+                                              {acct
+                                                ? `${acct.account.code} · ${acct.account.name}`
+                                                : "Inventory Asset"}
+                                            </td>
+                                            <td className="py-2 px-3 text-slate-200">
+                                              {line.description || "—"}
+                                            </td>
+                                            <td className="py-2 px-3 text-right font-mono text-slate-200">
+                                              {line.quantity}
+                                            </td>
+                                            <td className="py-2 px-3 text-right font-mono text-slate-300">
+                                              {formatCents(
+                                                line.unit_cost_cents
+                                              )}
+                                            </td>
+                                            <td className="py-2 px-3 text-slate-400">
+                                              {line.class_name || "—"}
+                                            </td>
+                                            <td className="py-2 px-3 text-right font-mono font-bold text-slate-100">
+                                              {formatCents(line.amount_cents)}
+                                            </td>
+                                          </tr>
+                                        );
+                                      })}
+                                    </tbody>
+                                  </table>
+                                </div>
+                              </div>
+                            </td>
+                          </tr>
                         )}
-                      </td>
-                    </tr>
-                  ))}
+                      </React.Fragment>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>

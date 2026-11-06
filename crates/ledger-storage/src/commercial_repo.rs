@@ -1389,7 +1389,8 @@ impl LedgerStorage {
             .sqlite
             .prepare(
                 "SELECT id, po_id, line_number, expense_account_id, item_id, item_name,
-                        description, quantity, unit_cost_cents, amount_cents,
+                        description, quantity, COALESCE(quantity_received, 0),
+                        unit_cost_cents, amount_cents,
                         customer_job_id, customer_job_name, class_name
                  FROM purchase_order_lines
                  WHERE po_id = ?1
@@ -1409,11 +1410,12 @@ impl LedgerStorage {
                         item_name: row.get(5)?,
                         description: row.get(6)?,
                         quantity: row.get(7)?,
-                        unit_cost_cents: row.get(8)?,
-                        amount_cents: row.get(9)?,
-                        customer_job_id: row.get(10)?,
-                        customer_job_name: row.get(11)?,
-                        class_name: row.get(12)?,
+                        quantity_received: row.get(8)?,
+                        unit_cost_cents: row.get(9)?,
+                        amount_cents: row.get(10)?,
+                        customer_job_id: row.get(11)?,
+                        customer_job_name: row.get(12)?,
+                        class_name: row.get(13)?,
                     })
                 })
                 .map_err(|e| LedgerError::Storage(e.to_string()))?;
@@ -1660,6 +1662,10 @@ impl LedgerStorage {
                 params![bill.id, po.id],
             )
             .map_err(|e| LedgerError::Storage(e.to_string()))?;
+        let _ = self.sqlite.execute(
+            "UPDATE purchase_order_lines SET quantity_received = quantity WHERE po_id = ?1",
+            params![po.id],
+        );
 
         Ok(bill)
     }

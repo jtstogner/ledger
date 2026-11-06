@@ -345,6 +345,9 @@ export interface CatalogItem {
   income_account_id: string | null;
   expense_account_id: string | null;
   asset_account_id: string | null;
+  quantity_on_hand: number;
+  reorder_point: number;
+  average_cost_cents: number;
   is_taxable: boolean;
   is_active: boolean;
   created_at: string;
@@ -573,6 +576,7 @@ export interface NewCustomerInput {
 }
 
 export interface NewCatalogItemInput {
+  id?: string | null;
   name: string;
   item_type: string;
   description: string;
@@ -580,6 +584,9 @@ export interface NewCatalogItemInput {
   purchase_cost_cents: number;
   income_account_id: string | null;
   expense_account_id: string | null;
+  asset_account_id?: string | null;
+  quantity_on_hand?: number | null;
+  reorder_point?: number | null;
   is_taxable: boolean;
 }
 

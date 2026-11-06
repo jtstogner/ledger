@@ -209,6 +209,8 @@ pub struct NewCustomerInput {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NewCatalogItemInput {
+    #[serde(default)]
+    pub id: Option<String>,
     pub name: String,
     pub item_type: String,
     pub description: String,
@@ -216,6 +218,12 @@ pub struct NewCatalogItemInput {
     pub purchase_cost_cents: i64,
     pub income_account_id: Option<String>,
     pub expense_account_id: Option<String>,
+    #[serde(default)]
+    pub asset_account_id: Option<String>,
+    #[serde(default)]
+    pub quantity_on_hand: Option<i64>,
+    #[serde(default)]
+    pub reorder_point: Option<i64>,
     pub is_taxable: bool,
 }
 
@@ -411,5 +419,143 @@ pub struct NewCreditMemoInput {
     pub tax_rate_bps: i64,
     pub apply_to_invoice_id: Option<String>,
     pub lines: Vec<NewInvoiceLineInput>,
+}
+
+// ============================================================================
+// Phase 14 & 15: Sales Orders, Progress Invoicing, Statements & Price Levels
+// ============================================================================
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SalesOrderLine {
+    pub id: String,
+    pub so_id: String,
+    pub line_number: usize,
+    pub item_id: Option<String>,
+    pub item_name: String,
+    pub description: String,
+    pub quantity_ordered_hundredths: i64,
+    pub quantity_fulfilled_hundredths: i64,
+    pub unit_price_cents: i64,
+    pub amount_cents: i64,
+    pub income_account_id: String,
+    pub class_name: Option<String>,
+    pub is_taxable: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SalesOrder {
+    pub id: String,
+    pub so_number: String,
+    pub customer_id: String,
+    pub customer_name: String,
+    pub so_date: String,
+    pub ship_date: String,
+    pub status: String, // "OPEN" | "PARTIAL" | "FULFILLED" | "CLOSED"
+    pub memo: String,
+    pub customer_message: String,
+    pub subtotal_cents: i64,
+    pub tax_rate_bps: i64,
+    pub tax_cents: i64,
+    pub total_cents: i64,
+    pub converted_invoice_id: Option<String>,
+    pub converted_invoice_number: Option<String>,
+    pub created_at: String,
+    pub lines: Vec<SalesOrderLine>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NewSalesOrderInput {
+    pub so_number: Option<String>,
+    pub customer_id: String,
+    pub so_date: String,
+    pub ship_date: String,
+    pub memo: String,
+    pub customer_message: String,
+    pub tax_rate_bps: i64,
+    pub lines: Vec<NewInvoiceLineInput>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FulfillSalesOrderLineSpec {
+    pub line_number: usize,
+    pub quantity_to_fulfill_hundredths: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FulfillSalesOrderInput {
+    pub sales_order_id: String,
+    pub invoice_date: String,
+    pub due_date: String,
+    pub ar_account_id: Option<String>,
+    pub line_specs: Option<Vec<FulfillSalesOrderLineSpec>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProgressInvoiceEstimateInput {
+    pub estimate_id: String,
+    /// Milestone percentage in basis points (e.g. 2500 = 25%, 5000 = 50%, 10000 = 100%)
+    pub percentage_bps: i64,
+    pub invoice_date: String,
+    pub due_date: String,
+    pub ar_account_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CustomerStatementLine {
+    pub date: String,
+    pub doc_type: String,
+    pub doc_number: String,
+    pub description: String,
+    pub charge_cents: i64,
+    pub credit_cents: i64,
+    pub running_balance_cents: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CustomerStatementReport {
+    pub customer_id: String,
+    pub customer_name: String,
+    pub company_name: String,
+    pub billing_address: String,
+    pub start_date: String,
+    pub end_date: String,
+    pub opening_balance_cents: i64,
+    pub lines: Vec<CustomerStatementLine>,
+    pub total_charges_cents: i64,
+    pub total_credits_cents: i64,
+    pub ending_balance_cents: i64,
+    pub current_cents: i64,
+    pub days_1_30_cents: i64,
+    pub days_31_60_cents: i64,
+    pub days_61_90_cents: i64,
+    pub over_90_cents: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AssessFinanceChargeInput {
+    pub as_of_date: String,
+    pub annual_rate_bps: i64, // e.g., 1800 = 18.00% APR
+    pub min_charge_cents: i64,
+    pub grace_days: i64,
+    pub ar_account_id: Option<String>,
+    pub income_account_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PriceLevel {
+    pub id: String,
+    pub name: String,
+    pub level_type: String, // "FIXED_PCT"
+    /// Adjustment in basis points (-1500 = -15.0% discount, +1000 = +10.0% markup)
+    pub adjustment_bps: i64,
+    pub is_active: bool,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpsertPriceLevelInput {
+    pub id: Option<String>,
+    pub name: String,
+    pub adjustment_bps: i64,
 }
 

@@ -113,6 +113,10 @@ impl LedgerStorage {
         self.sqlite
             .execute_batch(schema::SQLITE_SCHEMA_DDL)
             .map_err(|e| LedgerError::Storage(format!("SQLite schema init failed: {}", e)))?;
+        let _ = self.sqlite.execute(
+            "ALTER TABLE purchase_order_lines ADD COLUMN quantity_received INTEGER NOT NULL DEFAULT 0",
+            [],
+        );
         self.duckdb
             .execute_batch(schema::DUCKDB_SCHEMA_DDL)
             .map_err(|e| LedgerError::Storage(format!("DuckDB schema init failed: {}", e)))?;
@@ -2985,13 +2989,13 @@ mod tests {
         assert_eq!(unlocked_preview.encryption_status, "UNLOCKED");
         assert_eq!(unlocked_preview.detected_format, "QBB_ENCRYPTED");
         assert!(unlocked_preview.is_balanced);
-        assert_eq!(unlocked_preview.transactions.len(), 3);
+        assert_eq!(unlocked_preview.transactions.len(), 5);
         assert!(!unlocked_preview.accounts.is_empty());
 
         let commit = storage
             .commit_qb_import(unlocked_preview, false, None)
             .unwrap();
-        assert_eq!(commit.imported_transactions, 3);
+        assert_eq!(commit.imported_transactions, 5);
         assert!(commit.is_trial_balance_verified);
 
         // 4. Verify exporting company to encrypted .QBB and round-tripping
@@ -3007,7 +3011,7 @@ mod tests {
             .unwrap();
         assert_eq!(roundtrip_preview.encryption_status, "UNLOCKED");
         assert!(roundtrip_preview.is_balanced);
-        assert_eq!(roundtrip_preview.transactions.len(), 3);
+        assert_eq!(roundtrip_preview.transactions.len(), 5);
     }
 
     #[test]
@@ -3065,13 +3069,15 @@ mod tests {
             .commit_qb_import(preview_merge, true, Some("Imported Clean Co".to_string()))
             .expect("commit_qb_import create_new_company mode should succeed without FK error");
         assert!(res_new_co.is_trial_balance_verified);
+        assert!(!storage.list_purchase_orders().unwrap().is_empty());
+        assert!(!storage.list_estimates().unwrap().is_empty());
 
         let qbb_path = "/home/jts/Downloads/EquadentV2017_08Apr17_2 Restore 03.09.25 (Backup Nov 03,2026  09 36 AM).QBB";
         if std::path::Path::new(qbb_path).exists() {
             use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
             use std::io::Read;
             let mut f = std::fs::File::open(qbb_path).unwrap();
-            let mut buf = vec![0u8; 6 * 1024 * 1024];
+            let mut buf = vec![0u8; 24 * 1024 * 1024];
             let n = f.read(&mut buf).unwrap();
             buf.truncate(n);
             let b64_content = format!("QBB_BASE64:{}", BASE64.encode(&buf));
@@ -3107,12 +3113,53 @@ mod tests {
             assert!(eq_new.is_trial_balance_verified);
             assert!(eq_new.imported_accounts >= 90);
             assert!(eq_new.imported_entities >= 200);
-            assert!(eq_new.imported_transactions >= 25);
+            assert!(eq_new.imported_transactions >= 100);
             assert!(!storage.list_invoices(None, None).unwrap().is_empty());
             assert!(!storage.list_vendor_bills(None, None).unwrap().is_empty());
+            assert!(!storage.list_purchase_orders().unwrap().is_empty());
+            assert!(!storage.list_customer_payments(false).unwrap().is_empty());
+            assert!(!storage.list_direct_disbursements().unwrap().is_empty());
             assert!(!storage.list_items().unwrap().is_empty());
             assert!(storage.list_customers().unwrap().len() >= 15);
             assert!(storage.list_vendors().unwrap().len() >= 100);
+
+            // Verify inventory items have complete product data (cost, sales price, GL accounts, QOH)
+            let imported_items = storage.list_items().unwrap();
+            let first_item = &imported_items[0];
+            assert!(first_item.purchase_cost_cents > 0);
+            assert!(first_item.sales_price_cents > 0);
+            assert!(first_item.quantity_on_hand > 0);
+            assert!(first_item.income_account_id.is_some());
+            assert!(first_item.expense_account_id.is_some());
+            assert!(first_item.asset_account_id.is_some());
+
+            let inv_val = storage.get_inventory_valuation_report("2026-12-31").unwrap();
+            assert!(!inv_val.rows.is_empty());
+            assert!(inv_val.total_quantity > 0);
+            assert!(inv_val.total_asset_value_cents > 0);
+
+            // Verify editing an existing product in-place by id (including renaming SKU and updating stock/cost)
+            let edited = storage
+                .create_catalog_item(ledger_core::NewCatalogItemInput {
+                    id: Some(first_item.id.clone()),
+                    name: format!("{}-PRO", first_item.name),
+                    item_type: "INVENTORY".to_string(),
+                    description: "Updated Dental Surgical Kit".to_string(),
+                    sales_price_cents: 24_500,
+                    purchase_cost_cents: 14_000,
+                    income_account_id: first_item.income_account_id.clone(),
+                    expense_account_id: first_item.expense_account_id.clone(),
+                    asset_account_id: first_item.asset_account_id.clone(),
+                    quantity_on_hand: Some(42),
+                    reorder_point: Some(10),
+                    is_taxable: true,
+                })
+                .unwrap();
+            assert_eq!(edited.id, first_item.id);
+            assert_eq!(edited.quantity_on_hand, 42);
+            assert_eq!(edited.reorder_point, 10);
+            assert_eq!(edited.purchase_cost_cents, 14_000);
+            assert_eq!(edited.sales_price_cents, 24_500);
         }
     }
 

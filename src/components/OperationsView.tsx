@@ -88,6 +88,22 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
     "Physical warehouse cycle count adjustment"
   );
 
+  // Product / Inventory Item Edit Modal state
+  const [showProductModal, setShowProductModal] = useState<boolean>(false);
+  const [editProdId, setEditProdId] = useState<string | null>(null);
+  const [editProdName, setEditProdName] = useState<string>("");
+  const [editProdType, setEditProdType] = useState<string>("INVENTORY");
+  const [editProdDesc, setEditProdDesc] = useState<string>("");
+  const [editProdCostStr, setEditProdCostStr] = useState<string>("95.00");
+  const [editProdPriceStr, setEditProdPriceStr] = useState<string>("150.00");
+  const [editProdQtyStr, setEditProdQtyStr] = useState<string>("10");
+  const [editProdReorderStr, setEditProdReorderStr] = useState<string>("5");
+  const [editProdAssetAcctId, setEditProdAssetAcctId] = useState<string>("");
+  const [editProdIncomeAcctId, setEditProdIncomeAcctId] = useState<string>("");
+  const [editProdExpenseAcctId, setEditProdExpenseAcctId] = useState<string>("");
+  const [editProdTaxable, setEditProdTaxable] = useState<boolean>(true);
+  const [savingProduct, setSavingProduct] = useState<boolean>(false);
+
   // 2. Memorized Transactions state
   const [memorizedList, setMemorizedList] = useState<MemorizedTransaction[]>(
     []
@@ -315,6 +331,99 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
     if (found) {
       setAdjNewQty(String(found.quantity_on_hand));
       setAdjUnitCostStr(centsToInputString(found.average_cost_cents));
+    }
+  };
+
+  const handleOpenNewProduct = () => {
+    setEditProdId(null);
+    setEditProdName("");
+    setEditProdType("INVENTORY");
+    setEditProdDesc("");
+    setEditProdCostStr("95.00");
+    setEditProdPriceStr("150.00");
+    setEditProdQtyStr("10");
+    setEditProdReorderStr("5");
+    setEditProdAssetAcctId(adjAssetAcctId);
+    setEditProdIncomeAcctId(convIncomeAcctId);
+    setEditProdExpenseAcctId(adjOffsetAcctId);
+    setEditProdTaxable(true);
+    setShowProductModal(true);
+  };
+
+  const handleOpenEditProduct = (itemId: string) => {
+    const cat = items.find((i) => i.id === itemId);
+    const valRow = invReport?.rows.find((r) => r.item_id === itemId);
+    if (!cat && !valRow) return;
+    setEditProdId(itemId);
+    setEditProdName(cat?.name ?? valRow?.item_name ?? "");
+    setEditProdType(cat?.item_type ?? valRow?.item_type ?? "INVENTORY");
+    setEditProdDesc(cat?.description ?? valRow?.description ?? "");
+    const costCents =
+      valRow?.average_cost_cents ?? cat?.purchase_cost_cents ?? 0;
+    const priceCents =
+      valRow?.sales_price_cents ?? cat?.sales_price_cents ?? 0;
+    setEditProdCostStr(centsToInputString(costCents));
+    setEditProdPriceStr(centsToInputString(priceCents));
+    setEditProdQtyStr(
+      String(valRow?.quantity_on_hand ?? cat?.quantity_on_hand ?? 0)
+    );
+    setEditProdReorderStr(
+      String(valRow?.reorder_point ?? cat?.reorder_point ?? 5)
+    );
+    setEditProdAssetAcctId(
+      valRow?.asset_account_id ?? cat?.asset_account_id ?? adjAssetAcctId
+    );
+    setEditProdIncomeAcctId(cat?.income_account_id ?? convIncomeAcctId);
+    setEditProdExpenseAcctId(
+      valRow?.expense_account_id ?? cat?.expense_account_id ?? adjOffsetAcctId
+    );
+    setEditProdTaxable(cat?.is_taxable ?? true);
+    setShowProductModal(true);
+  };
+
+  const handleSaveProduct = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingProduct(true);
+    setBannerError(null);
+    setBannerSuccess(null);
+    try {
+      const isInv =
+        editProdType.toUpperCase().includes("INV") ||
+        editProdType.toUpperCase().includes("PART");
+      const qty = parseInt(editProdQtyStr, 10);
+      const reorderPt = parseInt(editProdReorderStr, 10);
+      const saved = await ledgerApi.createCatalogItem({
+        id: editProdId,
+        name: editProdName.trim(),
+        item_type: editProdType,
+        description: editProdDesc.trim(),
+        purchase_cost_cents: parseDollarsToCents(editProdCostStr),
+        sales_price_cents: parseDollarsToCents(editProdPriceStr),
+        income_account_id: editProdIncomeAcctId || null,
+        expense_account_id: editProdExpenseAcctId || null,
+        asset_account_id: isInv ? editProdAssetAcctId || null : null,
+        quantity_on_hand: isInv ? (Number.isNaN(qty) ? 0 : qty) : null,
+        reorder_point: isInv
+          ? Number.isNaN(reorderPt)
+            ? 5
+            : reorderPt
+          : null,
+        is_taxable: editProdTaxable,
+      });
+      setShowProductModal(false);
+      setBannerSuccess(
+        `${editProdId ? "Updated" : "Created"} product "${saved.name}" (${
+          saved.quantity_on_hand
+        } on hand @ ${formatCents(saved.purchase_cost_cents)} cost / ${formatCents(
+          saved.sales_price_cents
+        )} retail).`
+      );
+      await loadAllPhase6Data();
+      await onDataChanged();
+    } catch (err: any) {
+      setBannerError(String(err));
+    } finally {
+      setSavingProduct(false);
     }
   };
 
@@ -974,8 +1083,11 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                       Inventory Valuation Summary (As of {invAsOfDate})
                     </h2>
                     <p className="text-[11px] text-slate-400">
-                      Click any row to load into the Adjust Quantity/Value on
-                      Hand worksheet
+                      Click any row to load into Adjust Quantity/Value, or click{" "}
+                      <span className="text-emerald-300 font-semibold">
+                        Edit Product
+                      </span>{" "}
+                      to edit full product details
                     </p>
                   </div>
                   <div className="flex items-center gap-2">
@@ -1005,6 +1117,14 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                       className="px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white font-mono"
                     />
                     <button
+                      type="button"
+                      onClick={handleOpenNewProduct}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      New Product
+                    </button>
+                    <button
                       onClick={loadAllPhase6Data}
                       className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 cursor-pointer"
                       title="Refresh Valuation"
@@ -1021,14 +1141,17 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                   <table className="w-full text-xs text-left">
                     <thead className="text-[10px] uppercase tracking-wider text-slate-400 bg-slate-950/60 border-b border-slate-800">
                       <tr>
-                        <th className="py-2.5 px-3">Item / Assembly</th>
-                        <th className="py-2.5 px-3">Type</th>
-                        <th className="py-2.5 px-3 text-right">On Hand</th>
-                        <th className="py-2.5 px-3 text-right">Reorder Pt</th>
-                        <th className="py-2.5 px-3 text-right">Avg Cost</th>
-                        <th className="py-2.5 px-3 text-right">Asset Value</th>
-                        <th className="py-2.5 px-3 text-right">% of Inv</th>
-                        <th className="py-2.5 px-3 text-center">Status</th>
+                        <th className="py-2.5 px-3">Product / SKU</th>
+                        <th className="py-2.5 px-2">Type</th>
+                        <th className="py-2.5 px-2 text-right">On Hand</th>
+                        <th className="py-2.5 px-2 text-right">Reorder</th>
+                        <th className="py-2.5 px-2 text-right">Avg Cost</th>
+                        <th className="py-2.5 px-2 text-right">Sales Price</th>
+                        <th className="py-2.5 px-2 text-right">Asset Value</th>
+                        <th className="py-2.5 px-2 text-right">Retail Value</th>
+                        <th className="py-2.5 px-2 text-right">% Inv</th>
+                        <th className="py-2.5 px-2 text-center">Status</th>
+                        <th className="py-2.5 px-3 text-right">Action</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-800/60">
@@ -1038,39 +1161,64 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                           onClick={() =>
                             handleSelectInventoryItemForAdjustment(r.item_id)
                           }
+                          onDoubleClick={() => handleOpenEditProduct(r.item_id)}
                           className={`hover:bg-slate-800/50 cursor-pointer transition ${
                             adjItemId === r.item_id ? "bg-emerald-500/10" : ""
                           }`}
                         >
                           <td className="py-2.5 px-3">
-                            <div className="font-semibold text-white">
-                              {r.item_name}
-                            </div>
-                            <div className="text-[11px] text-slate-400 truncate max-w-xs">
-                              {r.description}
-                            </div>
+                            {r.item_name.includes(" — ") ? (
+                              <>
+                                <div className="font-semibold text-white">
+                                  {r.item_name.split(" — ").slice(1).join(" — ")}
+                                </div>
+                                <div className="flex items-center gap-1.5 mt-0.5">
+                                  <span className="px-1.5 py-0.2 rounded bg-emerald-500/15 text-emerald-300 font-mono text-[10px] font-semibold">
+                                    SKU: {r.item_name.split(" — ")[0]}
+                                  </span>
+                                  <span className="text-[11px] text-slate-400 truncate max-w-xs">
+                                    {r.description}
+                                  </span>
+                                </div>
+                              </>
+                            ) : (
+                              <>
+                                <div className="font-semibold text-white">
+                                  {r.item_name}
+                                </div>
+                                <div className="text-[11px] text-slate-400 truncate max-w-xs">
+                                  {r.description}
+                                </div>
+                              </>
+                            )}
                           </td>
-                          <td className="py-2.5 px-3">
+                          <td className="py-2.5 px-2">
                             <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 font-mono text-[10px]">
                               {r.item_type}
                             </span>
                           </td>
-                          <td className="py-2.5 px-3 text-right font-mono font-bold text-white">
+                          <td className="py-2.5 px-2 text-right font-mono font-bold text-white">
                             {r.quantity_on_hand}
                           </td>
-                          <td className="py-2.5 px-3 text-right font-mono text-slate-400">
+                          <td className="py-2.5 px-2 text-right font-mono text-slate-400">
                             {r.reorder_point}
                           </td>
-                          <td className="py-2.5 px-3 text-right font-mono text-slate-200">
+                          <td className="py-2.5 px-2 text-right font-mono text-slate-200">
                             {formatCents(r.average_cost_cents)}
                           </td>
-                          <td className="py-2.5 px-3 text-right font-mono font-semibold text-emerald-400">
+                          <td className="py-2.5 px-2 text-right font-mono text-sky-300">
+                            {formatCents(r.sales_price_cents)}
+                          </td>
+                          <td className="py-2.5 px-2 text-right font-mono font-semibold text-emerald-400">
                             {formatCents(r.asset_value_cents)}
                           </td>
-                          <td className="py-2.5 px-3 text-right font-mono text-slate-300">
+                          <td className="py-2.5 px-2 text-right font-mono text-sky-400">
+                            {formatCents(r.retail_value_cents)}
+                          </td>
+                          <td className="py-2.5 px-2 text-right font-mono text-slate-300">
                             {(r.percent_of_total_bps / 100).toFixed(1)}%
                           </td>
-                          <td className="py-2.5 px-3 text-center">
+                          <td className="py-2.5 px-2 text-center">
                             {r.needs_reorder ? (
                               <span className="px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30 font-mono text-[10px]">
                                 REORDER
@@ -1080,6 +1228,18 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                                 IN STOCK
                               </span>
                             )}
+                          </td>
+                          <td
+                            className="py-2.5 px-3 text-right"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => handleOpenEditProduct(r.item_id)}
+                              className="px-2.5 py-1 rounded-md border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 text-[11px] font-semibold cursor-pointer"
+                            >
+                              Edit Product
+                            </button>
                           </td>
                         </tr>
                       ))}
@@ -2439,6 +2599,215 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
           </div>
         )}
       </div>
+
+      {/* Product / Inventory Asset Edit Modal */}
+      {showProductModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-xs p-4"
+          onClick={() => setShowProductModal(false)}
+        >
+          <div
+            className="w-full max-w-2xl rounded-xl border border-slate-700 bg-slate-900 text-slate-100 shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-5 py-3 bg-[#1e3a5f] text-white">
+              <div className="flex items-center gap-2.5">
+                <Package className="w-4 h-4 text-emerald-300" />
+                <span className="text-xs font-bold uppercase tracking-wider">
+                  {editProdId
+                    ? `Edit Inventory Product — ${editProdName}`
+                    : "New Inventory Product / Part"}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowProductModal(false)}
+                className="text-white/80 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <form onSubmit={handleSaveProduct} className="p-5 space-y-4 text-xs">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                <div>
+                  <label className="block font-semibold text-slate-300 mb-1">
+                    Product / Item Type
+                  </label>
+                  <ThemedSelect
+                    value={editProdType}
+                    onChange={setEditProdType}
+                    options={[
+                      {
+                        value: "INVENTORY",
+                        label: "Inventory Part (Tracked Stock & Avg Cost)",
+                      },
+                      {
+                        value: "Inventory Assembly",
+                        label: "Inventory Assembly (Bundled Kit / BOM)",
+                      },
+                      {
+                        value: "NON_INVENTORY",
+                        label: "Non-Inventory Part (Materials / Supplies)",
+                      },
+                      {
+                        value: "SERVICE",
+                        label: "Service (Hourly / Retainer / Consulting)",
+                      },
+                    ]}
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-300 mb-1">
+                    Product Name / SKU Code
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={editProdName}
+                    onChange={(e) => setEditProdName(e.target.value)}
+                    placeholder="e.g. 02152 or Dental Handpiece Kit"
+                    className="w-full px-3 py-1.5 rounded-lg border border-slate-700 bg-slate-950 text-white font-semibold"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-300 mb-1">
+                  Product Description (Sales, Purchase Orders &amp; Bills)
+                </label>
+                <input
+                  type="text"
+                  value={editProdDesc}
+                  onChange={(e) => setEditProdDesc(e.target.value)}
+                  placeholder="Full product description, specifications, and preferred vendor..."
+                  className="w-full px-3 py-1.5 rounded-lg border border-slate-700 bg-slate-950 text-white"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-3 p-3.5 rounded-xl border border-slate-800 bg-slate-950/60">
+                <div>
+                  <label className="block font-semibold text-slate-300 mb-1">
+                    Purchase Cost ($)
+                  </label>
+                  <input
+                    type="text"
+                    value={editProdCostStr}
+                    onChange={(e) => setEditProdCostStr(e.target.value)}
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-700 bg-slate-900 text-white font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-300 mb-1">
+                    Sales Price ($)
+                  </label>
+                  <input
+                    type="text"
+                    value={editProdPriceStr}
+                    onChange={(e) => setEditProdPriceStr(e.target.value)}
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-700 bg-slate-900 text-white font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-300 mb-1">
+                    Qty on Hand
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={editProdQtyStr}
+                    onChange={(e) => setEditProdQtyStr(e.target.value)}
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-700 bg-slate-900 text-white font-mono font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-300 mb-1">
+                    Reorder Point
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={editProdReorderStr}
+                    onChange={(e) => setEditProdReorderStr(e.target.value)}
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-700 bg-slate-900 text-white font-mono"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-300 mb-1">
+                    Inventory Asset Account
+                  </label>
+                  <AccountSelect
+                    accounts={accounts.filter(
+                      (a) => a.account.account_type === "Asset"
+                    )}
+                    value={editProdAssetAcctId}
+                    onChange={setEditProdAssetAcctId}
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-300 mb-1">
+                    Income Account (Sales)
+                  </label>
+                  <AccountSelect
+                    accounts={accounts.filter(
+                      (a) => a.account.account_type === "Revenue"
+                    )}
+                    value={editProdIncomeAcctId}
+                    onChange={setEditProdIncomeAcctId}
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-300 mb-1">
+                    COGS / Expense Account
+                  </label>
+                  <AccountSelect
+                    accounts={accounts.filter(
+                      (a) => a.account.account_type === "Expense"
+                    )}
+                    value={editProdExpenseAcctId}
+                    onChange={setEditProdExpenseAcctId}
+                  />
+                </div>
+              </div>
+
+              <label className="flex items-center gap-2 pt-1 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={editProdTaxable}
+                  onChange={(e) => setEditProdTaxable(e.target.checked)}
+                  className="rounded border-slate-600"
+                />
+                <span className="font-medium text-slate-300">
+                  Subject to Sales Tax by default
+                </span>
+              </label>
+
+              <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setShowProductModal(false)}
+                  className="px-3.5 py-1.5 rounded-lg border border-slate-700 text-xs font-medium text-slate-300 hover:bg-slate-800 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingProduct}
+                  className="px-4 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold shadow-xs cursor-pointer"
+                >
+                  {savingProduct
+                    ? "Saving..."
+                    : editProdId
+                      ? "Save Product Changes"
+                      : "Create Product"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

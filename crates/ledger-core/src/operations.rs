@@ -292,3 +292,214 @@ pub struct ExecuteYearEndCloseInput {
     pub memo: String,
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// 6. Phase 12: Employees & Payroll Center
+// ─────────────────────────────────────────────────────────────────────────────
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Employee {
+    pub id: String,
+    pub name: String,
+    pub email: String,
+    pub phone: String,
+    pub role_title: String,
+    pub compensation_type: String, // "HOURLY" | "SALARY"
+    pub hourly_rate_cents: i64,
+    pub annual_salary_cents: i64,
+    pub filing_status: String, // "SINGLE" | "MARRIED" | "HEAD_OF_HOUSEHOLD"
+    pub allowances: i64,
+    pub bank_routing_masked: String,
+    pub is_active: bool,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct NewEmployeeInput {
+    pub id: Option<String>,
+    pub name: String,
+    pub email: String,
+    pub phone: String,
+    pub role_title: String,
+    pub compensation_type: String,
+    pub hourly_rate_cents: i64,
+    pub annual_salary_cents: i64,
+    pub filing_status: String,
+    pub allowances: i64,
+    pub bank_routing_masked: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PaycheckRecord {
+    pub id: String,
+    pub check_number: String,
+    pub employee_id: String,
+    pub employee_name: String,
+    pub pay_period_start: String,
+    pub pay_period_end: String,
+    pub pay_date: String,
+    pub hours_worked_hundredths: i64,
+    pub gross_pay_cents: i64,
+    pub federal_withholding_cents: i64,
+    pub state_withholding_cents: i64,
+    pub employee_ss_cents: i64,
+    pub employee_medicare_cents: i64,
+    pub employer_taxes_cents: i64,
+    pub net_pay_cents: i64,
+    pub bank_account_id: String,
+    pub expense_account_id: String,
+    pub liability_account_id: String,
+    pub journal_entry_id: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RunPayrollInput {
+    pub employee_id: String,
+    pub pay_period_start: String,
+    pub pay_period_end: String,
+    pub pay_date: String,
+    pub hours_worked_hundredths: i64,
+    pub bank_account_id: String,
+    pub expense_account_id: Option<String>,
+    pub liability_account_id: Option<String>,
+    pub memo: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PayPayrollLiabilitiesInput {
+    pub payment_date: String,
+    pub reference_number: String,
+    pub bank_account_id: String,
+    pub liability_account_id: String,
+    pub amount_cents: i64,
+    pub memo: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PayrollSummaryReport {
+    pub start_date: String,
+    pub end_date: String,
+    pub paychecks: Vec<PaycheckRecord>,
+    pub total_gross_pay_cents: i64,
+    pub total_employee_withholdings_cents: i64,
+    pub total_employer_taxes_cents: i64,
+    pub total_net_pay_cents: i64,
+    pub current_payroll_liability_balance_cents: i64,
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 7. Phase 14: Inventory Assemblies & Bill of Materials (BOM)
+// ─────────────────────────────────────────────────────────────────────────────
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct BomComponent {
+    pub id: String,
+    pub assembly_item_id: String,
+    pub component_item_id: String,
+    pub component_item_name: String,
+    pub quantity_per_assembly: i64,
+    pub unit_cost_cents: i64,
+    pub extended_cost_cents: i64,
+    pub available_on_hand: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct BomComponentInput {
+    pub component_item_id: String,
+    pub quantity_per_assembly: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SaveItemBomInput {
+    pub assembly_item_id: String,
+    pub components: Vec<BomComponentInput>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AssemblyBuildRecord {
+    pub id: String,
+    pub build_number: String,
+    pub build_date: String,
+    pub assembly_item_id: String,
+    pub assembly_item_name: String,
+    pub quantity_built: i64,
+    pub unit_build_cost_cents: i64,
+    pub total_build_cost_cents: i64,
+    pub memo: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct BuildAssemblyInput {
+    pub assembly_item_id: String,
+    pub quantity_to_build: i64,
+    pub build_date: String,
+    pub memo: String,
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 8. Phase 16: Fixed Asset Manager & Multi-Currency Exchange Rates
+// ─────────────────────────────────────────────────────────────────────────────
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct FixedAsset {
+    pub id: String,
+    pub asset_number: String,
+    pub name: String,
+    pub category: String,
+    pub purchase_date: String,
+    pub purchase_cost_cents: i64,
+    pub salvage_value_cents: i64,
+    pub useful_life_months: i64,
+    pub depreciation_method: String, // "STRAIGHT_LINE" | "DOUBLE_DECLINING"
+    pub accumulated_depreciation_cents: i64,
+    pub net_book_value_cents: i64,
+    pub asset_account_id: String,
+    pub accum_depr_account_id: String,
+    pub depr_expense_account_id: String,
+    pub last_depreciation_date: Option<String>,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct NewFixedAssetInput {
+    pub id: Option<String>,
+    pub asset_number: Option<String>,
+    pub name: String,
+    pub category: String,
+    pub purchase_date: String,
+    pub purchase_cost_cents: i64,
+    pub salvage_value_cents: i64,
+    pub useful_life_months: i64,
+    pub depreciation_method: String,
+    pub asset_account_id: Option<String>,
+    pub accum_depr_account_id: Option<String>,
+    pub depr_expense_account_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RecordDepreciationInput {
+    pub asset_id: String,
+    pub depreciation_date: String,
+    pub months_to_depreciate: i64,
+    pub memo: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CurrencyExchangeRate {
+    pub currency_code: String,
+    pub currency_name: String,
+    pub symbol: String,
+    /// Exchange rate to USD in micro-units (1_000_000 = 1.000000 USD per 1 unit of foreign currency)
+    pub rate_to_usd_micros: i64,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct UpsertCurrencyRateInput {
+    pub currency_code: String,
+    pub currency_name: String,
+    pub symbol: String,
+    pub rate_to_usd_micros: i64,
+}
+

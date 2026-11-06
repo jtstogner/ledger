@@ -113,6 +113,7 @@ impl LedgerStorage {
                 found.id.clone()
             } else {
                 let created = self.create_catalog_item(NewCatalogItemInput {
+                    id: None,
                     name: name.to_string(),
                     item_type: item_type.to_string(),
                     description: desc.to_string(),
@@ -120,6 +121,9 @@ impl LedgerStorage {
                     purchase_cost_cents: cost_cents,
                     income_account_id: Some(income_id.clone()),
                     expense_account_id: Some(cogs_id.clone()),
+                    asset_account_id: Some(inv_asset_id.clone()),
+                    quantity_on_hand: Some(qty),
+                    reorder_point: Some(reorder_pt),
                     is_taxable: true,
                 })?;
                 let _ = self.sqlite.execute(
@@ -362,7 +366,7 @@ impl LedgerStorage {
                     i.description,
                     COALESCE(s.quantity_on_hand, 0) AS qty,
                     COALESCE(s.reorder_point, 5) AS reorder_pt,
-                    COALESCE(s.average_cost_cents, i.purchase_cost_cents) AS avg_cost,
+                    CASE WHEN COALESCE(s.average_cost_cents, 0) > 0 THEN s.average_cost_cents ELSE i.purchase_cost_cents END AS avg_cost,
                     i.sales_price_cents,
                     i.asset_account_id,
                     i.expense_account_id

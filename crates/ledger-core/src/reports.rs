@@ -311,3 +311,57 @@ pub struct GlobalFindResultRow {
     pub amount_cents: i64,
     pub cleared_status: String,
 }
+
+// ============================================================================
+// Phase 13: Budgets & Budget vs. Actual Reporting
+// ============================================================================
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct BudgetAccountTarget {
+    pub fiscal_year: i32,
+    pub account_id: String,
+    pub account_code: String,
+    pub account_name: String,
+    pub account_type: AccountType,
+    pub account_subtype: AccountSubtype,
+    pub monthly_cents: [i64; 12],
+    pub annual_cents: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct UpsertBudgetTargetInput {
+    pub fiscal_year: i32,
+    pub account_id: String,
+    pub monthly_cents: [i64; 12],
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct BudgetVsActualRow {
+    pub account_id: String,
+    pub account_code: String,
+    pub account_name: String,
+    pub account_type: AccountType,
+    pub actual_cents: i64,
+    pub budget_cents: i64,
+    pub variance_cents: i64,
+    pub pct_of_budget_bps: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct BudgetVsActualReport {
+    pub engine: ReportEngine,
+    pub fiscal_year: i32,
+    pub start_date: String,
+    pub end_date: String,
+    pub execution_time_us: u64,
+    pub income_rows: Vec<BudgetVsActualRow>,
+    pub expense_rows: Vec<BudgetVsActualRow>,
+    pub total_actual_income_cents: i64,
+    pub total_budget_income_cents: i64,
+    pub total_actual_expense_cents: i64,
+    pub total_budget_expense_cents: i64,
+    pub actual_net_income_cents: i64,
+    pub budget_net_income_cents: i64,
+    pub variance_net_income_cents: i64,
+    pub pct_of_budget_net_bps: i64,
+}

@@ -295,11 +295,28 @@ pub struct PurchaseOrderLine {
     pub item_name: Option<String>,
     pub description: String,
     pub quantity: i64,
+    #[serde(default)]
+    pub quantity_received: i64,
     pub unit_cost_cents: i64,
     pub amount_cents: i64,
     pub customer_job_id: Option<String>,
     pub customer_job_name: Option<String>,
     pub class_name: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReceivePurchaseOrderLineSpec {
+    pub line_number: usize,
+    pub quantity_to_receive: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReceivePurchaseOrderPartialInput {
+    pub po_id: String,
+    pub bill_date: String,
+    pub due_date: String,
+    pub ap_account_id: Option<String>,
+    pub line_specs: Vec<ReceivePurchaseOrderLineSpec>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

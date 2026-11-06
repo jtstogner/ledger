@@ -221,10 +221,12 @@ impl LedgerStorage {
         let mut stmt = self
             .sqlite
             .prepare(
-                "SELECT id, name, item_type, description, sales_price_cents, purchase_cost_cents,
-                        income_account_id, expense_account_id, asset_account_id, is_taxable, is_active, created_at
-                 FROM items
-                 ORDER BY name ASC",
+                "SELECT i.id, i.name, i.item_type, i.description, i.sales_price_cents, i.purchase_cost_cents,
+                        i.income_account_id, i.expense_account_id, i.asset_account_id, i.is_taxable, i.is_active, i.created_at,
+                        COALESCE(s.quantity_on_hand, 0), COALESCE(s.reorder_point, 5), COALESCE(s.average_cost_cents, i.purchase_cost_cents)
+                 FROM items i
+                 LEFT JOIN inventory_item_stock s ON s.item_id = i.id
+                 ORDER BY i.name ASC",
             )
             .map_err(|e| LedgerError::Storage(e.to_string()))?;
 
@@ -243,6 +245,9 @@ impl LedgerStorage {
                     is_taxable: row.get::<_, i64>(9)? != 0,
                     is_active: row.get::<_, i64>(10)? != 0,
                     created_at: row.get(11)?,
+                    quantity_on_hand: row.get(12)?,
+                    reorder_point: row.get(13)?,
+                    average_cost_cents: row.get(14)?,
                 })
             })
             .map_err(|e| LedgerError::Storage(e.to_string()))?;

@@ -570,7 +570,7 @@ CREATE TABLE IF NOT EXISTS purchase_orders (
     vendor_name TEXT NOT NULL,
     po_date TEXT NOT NULL,
     expected_date TEXT NOT NULL,
-    status TEXT NOT NULL DEFAULT 'OPEN' CHECK (status IN ('OPEN', 'RECEIVED', 'CLOSED')),
+    status TEXT NOT NULL DEFAULT 'OPEN' CHECK (status IN ('OPEN', 'PARTIAL', 'RECEIVED', 'CLOSED')),
     memo TEXT NOT NULL DEFAULT '',
     total_cents INTEGER NOT NULL DEFAULT 0,
     converted_bill_id TEXT REFERENCES vendor_bills(id) ON DELETE SET NULL,
@@ -586,6 +586,7 @@ CREATE TABLE IF NOT EXISTS purchase_order_lines (
     item_name TEXT,
     description TEXT NOT NULL DEFAULT '',
     quantity INTEGER NOT NULL DEFAULT 1,
+    quantity_received INTEGER NOT NULL DEFAULT 0,
     unit_cost_cents INTEGER NOT NULL DEFAULT 0,
     amount_cents INTEGER NOT NULL DEFAULT 0,
     customer_job_id TEXT REFERENCES customers(id) ON DELETE SET NULL,
@@ -618,6 +619,154 @@ CREATE TABLE IF NOT EXISTS vendor_credit_lines (
     description TEXT NOT NULL DEFAULT '',
     amount_cents INTEGER NOT NULL DEFAULT 0,
     class_name TEXT
+);
+
+CREATE TABLE IF NOT EXISTS employees (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE,
+    email TEXT NOT NULL DEFAULT '',
+    phone TEXT NOT NULL DEFAULT '',
+    role_title TEXT NOT NULL DEFAULT '',
+    compensation_type TEXT NOT NULL DEFAULT 'SALARY',
+    hourly_rate_cents INTEGER NOT NULL DEFAULT 0,
+    annual_salary_cents INTEGER NOT NULL DEFAULT 0,
+    filing_status TEXT NOT NULL DEFAULT 'SINGLE',
+    allowances INTEGER NOT NULL DEFAULT 1,
+    bank_routing_masked TEXT NOT NULL DEFAULT '',
+    is_active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS paychecks (
+    id TEXT PRIMARY KEY,
+    check_number TEXT NOT NULL UNIQUE,
+    employee_id TEXT NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+    employee_name TEXT NOT NULL,
+    pay_period_start TEXT NOT NULL,
+    pay_period_end TEXT NOT NULL,
+    pay_date TEXT NOT NULL,
+    hours_worked_hundredths INTEGER NOT NULL DEFAULT 8000,
+    gross_pay_cents INTEGER NOT NULL DEFAULT 0,
+    federal_withholding_cents INTEGER NOT NULL DEFAULT 0,
+    state_withholding_cents INTEGER NOT NULL DEFAULT 0,
+    employee_ss_cents INTEGER NOT NULL DEFAULT 0,
+    employee_medicare_cents INTEGER NOT NULL DEFAULT 0,
+    employer_taxes_cents INTEGER NOT NULL DEFAULT 0,
+    net_pay_cents INTEGER NOT NULL DEFAULT 0,
+    bank_account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    expense_account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    liability_account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    journal_entry_id TEXT NOT NULL REFERENCES journal_entries(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS account_budgets (
+    fiscal_year INTEGER NOT NULL,
+    account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    m01_cents INTEGER NOT NULL DEFAULT 0,
+    m02_cents INTEGER NOT NULL DEFAULT 0,
+    m03_cents INTEGER NOT NULL DEFAULT 0,
+    m04_cents INTEGER NOT NULL DEFAULT 0,
+    m05_cents INTEGER NOT NULL DEFAULT 0,
+    m06_cents INTEGER NOT NULL DEFAULT 0,
+    m07_cents INTEGER NOT NULL DEFAULT 0,
+    m08_cents INTEGER NOT NULL DEFAULT 0,
+    m09_cents INTEGER NOT NULL DEFAULT 0,
+    m10_cents INTEGER NOT NULL DEFAULT 0,
+    m11_cents INTEGER NOT NULL DEFAULT 0,
+    m12_cents INTEGER NOT NULL DEFAULT 0,
+    annual_cents INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (fiscal_year, account_id)
+);
+
+CREATE TABLE IF NOT EXISTS sales_orders (
+    id TEXT PRIMARY KEY,
+    so_number TEXT NOT NULL UNIQUE,
+    customer_id TEXT NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+    customer_name TEXT NOT NULL,
+    so_date TEXT NOT NULL,
+    ship_date TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'OPEN',
+    memo TEXT NOT NULL DEFAULT '',
+    customer_message TEXT NOT NULL DEFAULT '',
+    subtotal_cents INTEGER NOT NULL DEFAULT 0,
+    tax_rate_bps INTEGER NOT NULL DEFAULT 0,
+    tax_cents INTEGER NOT NULL DEFAULT 0,
+    total_cents INTEGER NOT NULL DEFAULT 0,
+    converted_invoice_id TEXT REFERENCES invoices(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS sales_order_lines (
+    id TEXT PRIMARY KEY,
+    so_id TEXT NOT NULL REFERENCES sales_orders(id) ON DELETE CASCADE,
+    line_number INTEGER NOT NULL,
+    item_id TEXT REFERENCES items(id) ON DELETE SET NULL,
+    item_name TEXT NOT NULL DEFAULT '',
+    description TEXT NOT NULL DEFAULT '',
+    quantity_ordered_hundredths INTEGER NOT NULL DEFAULT 100,
+    quantity_fulfilled_hundredths INTEGER NOT NULL DEFAULT 0,
+    unit_price_cents INTEGER NOT NULL DEFAULT 0,
+    amount_cents INTEGER NOT NULL DEFAULT 0,
+    income_account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    class_name TEXT,
+    is_taxable INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS item_bom_components (
+    id TEXT PRIMARY KEY,
+    assembly_item_id TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+    component_item_id TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+    quantity_per_assembly INTEGER NOT NULL DEFAULT 1,
+    UNIQUE(assembly_item_id, component_item_id)
+);
+
+CREATE TABLE IF NOT EXISTS assembly_builds (
+    id TEXT PRIMARY KEY,
+    build_number TEXT NOT NULL UNIQUE,
+    build_date TEXT NOT NULL,
+    assembly_item_id TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+    assembly_item_name TEXT NOT NULL,
+    quantity_built INTEGER NOT NULL DEFAULT 1,
+    unit_build_cost_cents INTEGER NOT NULL DEFAULT 0,
+    total_build_cost_cents INTEGER NOT NULL DEFAULT 0,
+    memo TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS price_levels (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE,
+    level_type TEXT NOT NULL DEFAULT 'FIXED_PCT',
+    adjustment_bps INTEGER NOT NULL DEFAULT 0,
+    is_active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS fixed_assets (
+    id TEXT PRIMARY KEY,
+    asset_number TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    category TEXT NOT NULL DEFAULT 'Equipment',
+    purchase_date TEXT NOT NULL,
+    purchase_cost_cents INTEGER NOT NULL DEFAULT 0,
+    salvage_value_cents INTEGER NOT NULL DEFAULT 0,
+    useful_life_months INTEGER NOT NULL DEFAULT 60,
+    depreciation_method TEXT NOT NULL DEFAULT 'STRAIGHT_LINE',
+    accumulated_depreciation_cents INTEGER NOT NULL DEFAULT 0,
+    asset_account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    accum_depr_account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    depr_expense_account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    last_depreciation_date TEXT,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS currency_rates (
+    currency_code TEXT PRIMARY KEY,
+    currency_name TEXT NOT NULL,
+    symbol TEXT NOT NULL,
+    rate_to_usd_micros INTEGER NOT NULL DEFAULT 1000000,
+    updated_at TEXT NOT NULL
 );
 "#;
 

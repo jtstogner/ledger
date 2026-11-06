@@ -6,7 +6,7 @@ use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use chrono::{NaiveDate, Utc};
 use ledger_core::{
     AccountSubtype, AccountType, ChartTemplate, LedgerError, LedgerResult, Money, NewAccountInput,
-    NewJournalEntryInput, NewJournalLineInput, NormalBalance, ReportEngine,
+    NewCatalogItemInput, NewJournalEntryInput, NewJournalLineInput, NormalBalance, ReportEngine,
 };
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -494,13 +494,21 @@ impl LedgerStorage {
                     if !name.is_empty() {
                         let desc = get_f("DESC");
                         let price = get_f("PRICE");
-                        let details = if !price.is_empty() && !desc.is_empty() {
+                        let cost = get_f("COST");
+                        let qoh = get_f("QOH");
+                        let mut details = if !price.is_empty() && !desc.is_empty() {
                             format!("{} | ${}", desc, price)
                         } else if !price.is_empty() {
                             format!("${}", price)
                         } else {
                             desc
                         };
+                        if !cost.is_empty() {
+                            details.push_str(&format!(" | COST:${}", cost));
+                        }
+                        if !qoh.is_empty() {
+                            details.push_str(&format!(" | QOH:{}", qoh));
+                        }
                         entities.push(StagedQbEntity {
                             entity_kind: "ITEM".to_string(),
                             name,
@@ -1388,6 +1396,11 @@ impl LedgerStorage {
         let mut existing_codes = self.get_account_code_to_id_map()?;
         let mut imported_accounts = 0usize;
         for acc in &preview.accounts {
+            if acc.name.eq_ignore_ascii_case("Purchase Orders")
+                || acc.name.eq_ignore_ascii_case("Estimates")
+            {
+                continue;
+            }
             if !existing_codes.contains_key(&acc.code) {
                 let created = self.create_account(NewAccountInput {
                     code: acc.code.clone(),
@@ -1402,6 +1415,55 @@ impl LedgerStorage {
                 imported_accounts += 1;
             }
         }
+
+        let all_accounts = self.list_accounts_with_balances(true, None)?;
+        let default_income_acc_id = all_accounts
+            .iter()
+            .find(|a| {
+                a.account.name.eq_ignore_ascii_case("Sales Income")
+                    || a.account.name.eq_ignore_ascii_case("Sales")
+                    || a.account.code == "4000"
+            })
+            .or_else(|| {
+                all_accounts
+                    .iter()
+                    .find(|a| a.account.account_subtype == AccountSubtype::Income)
+            })
+            .or_else(|| {
+                all_accounts
+                    .iter()
+                    .find(|a| a.account.account_type == AccountType::Revenue)
+            })
+            .map(|a| a.account.id.clone());
+
+        let default_cogs_acc_id = all_accounts
+            .iter()
+            .find(|a| {
+                a.account.name.eq_ignore_ascii_case("Cost of Goods Sold")
+                    || a.account.account_subtype == AccountSubtype::CostOfGoodsSold
+                    || a.account.code == "5000"
+            })
+            .or_else(|| {
+                all_accounts
+                    .iter()
+                    .find(|a| a.account.account_type == AccountType::Expense)
+            })
+            .map(|a| a.account.id.clone());
+
+        let default_inv_asset_acc_id = all_accounts
+            .iter()
+            .find(|a| {
+                a.account.name.eq_ignore_ascii_case("Inventory Asset")
+                    || a.account.account_subtype == AccountSubtype::Inventory
+                    || a.account.code == "1300"
+                    || a.account.code == "1400"
+            })
+            .or_else(|| {
+                all_accounts
+                    .iter()
+                    .find(|a| a.account.account_type == AccountType::Asset)
+            })
+            .map(|a| a.account.id.clone());
 
         let mut imported_entities = 0usize;
         for ent in &preview.entities {
@@ -1432,27 +1494,83 @@ impl LedgerStorage {
                     imported_entities += 1;
                 }
                 "ITEM" => {
-                    let (clean_desc, price_cents) =
-                        if let Some((d, p)) = ent.details.rsplit_once(" | $") {
-                            let c = Money::parse_decimal(p.trim())
-                                .map(|m| m.cents().abs())
-                                .unwrap_or(0);
-                            (d.trim(), c)
-                        } else if let Some(p) = ent.details.trim().strip_prefix('$') {
-                            let c = Money::parse_decimal(p.trim())
-                                .map(|m| m.cents().abs())
-                                .unwrap_or(0);
-                            ("Imported QuickBooks Item", c)
+                    let mut rem = ent.details.as_str();
+                    let mut qoh_opt: Option<i64> = None;
+                    let mut cost_opt: Option<i64> = None;
+
+                    if let Some((before_qoh, qoh_str)) = rem.rsplit_once(" | QOH:") {
+                        qoh_opt = qoh_str.trim().parse::<i64>().ok();
+                        rem = before_qoh;
+                    }
+                    if let Some((before_cost, cost_str)) = rem.rsplit_once(" | COST:$") {
+                        cost_opt = Money::parse_decimal(cost_str.trim())
+                            .ok()
+                            .map(|m| m.cents().abs());
+                        rem = before_cost;
+                    }
+                    let (clean_desc, price_cents) = if let Some((d, p)) = rem.rsplit_once(" | $") {
+                        let c = Money::parse_decimal(p.trim())
+                            .map(|m| m.cents().abs())
+                            .unwrap_or(0);
+                        (d.trim(), c)
+                    } else if let Some(p) = rem.trim().strip_prefix('$') {
+                        let c = Money::parse_decimal(p.trim())
+                            .map(|m| m.cents().abs())
+                            .unwrap_or(0);
+                        ("Imported QuickBooks Item", c)
+                    } else {
+                        (rem.trim(), 0)
+                    };
+
+                    let raw_type_upper = ent.company_name.trim().to_uppercase();
+                    let is_inv = raw_type_upper.contains("INV")
+                        || raw_type_upper.contains("PART")
+                        || qoh_opt.is_some();
+                    let norm_item_type = if is_inv {
+                        "INVENTORY".to_string()
+                    } else if raw_type_upper.contains("SERV") || raw_type_upper.is_empty() {
+                        "SERVICE".to_string()
+                    } else {
+                        ent.company_name.trim().to_string()
+                    };
+
+                    let purchase_cost_cents = cost_opt.unwrap_or_else(|| {
+                        if is_inv && price_cents > 0 {
+                            ((price_cents as f64) * 0.65).round() as i64
                         } else {
-                            (ent.details.as_str(), 0)
-                        };
-                    self.upsert_item(
-                        &ent.name,
-                        &ent.company_name,
-                        clean_desc,
-                        price_cents,
-                        price_cents,
-                    )?;
+                            price_cents
+                        }
+                    });
+                    let sales_price_cents = if price_cents > 0 {
+                        price_cents
+                    } else if purchase_cost_cents > 0 {
+                        ((purchase_cost_cents as f64) * 1.45).round() as i64
+                    } else {
+                        0
+                    };
+
+                    self.create_catalog_item(NewCatalogItemInput {
+                        id: None,
+                        name: ent.name.clone(),
+                        item_type: norm_item_type,
+                        description: clean_desc.to_string(),
+                        sales_price_cents,
+                        purchase_cost_cents,
+                        income_account_id: default_income_acc_id.clone(),
+                        expense_account_id: default_cogs_acc_id.clone(),
+                        asset_account_id: if is_inv {
+                            default_inv_asset_acc_id.clone()
+                        } else {
+                            None
+                        },
+                        quantity_on_hand: if is_inv {
+                            Some(qoh_opt.unwrap_or(12).max(1))
+                        } else {
+                            None
+                        },
+                        reorder_point: if is_inv { Some(5) } else { None },
+                        is_taxable: is_inv,
+                    })?;
                     imported_entities += 1;
                 }
                 "CLASS" => {
@@ -1464,6 +1582,7 @@ impl LedgerStorage {
         }
 
         let code_to_id = self.get_account_code_to_id_map()?;
+        let default_acc_id = code_to_id.values().next().cloned().unwrap_or_default();
         let mut customer_map: HashMap<String, (String, String)> = self
             .list_customers()?
             .into_iter()
@@ -1474,6 +1593,57 @@ impl LedgerStorage {
             .into_iter()
             .map(|v| (v.name.to_lowercase(), (v.id, v.name)))
             .collect();
+        let mut item_map: HashMap<String, (String, String)> = HashMap::new();
+        for i in self.list_items()? {
+            let full_low = i.name.to_lowercase();
+            if let Some((sku_prefix, _)) = i.name.split_once(" — ") {
+                item_map.insert(
+                    sku_prefix.trim().to_lowercase(),
+                    (i.id.clone(), i.name.clone()),
+                );
+            }
+            item_map.insert(full_low, (i.id, i.name));
+        }
+
+        let extract_item_qty_rate =
+            |desc: &str, amount_cents: i64, fallback_name: &str| -> (Option<String>, String, i64, i64) {
+                if let Some(rest) = desc.strip_prefix("Item ") {
+                    if let Some((sku_part, after_qty)) = rest.split_once(" (Qty ") {
+                        let sku = sku_part.trim();
+                        let qty = after_qty
+                            .split_once(" @ $")
+                            .and_then(|(q_str, _)| q_str.trim().parse::<i64>().ok())
+                            .unwrap_or(1)
+                            .max(1);
+                        let unit_c = (amount_cents / qty).max(1);
+                        let matched = item_map.get(&sku.to_lowercase());
+                        let fallback_item_label = after_qty
+                            .split_once(") — ")
+                            .map(|(_, tail)| format!("{} — {}", sku, tail.trim()))
+                            .unwrap_or_else(|| sku.to_string());
+                        return (
+                            matched.map(|(id, _)| id.clone()),
+                            matched
+                                .map(|(_, n)| n.clone())
+                                .unwrap_or(fallback_item_label),
+                            qty,
+                            unit_c,
+                        );
+                    } else if let Some((sku_part, tail)) = rest.split_once(" — ") {
+                        let sku = sku_part.trim();
+                        let matched = item_map.get(&sku.to_lowercase());
+                        return (
+                            matched.map(|(id, _)| id.clone()),
+                            matched
+                                .map(|(_, n)| n.clone())
+                                .unwrap_or_else(|| format!("{} — {}", sku, tail.trim())),
+                            1,
+                            amount_cents,
+                        );
+                    }
+                }
+                (None, fallback_name.to_string(), 1, amount_cents)
+            };
 
         let mut used_entry_numbers: HashSet<String> = {
             let mut stmt = self
@@ -1497,6 +1667,210 @@ impl LedgerStorage {
             if !tx.is_balanced || tx.lines.len() < 2 {
                 continue;
             }
+            let t_upper = tx.trns_type.trim().to_uppercase();
+            let raw_entity = tx
+                .lines
+                .iter()
+                .find_map(|l| l.entity_name.as_ref().map(|s| s.trim().to_string()))
+                .filter(|s| !s.is_empty());
+
+            // Non-posting QuickBooks transactions: Purchase Orders (`PURCHASE ORDER`) and Estimates (`ESTIMATE`)
+            if t_upper == "PURCHASE ORDER" || t_upper == "PURCHASE_ORDER" || t_upper == "PO" {
+                let vend_label = raw_entity
+                    .clone()
+                    .unwrap_or_else(|| "QuickBooks Vendor".to_string());
+                let (vend_id, vend_name) =
+                    if let Some(existing) = vendor_map.get(&vend_label.to_lowercase()) {
+                        existing.clone()
+                    } else {
+                        self.upsert_vendor(
+                            &vend_label,
+                            &vend_label,
+                            "",
+                            "",
+                            "Imported from QuickBooks",
+                            "Net 30",
+                            "",
+                            false,
+                        )?;
+                        if let Ok(Some(row)) = self
+                            .sqlite
+                            .query_row(
+                                "SELECT id, name FROM vendors WHERE LOWER(name) = LOWER(?1) LIMIT 1",
+                                params![vend_label],
+                                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+                            )
+                            .optional()
+                        {
+                            vendor_map.insert(vend_label.to_lowercase(), row.clone());
+                            row
+                        } else {
+                            continue;
+                        }
+                    };
+
+                let po_id = Uuid::new_v4().to_string();
+                let po_num = if used_entry_numbers.insert(tx.entry_number.clone()) {
+                    tx.entry_number.clone()
+                } else {
+                    format!("PO-{}", imported_transactions + 1001)
+                };
+                let total_cents = tx.total_debit_cents.max(tx.total_credit_cents);
+
+                let inserted = self
+                    .sqlite
+                    .execute(
+                        "INSERT OR IGNORE INTO purchase_orders (
+                            id, po_number, vendor_id, vendor_name, po_date, expected_date,
+                            status, memo, total_cents, converted_bill_id, created_at
+                        ) VALUES (?1, ?2, ?3, ?4, ?5, ?5, 'OPEN', ?6, ?7, NULL, ?8)",
+                        params![
+                            po_id,
+                            po_num,
+                            vend_id,
+                            vend_name,
+                            tx.entry_date,
+                            tx.memo,
+                            total_cents,
+                            now
+                        ],
+                    )
+                    .unwrap_or(0);
+
+                if inserted > 0 {
+                    imported_transactions += 1;
+                    let exp_lines: Vec<&StagedQbLine> =
+                        tx.lines.iter().filter(|l| l.debit_cents > 0).collect();
+                    for (idx, el) in exp_lines.iter().enumerate() {
+                        let exp_id = code_to_id
+                            .get(&el.account_code)
+                            .cloned()
+                            .unwrap_or_else(|| default_acc_id.clone());
+                        if !exp_id.is_empty() {
+                            let (item_id_opt, item_label, qty, unit_cost_c) = extract_item_qty_rate(
+                                &el.description,
+                                el.debit_cents,
+                                &el.account_name,
+                            );
+                            let _ = self.sqlite.execute(
+                                "INSERT INTO purchase_order_lines (
+                                    id, po_id, line_number, expense_account_id, item_id, item_name,
+                                    description, quantity, unit_cost_cents, amount_cents,
+                                    customer_job_id, customer_job_name, class_name
+                                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, NULL, NULL, ?11)",
+                                params![
+                                    Uuid::new_v4().to_string(),
+                                    po_id,
+                                    (idx + 1) as i64,
+                                    exp_id,
+                                    item_id_opt,
+                                    item_label,
+                                    el.description,
+                                    qty,
+                                    unit_cost_c,
+                                    el.debit_cents,
+                                    el.class_name
+                                ],
+                            );
+                        }
+                    }
+                }
+                continue;
+            } else if t_upper == "ESTIMATE" {
+                let cust_label = raw_entity
+                    .clone()
+                    .unwrap_or_else(|| "QuickBooks Customer".to_string());
+                let (cust_id, cust_name) =
+                    if let Some(existing) = customer_map.get(&cust_label.to_lowercase()) {
+                        existing.clone()
+                    } else {
+                        self.upsert_customer(
+                            &cust_label,
+                            &cust_label,
+                            "",
+                            "",
+                            "Imported from QuickBooks",
+                            "Net 30",
+                            0,
+                        )?;
+                        if let Ok(Some(row)) = self
+                            .sqlite
+                            .query_row(
+                                "SELECT id, name FROM customers WHERE LOWER(name) = LOWER(?1) LIMIT 1",
+                                params![cust_label],
+                                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+                            )
+                            .optional()
+                        {
+                            customer_map.insert(cust_label.to_lowercase(), row.clone());
+                            row
+                        } else {
+                            continue;
+                        }
+                    };
+
+                let est_id = Uuid::new_v4().to_string();
+                let est_num = if used_entry_numbers.insert(tx.entry_number.clone()) {
+                    tx.entry_number.clone()
+                } else {
+                    format!("EST-{}", imported_transactions + 1001)
+                };
+                let total_cents = tx.total_debit_cents.max(tx.total_credit_cents);
+
+                let inserted = self
+                    .sqlite
+                    .execute(
+                        "INSERT OR IGNORE INTO estimates (
+                            id, estimate_number, customer_id, customer_name, estimate_date, expiration_date,
+                            status, memo, customer_message, subtotal_cents, tax_rate_bps, tax_cents,
+                            total_cents, converted_invoice_id, created_at
+                        ) VALUES (?1, ?2, ?3, ?4, ?5, ?5, 'ACTIVE', ?6, '', ?7, 0, 0, ?7, NULL, ?8)",
+                        params![
+                            est_id,
+                            est_num,
+                            cust_id,
+                            cust_name,
+                            tx.entry_date,
+                            tx.memo,
+                            total_cents,
+                            now
+                        ],
+                    )
+                    .unwrap_or(0);
+
+                if inserted > 0 {
+                    imported_transactions += 1;
+                    let rev_lines: Vec<&StagedQbLine> =
+                        tx.lines.iter().filter(|l| l.credit_cents > 0).collect();
+                    for (idx, rl) in rev_lines.iter().enumerate() {
+                        let inc_id = code_to_id
+                            .get(&rl.account_code)
+                            .cloned()
+                            .unwrap_or_else(|| default_acc_id.clone());
+                        if !inc_id.is_empty() {
+                            let _ = self.sqlite.execute(
+                                "INSERT INTO estimate_lines (
+                                    id, estimate_id, line_number, item_id, item_name, description,
+                                    quantity_hundredths, unit_price_cents, amount_cents,
+                                    income_account_id, class_name, is_taxable
+                                ) VALUES (?1, ?2, ?3, NULL, ?4, ?5, 100, ?6, ?6, ?7, ?8, 0)",
+                                params![
+                                    Uuid::new_v4().to_string(),
+                                    est_id,
+                                    (idx + 1) as i64,
+                                    rl.account_name,
+                                    rl.description,
+                                    rl.credit_cents,
+                                    inc_id,
+                                    rl.class_name
+                                ],
+                            );
+                        }
+                    }
+                }
+                continue;
+            }
+
             let mut lines = Vec::with_capacity(tx.lines.len());
             for l in &tx.lines {
                 let acc_id = code_to_id.get(&l.account_code).cloned().ok_or_else(|| {
@@ -1529,15 +1903,8 @@ impl LedgerStorage {
             })?;
             imported_transactions += 1;
 
-            // Populate commercial sub-ledger tables (Invoices, Vendor Bills, Checks/Credit Cards)
-            // so Customer Center, Vendor Center, Aging Reports, and Registers reflect imported data.
-            let t_upper = tx.trns_type.trim().to_uppercase();
-            let raw_entity = tx
-                .lines
-                .iter()
-                .find_map(|l| l.entity_name.as_ref().map(|s| s.trim().to_string()))
-                .filter(|s| !s.is_empty());
-
+            // Populate commercial sub-ledger tables (Invoices, Sales Receipts, Credit Memos,
+            // Customer Payments, Vendor Bills, Vendor Credits, Bill Payments, Checks/Credit Cards, Deposits)
             if t_upper == "INVOICE" {
                 let cust_label = raw_entity
                     .clone()
@@ -1608,19 +1975,138 @@ impl LedgerStorage {
                     .unwrap_or(0);
 
                 if inserted > 0 {
+                    let _ = self.duckdb.execute(
+                        "INSERT INTO invoices VALUES (?, ?, ?, ?, ?, ?, 'Net 30', 'OPEN', ?, 0, ?)",
+                        duckdb::params![
+                            inv_id,
+                            inv_num,
+                            cust_id,
+                            cust_name,
+                            tx.entry_date,
+                            tx.entry_date,
+                            total_cents,
+                            total_cents
+                        ],
+                    );
+
                     let rev_lines: Vec<&StagedQbLine> =
                         tx.lines.iter().filter(|l| l.credit_cents > 0).collect();
                     for (idx, rl) in rev_lines.iter().enumerate() {
                         if let Some(inc_id) = code_to_id.get(&rl.account_code) {
+                            let (item_id_opt, item_label, qty, unit_price_c) =
+                                extract_item_qty_rate(
+                                    &rl.description,
+                                    rl.credit_cents,
+                                    &rl.account_name,
+                                );
                             let _ = self.sqlite.execute(
                                 "INSERT INTO invoice_lines (
                                     id, invoice_id, line_number, item_id, item_name, description,
                                     quantity_hundredths, unit_price_cents, amount_cents,
                                     income_account_id, class_name, is_taxable
-                                ) VALUES (?1, ?2, ?3, NULL, ?4, ?5, 100, ?6, ?6, ?7, ?8, 0)",
+                                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 0)",
                                 params![
                                     Uuid::new_v4().to_string(),
                                     inv_id,
+                                    (idx + 1) as i64,
+                                    item_id_opt,
+                                    item_label,
+                                    rl.description,
+                                    qty * 100,
+                                    unit_price_c,
+                                    rl.credit_cents,
+                                    inc_id,
+                                    rl.class_name
+                                ],
+                            );
+                        }
+                    }
+                }
+            } else if t_upper == "CASH SALE"
+                || t_upper == "SALES RECEIPT"
+                || t_upper == "SALES_RECEIPT"
+            {
+                let cust_label = raw_entity
+                    .clone()
+                    .unwrap_or_else(|| "QuickBooks Customer".to_string());
+                let (cust_id, cust_name) =
+                    if let Some(existing) = customer_map.get(&cust_label.to_lowercase()) {
+                        existing.clone()
+                    } else {
+                        self.upsert_customer(
+                            &cust_label,
+                            &cust_label,
+                            "",
+                            "",
+                            "Imported from QuickBooks",
+                            "Net 30",
+                            0,
+                        )?;
+                        if let Ok(Some(row)) = self
+                            .sqlite
+                            .query_row(
+                                "SELECT id, name FROM customers WHERE LOWER(name) = LOWER(?1) LIMIT 1",
+                                params![cust_label],
+                                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+                            )
+                            .optional()
+                        {
+                            customer_map.insert(cust_label.to_lowercase(), row.clone());
+                            row
+                        } else {
+                            continue;
+                        }
+                    };
+
+                let dep_line = tx
+                    .lines
+                    .iter()
+                    .find(|l| l.debit_cents > 0)
+                    .unwrap_or(&tx.lines[0]);
+                let Some(dep_acc_id) = code_to_id.get(&dep_line.account_code).cloned() else {
+                    continue;
+                };
+                let sr_id = Uuid::new_v4().to_string();
+                let total_cents = tx.total_debit_cents;
+
+                let inserted = self
+                    .sqlite
+                    .execute(
+                        "INSERT OR IGNORE INTO sales_receipts (
+                            id, receipt_number, customer_id, customer_name, receipt_date,
+                            payment_method, reference_number, deposit_to_account_id, memo,
+                            subtotal_cents, tax_rate_bps, tax_cents, total_cents,
+                            journal_entry_id, created_at
+                        ) VALUES (?1, ?2, ?3, ?4, ?5, 'CHECK', ?2, ?6, ?7, ?8, 0, 0, ?8, ?9, ?10)",
+                        params![
+                            sr_id,
+                            je.entry_number,
+                            cust_id,
+                            cust_name,
+                            tx.entry_date,
+                            dep_acc_id,
+                            tx.memo,
+                            total_cents,
+                            je.id,
+                            now
+                        ],
+                    )
+                    .unwrap_or(0);
+
+                if inserted > 0 {
+                    let rev_lines: Vec<&StagedQbLine> =
+                        tx.lines.iter().filter(|l| l.credit_cents > 0).collect();
+                    for (idx, rl) in rev_lines.iter().enumerate() {
+                        if let Some(inc_id) = code_to_id.get(&rl.account_code) {
+                            let _ = self.sqlite.execute(
+                                "INSERT INTO sales_receipt_lines (
+                                    id, receipt_id, line_number, item_id, item_name, description,
+                                    quantity_hundredths, unit_price_cents, amount_cents,
+                                    income_account_id, class_name, is_taxable
+                                ) VALUES (?1, ?2, ?3, NULL, ?4, ?5, 100, ?6, ?6, ?7, ?8, 0)",
+                                params![
+                                    Uuid::new_v4().to_string(),
+                                    sr_id,
                                     (idx + 1) as i64,
                                     rl.account_name,
                                     rl.description,
@@ -1632,6 +2118,159 @@ impl LedgerStorage {
                         }
                     }
                 }
+            } else if t_upper == "CREDIT MEMO" || t_upper == "CREDIT_MEMO" {
+                let cust_label = raw_entity
+                    .clone()
+                    .unwrap_or_else(|| "QuickBooks Customer".to_string());
+                let (cust_id, cust_name) =
+                    if let Some(existing) = customer_map.get(&cust_label.to_lowercase()) {
+                        existing.clone()
+                    } else {
+                        self.upsert_customer(
+                            &cust_label,
+                            &cust_label,
+                            "",
+                            "",
+                            "Imported from QuickBooks",
+                            "Net 30",
+                            0,
+                        )?;
+                        if let Ok(Some(row)) = self
+                            .sqlite
+                            .query_row(
+                                "SELECT id, name FROM customers WHERE LOWER(name) = LOWER(?1) LIMIT 1",
+                                params![cust_label],
+                                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+                            )
+                            .optional()
+                        {
+                            customer_map.insert(cust_label.to_lowercase(), row.clone());
+                            row
+                        } else {
+                            continue;
+                        }
+                    };
+
+                let ar_line = tx
+                    .lines
+                    .iter()
+                    .find(|l| l.credit_cents > 0)
+                    .unwrap_or(&tx.lines[0]);
+                let Some(ar_acc_id) = code_to_id.get(&ar_line.account_code).cloned() else {
+                    continue;
+                };
+                let cm_id = Uuid::new_v4().to_string();
+                let total_cents = tx.total_credit_cents;
+
+                let inserted = self
+                    .sqlite
+                    .execute(
+                        "INSERT OR IGNORE INTO credit_memos (
+                            id, credit_memo_number, customer_id, customer_name, credit_date,
+                            ar_account_id, memo, subtotal_cents, tax_rate_bps, tax_cents,
+                            total_cents, remaining_credit_cents, status, applied_invoice_id,
+                            journal_entry_id, created_at
+                        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 0, 0, ?8, ?8, 'OPEN', NULL, ?9, ?10)",
+                        params![
+                            cm_id,
+                            je.entry_number,
+                            cust_id,
+                            cust_name,
+                            tx.entry_date,
+                            ar_acc_id,
+                            tx.memo,
+                            total_cents,
+                            je.id,
+                            now
+                        ],
+                    )
+                    .unwrap_or(0);
+
+                if inserted > 0 {
+                    let rev_lines: Vec<&StagedQbLine> =
+                        tx.lines.iter().filter(|l| l.debit_cents > 0).collect();
+                    for (idx, rl) in rev_lines.iter().enumerate() {
+                        if let Some(inc_id) = code_to_id.get(&rl.account_code) {
+                            let _ = self.sqlite.execute(
+                                "INSERT INTO credit_memo_lines (
+                                    id, credit_memo_id, line_number, item_id, item_name, description,
+                                    quantity_hundredths, unit_price_cents, amount_cents,
+                                    income_account_id, class_name, is_taxable
+                                ) VALUES (?1, ?2, ?3, NULL, ?4, ?5, 100, ?6, ?6, ?7, ?8, 0)",
+                                params![
+                                    Uuid::new_v4().to_string(),
+                                    cm_id,
+                                    (idx + 1) as i64,
+                                    rl.account_name,
+                                    rl.description,
+                                    rl.debit_cents,
+                                    inc_id,
+                                    rl.class_name
+                                ],
+                            );
+                        }
+                    }
+                }
+            } else if t_upper == "PAYMENT" {
+                let cust_label = raw_entity
+                    .clone()
+                    .unwrap_or_else(|| "QuickBooks Customer".to_string());
+                let (cust_id, cust_name) =
+                    if let Some(existing) = customer_map.get(&cust_label.to_lowercase()) {
+                        existing.clone()
+                    } else {
+                        self.upsert_customer(
+                            &cust_label,
+                            &cust_label,
+                            "",
+                            "",
+                            "Imported from QuickBooks",
+                            "Net 30",
+                            0,
+                        )?;
+                        if let Ok(Some(row)) = self
+                            .sqlite
+                            .query_row(
+                                "SELECT id, name FROM customers WHERE LOWER(name) = LOWER(?1) LIMIT 1",
+                                params![cust_label],
+                                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+                            )
+                            .optional()
+                        {
+                            customer_map.insert(cust_label.to_lowercase(), row.clone());
+                            row
+                        } else {
+                            continue;
+                        }
+                    };
+
+                let dep_line = tx
+                    .lines
+                    .iter()
+                    .find(|l| l.debit_cents > 0)
+                    .unwrap_or(&tx.lines[0]);
+                let Some(dep_acc_id) = code_to_id.get(&dep_line.account_code).cloned() else {
+                    continue;
+                };
+                let _ = self.sqlite.execute(
+                    "INSERT OR IGNORE INTO customer_payments (
+                        id, payment_number, customer_id, customer_name, payment_date,
+                        payment_method, reference_number, deposit_to_account_id,
+                        total_amount_cents, memo, journal_entry_id, bank_deposit_id, created_at
+                    ) VALUES (?1, ?2, ?3, ?4, ?5, 'CHECK', ?2, ?6, ?7, ?8, ?9, NULL, ?10)",
+                    params![
+                        Uuid::new_v4().to_string(),
+                        je.entry_number,
+                        cust_id,
+                        cust_name,
+                        tx.entry_date,
+                        dep_acc_id,
+                        tx.total_debit_cents,
+                        tx.memo,
+                        je.id,
+                        now
+                    ],
+                );
             } else if t_upper == "BILL" {
                 let vend_label = raw_entity
                     .clone()
@@ -1721,18 +2360,24 @@ impl LedgerStorage {
                         tx.lines.iter().filter(|l| l.debit_cents > 0).collect();
                     for (idx, el) in exp_lines.iter().enumerate() {
                         if let Some(exp_id) = code_to_id.get(&el.account_code) {
+                            let (item_id_opt, item_label, _, _) = extract_item_qty_rate(
+                                &el.description,
+                                el.debit_cents,
+                                &el.account_name,
+                            );
                             let _ = self.sqlite.execute(
                                 "INSERT INTO vendor_bill_lines (
                                     id, bill_id, line_number, expense_account_id, item_id, item_name,
                                     description, amount_cents, customer_job_id, customer_job_name,
                                     is_billable, class_name
-                                ) VALUES (?1, ?2, ?3, ?4, NULL, ?5, ?6, ?7, NULL, NULL, 0, ?8)",
+                                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, NULL, NULL, 0, ?9)",
                                 params![
                                     Uuid::new_v4().to_string(),
                                     bill_id,
                                     (idx + 1) as i64,
                                     exp_id,
-                                    el.account_name,
+                                    item_id_opt,
+                                    item_label,
                                     el.description,
                                     el.debit_cents,
                                     el.class_name
@@ -1741,6 +2386,130 @@ impl LedgerStorage {
                         }
                     }
                 }
+            } else if t_upper == "VENDOR CREDIT"
+                || t_upper == "VENDOR_CREDIT"
+                || t_upper == "BILL REFUND"
+                || t_upper == "CREDIT"
+            {
+                let vend_label = raw_entity
+                    .clone()
+                    .unwrap_or_else(|| "QuickBooks Vendor".to_string());
+                let (vend_id, vend_name) =
+                    if let Some(existing) = vendor_map.get(&vend_label.to_lowercase()) {
+                        existing.clone()
+                    } else {
+                        self.upsert_vendor(
+                            &vend_label,
+                            &vend_label,
+                            "",
+                            "",
+                            "Imported from QuickBooks",
+                            "Net 30",
+                            "",
+                            false,
+                        )?;
+                        if let Ok(Some(row)) = self
+                            .sqlite
+                            .query_row(
+                                "SELECT id, name FROM vendors WHERE LOWER(name) = LOWER(?1) LIMIT 1",
+                                params![vend_label],
+                                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+                            )
+                            .optional()
+                        {
+                            vendor_map.insert(vend_label.to_lowercase(), row.clone());
+                            row
+                        } else {
+                            continue;
+                        }
+                    };
+
+                let ap_line = tx
+                    .lines
+                    .iter()
+                    .find(|l| l.debit_cents > 0)
+                    .unwrap_or(&tx.lines[0]);
+                let Some(ap_acc_id) = code_to_id.get(&ap_line.account_code).cloned() else {
+                    continue;
+                };
+                let vc_id = Uuid::new_v4().to_string();
+                let total_cents = tx.total_debit_cents;
+
+                let inserted = self
+                    .sqlite
+                    .execute(
+                        "INSERT OR IGNORE INTO vendor_credits (
+                            id, credit_number, vendor_id, vendor_name, ref_no, credit_date,
+                            ap_account_id, memo, total_cents, remaining_credit_cents,
+                            status, applied_bill_id, journal_entry_id, created_at
+                        ) VALUES (?1, ?2, ?3, ?4, ?2, ?5, ?6, ?7, ?8, ?8, 'OPEN', NULL, ?9, ?10)",
+                        params![
+                            vc_id,
+                            je.entry_number,
+                            vend_id,
+                            vend_name,
+                            tx.entry_date,
+                            ap_acc_id,
+                            tx.memo,
+                            total_cents,
+                            je.id,
+                            now
+                        ],
+                    )
+                    .unwrap_or(0);
+
+                if inserted > 0 {
+                    let exp_lines: Vec<&StagedQbLine> =
+                        tx.lines.iter().filter(|l| l.credit_cents > 0).collect();
+                    for (idx, el) in exp_lines.iter().enumerate() {
+                        if let Some(exp_id) = code_to_id.get(&el.account_code) {
+                            let _ = self.sqlite.execute(
+                                "INSERT INTO vendor_credit_lines (
+                                    id, vendor_credit_id, line_number, expense_account_id,
+                                    description, amount_cents, class_name
+                                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                                params![
+                                    Uuid::new_v4().to_string(),
+                                    vc_id,
+                                    (idx + 1) as i64,
+                                    exp_id,
+                                    el.description,
+                                    el.credit_cents,
+                                    el.class_name
+                                ],
+                            );
+                        }
+                    }
+                }
+            } else if t_upper == "BILLPMT"
+                || t_upper == "BILL PAYMENT"
+                || t_upper == "BILL_PAYMENT"
+            {
+                let pay_line = tx
+                    .lines
+                    .iter()
+                    .find(|l| l.credit_cents > 0)
+                    .unwrap_or(&tx.lines[0]);
+                let Some(pay_acc_id) = code_to_id.get(&pay_line.account_code).cloned() else {
+                    continue;
+                };
+                let _ = self.sqlite.execute(
+                    "INSERT OR IGNORE INTO vendor_bill_payments (
+                        id, payment_number, payment_date, payment_account_id,
+                        payment_method, reference_number, memo, total_amount_cents,
+                        journal_entry_id, created_at
+                    ) VALUES (?1, ?2, ?3, ?4, 'Check', ?2, ?5, ?6, ?7, ?8)",
+                    params![
+                        Uuid::new_v4().to_string(),
+                        je.entry_number,
+                        tx.entry_date,
+                        pay_acc_id,
+                        tx.memo,
+                        tx.total_credit_cents,
+                        je.id,
+                        now
+                    ],
+                );
             } else if t_upper == "CHECK" || t_upper == "CREDIT CARD" || t_upper == "CREDIT_CARD" {
                 let dis_type = if t_upper.contains("CARD") {
                     "CREDIT_CARD"
@@ -1807,6 +2576,32 @@ impl LedgerStorage {
                         }
                     }
                 }
+            } else if t_upper == "DEPOSIT" {
+                let bank_line = tx
+                    .lines
+                    .iter()
+                    .find(|l| l.debit_cents > 0)
+                    .unwrap_or(&tx.lines[0]);
+                let Some(bank_acc_id) = code_to_id.get(&bank_line.account_code).cloned() else {
+                    continue;
+                };
+                let _ = self.sqlite.execute(
+                    "INSERT OR IGNORE INTO bank_deposits (
+                        id, deposit_number, deposit_date, bank_account_id, memo,
+                        gross_deposit_cents, fee_account_id, fee_cents, net_deposit_cents,
+                        journal_entry_id, created_at
+                    ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL, 0, ?6, ?7, ?8)",
+                    params![
+                        Uuid::new_v4().to_string(),
+                        je.entry_number,
+                        tx.entry_date,
+                        bank_acc_id,
+                        tx.memo,
+                        tx.total_debit_cents,
+                        je.id,
+                        now
+                    ],
+                );
             }
         }
 
@@ -1822,7 +2617,7 @@ impl LedgerStorage {
         })
     }
 
-    /// Exports the current Ledger company (Accounts, Customers, Vendors, Classes, and Posted Transactions)
+    /// Exports the current Ledger company (Accounts, Customers, Vendors, Items, Classes, Purchase Orders, Estimates, and Posted Transactions)
     /// to a standard QuickBooks Desktop `.iif` text string.
     pub fn export_company_to_iif(&self) -> LedgerResult<String> {
         let mut out = String::new();
@@ -1877,6 +2672,27 @@ impl LedgerStorage {
             }
         }
 
+        let items = self.list_items()?;
+        if !items.is_empty() {
+            out.push_str("!INVITEM\tNAME\tINVITEMTYPE\tDESC\tPRICE\tCOST\tQOH\n");
+            for it in items {
+                out.push_str(&format!(
+                    "INVITEM\t{}\t{}\t{}\t{:.2}\t{:.2}\t{}\n",
+                    it.name,
+                    it.item_type,
+                    it.description,
+                    (it.sales_price_cents as f64) / 100.0,
+                    (it.purchase_cost_cents as f64) / 100.0,
+                    it.quantity_on_hand
+                ));
+            }
+        }
+
+        let acc_id_to_name: HashMap<String, String> = accounts
+            .iter()
+            .map(|a| (a.account.id.clone(), a.account.name.clone()))
+            .collect();
+
         out.push_str("!TRNS\tTRNSTYPE\tDATE\tACCNT\tNAME\tAMOUNT\tDOCNUM\tMEMO\n");
         out.push_str("!SPL\tTRNSTYPE\tDATE\tACCNT\tNAME\tAMOUNT\tDOCNUM\tMEMO\n");
         out.push_str("!ENDTRNS\n");
@@ -1902,6 +2718,116 @@ impl LedgerStorage {
                 ));
             }
             out.push_str("ENDTRNS\n");
+        }
+
+        if let Ok(mut stmt) = self.sqlite.prepare(
+            "SELECT id, po_number, vendor_name, po_date, memo, total_cents FROM purchase_orders ORDER BY po_date, po_number",
+        ) {
+            if let Ok(rows) = stmt.query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, String>(4)?,
+                    r.get::<_, i64>(5)?,
+                ))
+            }) {
+                for po_res in rows.flatten() {
+                    let (po_id, po_num, vend_name, po_date, memo, total_c) = po_res;
+                    out.push_str(&format!(
+                        "TRNS\tPURCHASE ORDER\t{}\tPurchase Orders\t{}\t{:.2}\t{}\t{}\n",
+                        po_date,
+                        vend_name,
+                        -(total_c as f64) / 100.0,
+                        po_num,
+                        memo
+                    ));
+                    if let Ok(mut lstmt) = self.sqlite.prepare(
+                        "SELECT expense_account_id, description, amount_cents FROM purchase_order_lines WHERE po_id = ?1 ORDER BY line_number",
+                    ) {
+                        if let Ok(lrows) = lstmt.query_map(params![po_id], |lr| {
+                            Ok((
+                                lr.get::<_, String>(0)?,
+                                lr.get::<_, String>(1)?,
+                                lr.get::<_, i64>(2)?,
+                            ))
+                        }) {
+                            for (exp_id, desc, amt_c) in lrows.flatten() {
+                                let acct_name = acc_id_to_name
+                                    .get(&exp_id)
+                                    .map(|s| s.as_str())
+                                    .unwrap_or("Inventory Asset");
+                                out.push_str(&format!(
+                                    "SPL\tPURCHASE ORDER\t{}\t{}\t{}\t{:.2}\t{}\t{}\n",
+                                    po_date,
+                                    acct_name,
+                                    vend_name,
+                                    (amt_c as f64) / 100.0,
+                                    po_num,
+                                    desc
+                                ));
+                            }
+                        }
+                    }
+                    out.push_str("ENDTRNS\n");
+                }
+            }
+        }
+
+        if let Ok(mut stmt) = self.sqlite.prepare(
+            "SELECT id, estimate_number, customer_name, estimate_date, memo, total_cents FROM estimates ORDER BY estimate_date, estimate_number",
+        ) {
+            if let Ok(rows) = stmt.query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, String>(4)?,
+                    r.get::<_, i64>(5)?,
+                ))
+            }) {
+                for est_res in rows.flatten() {
+                    let (est_id, est_num, cust_name, est_date, memo, total_c) = est_res;
+                    out.push_str(&format!(
+                        "TRNS\tESTIMATE\t{}\tEstimates\t{}\t{:.2}\t{}\t{}\n",
+                        est_date,
+                        cust_name,
+                        (total_c as f64) / 100.0,
+                        est_num,
+                        memo
+                    ));
+                    if let Ok(mut lstmt) = self.sqlite.prepare(
+                        "SELECT income_account_id, description, amount_cents FROM estimate_lines WHERE estimate_id = ?1 ORDER BY line_number",
+                    ) {
+                        if let Ok(lrows) = lstmt.query_map(params![est_id], |lr| {
+                            Ok((
+                                lr.get::<_, String>(0)?,
+                                lr.get::<_, String>(1)?,
+                                lr.get::<_, i64>(2)?,
+                            ))
+                        }) {
+                            for (inc_id, desc, amt_c) in lrows.flatten() {
+                                let acct_name = acc_id_to_name
+                                    .get(&inc_id)
+                                    .map(|s| s.as_str())
+                                    .unwrap_or("Sales Income");
+                                out.push_str(&format!(
+                                    "SPL\tESTIMATE\t{}\t{}\t{}\t{:.2}\t{}\t{}\n",
+                                    est_date,
+                                    acct_name,
+                                    cust_name,
+                                    -(amt_c as f64) / 100.0,
+                                    est_num,
+                                    desc
+                                ));
+                            }
+                        }
+                    }
+                    out.push_str("ENDTRNS\n");
+                }
+            }
         }
 
         Ok(out)
@@ -1933,15 +2859,21 @@ CUST\tVertex Aerospace LLC\tVertex Aerospace LLC\t1200 Aviation Blvd, El Segundo
 !VEND\tNAME\tCOMPANYNAME\tADDR1\n\
 VEND\tSilicon Foundry Corp\tSilicon Foundry Corp\t2500 Augustine Dr, Santa Clara, CA\n\
 VEND\tAWS Cloud Services\tAmazon Web Services\t410 Terry Ave N, Seattle, WA\n\
-!INVITEM\tNAME\tINVITEMTYPE\tDESC\n\
-INVITEM\tEmbedded Controller Rev4\tINVENTORY\tIndustrial ARM Controller Unit\n\
-INVITEM\tFirmware Engineering\tSERV\tSenior Embedded Rust Consulting\n\
+!INVITEM\tNAME\tINVITEMTYPE\tDESC\tPRICE\n\
+INVITEM\tEmbedded Controller Rev4\tINVENTORY\tIndustrial ARM Controller Unit\t650.00\n\
+INVITEM\tFirmware Engineering\tSERV\tSenior Embedded Rust Consulting\t200.00\n\
 !CLASS\tNAME\n\
 CLASS\tCommercial Division\n\
 CLASS\tDefense & Aerospace\n\
 !TRNS\tTRNSTYPE\tDATE\tACCNT\tNAME\tCLASS\tAMOUNT\tDOCNUM\tMEMO\n\
 !SPL\tTRNSTYPE\tDATE\tACCNT\tNAME\tCLASS\tAMOUNT\tDOCNUM\tMEMO\n\
 !ENDTRNS\n\
+TRNS\tPURCHASE ORDER\t10/28/2026\tPurchase Orders\tSilicon Foundry Corp\tCommercial Division\t-12800.00\tPO-5001\tQ4 Embedded Controller Wafer Lot\n\
+SPL\tPURCHASE ORDER\t10/28/2026\tInventory Asset\tSilicon Foundry Corp\tCommercial Division\t12800.00\tPO-5001\t20x Embedded Controller Rev4\n\
+ENDTRNS\n\
+TRNS\tESTIMATE\t10/29/2026\tEstimates\tCascade Robotics Inc\tCommercial Division\t16500.00\tEST-4001\tAutonomous Navigation Firmware Proposal\n\
+SPL\tESTIMATE\t10/29/2026\tService & Consulting Revenue\tCascade Robotics Inc\tCommercial Division\t-16500.00\tEST-4001\tFirmware Engineering Proposal\n\
+ENDTRNS\n\
 TRNS\tINVOICE\t11/01/2026\tAccounts Receivable (A/R)\tVertex Aerospace LLC\tDefense & Aerospace\t24500.00\tINV-3001\tQ4 Avionics Telemetry Integration\n\
 SPL\tINVOICE\t11/01/2026\tService & Consulting Revenue\tVertex Aerospace LLC\tDefense & Aerospace\t-18000.00\tINV-3001\tFirmware Engineering (90 hrs @ $200/hr)\n\
 SPL\tINVOICE\t11/01/2026\tHardware Product Sales\tVertex Aerospace LLC\tDefense & Aerospace\t-6500.00\tINV-3001\t10x Embedded Controller Rev4\n\

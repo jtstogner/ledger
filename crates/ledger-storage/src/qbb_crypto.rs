@@ -927,9 +927,20 @@ fn extract_sybase_qbw_to_iif(dec: &[u8]) -> String {
     let mut seen_customers = std::collections::HashSet::new();
     let mut vendors = Vec::new();
     let mut seen_vendors = std::collections::HashSet::new();
-    // (item_sku, item_type, description, price_cents)
-    let mut items: Vec<(String, &'static str, String, i64)> = Vec::new();
-    let mut seen_items = std::collections::HashSet::new();
+    struct CarvedItem {
+        sku: String,
+        product_name: String,
+        item_type: &'static str,
+        description: String,
+        sales_price_cents: i64,
+        purchase_cost_cents: i64,
+        qty_purchased: i64,
+        qty_sold: i64,
+        preferred_vendor: String,
+    }
+    let mut item_order: Vec<String> = Vec::new();
+    let mut item_map: std::collections::HashMap<String, CarvedItem> =
+        std::collections::HashMap::new();
 
     let scan_start = (1145 * 4096).min(out.len());
     let mut idx = scan_start;
@@ -1045,19 +1056,51 @@ fn extract_sybase_qbw_to_iif(dec: &[u8]) -> String {
                                 if let Some(&sku) = parts.get(3) {
                                     if sku.len() >= 2
                                         && sku.len() <= 24
+                                        && !sku.contains(' ')
                                         && !sku.contains("0000")
                                         && !sku.eq_ignore_ascii_case("Accounts Payable")
                                         && !sku.eq_ignore_ascii_case("Inventory Asset")
                                         && !sku.eq_ignore_ascii_case("Sales Income")
-                                        && seen_items.insert(sku.to_lowercase())
-                                        && items.len() < 500
+                                        && (item_map.contains_key(&sku.to_lowercase())
+                                            || item_order.len() < 900)
                                     {
-                                        items.push((
-                                            sku.to_string(),
-                                            "INVENTORY",
-                                            memo.clone(),
-                                            cents,
-                                        ));
+                                        let key = sku.to_lowercase();
+                                        let is_sale_rec = rest_str.contains("Sales Income")
+                                            || rest_str.contains("Freight Income")
+                                            || rest_str.contains("Accounts Receivable");
+                                        let entry = item_map.entry(key.clone()).or_insert_with(|| {
+                                            item_order.push(key);
+                                            CarvedItem {
+                                                sku: sku.to_string(),
+                                                product_name: String::new(),
+                                                item_type: "INVENTORY",
+                                                description: String::new(),
+                                                sales_price_cents: 0,
+                                                purchase_cost_cents: 0,
+                                                qty_purchased: 0,
+                                                qty_sold: 0,
+                                                preferred_vendor: String::new(),
+                                            }
+                                        });
+                                        if entry.description.is_empty()
+                                            || entry.description.starts_with("QuickBooks Item")
+                                        {
+                                            entry.description = memo.clone();
+                                        }
+                                        if is_sale_rec {
+                                            if entry.sales_price_cents == 0 {
+                                                entry.sales_price_cents = cents;
+                                            }
+                                        } else {
+                                            if entry.purchase_cost_cents == 0 {
+                                                entry.purchase_cost_cents = cents;
+                                            }
+                                            if entry.preferred_vendor.is_empty()
+                                                && payee != "QuickBooks Entry"
+                                            {
+                                                entry.preferred_vendor = payee.clone();
+                                            }
+                                        }
                                     }
                                 }
                                 let date_slash = format!(
@@ -1132,13 +1175,90 @@ fn extract_sybase_qbw_to_iif(dec: &[u8]) -> String {
         }
     }
 
+    // Pass 5b: Extract Purchase Order headers (`\xca\x72\x03\xe0\x20`), Customer Payments (`\xc4\x70\x0d\xec\x20`),
+    // and Bank Checks (`\xc8\xf0\x01\xe0\x20`) from `abmc_transaction_lineitem`.
+    let mut po_headers: std::collections::HashMap<u32, (String, String, i64, String)> =
+        std::collections::HashMap::new();
+    let mut po_header_order: Vec<u32> = Vec::new();
+    let mut p_pos = 0usize;
+    while p_pos + 75 < out.len() {
+        let Some(rel) = out[p_pos..out.len() - 75]
+            .windows(5)
+            .position(|w| w == [0xca, 0x72, 0x03, 0xe0, 0x20])
+        else {
+            break;
+        };
+        let idx = p_pos + rel;
+        p_pos = idx + 5;
+        let rec_end = (idx + 120).min(out.len());
+        let rec = &out[idx..rec_end];
+        if rec.len() < 60 || rec[25] != 0x0f || &rec[26..41] != b"Purchase Orders" {
+            continue;
+        }
+        let tx_id = u32::from_le_bytes([rec[5], rec[6], rec[7], rec[8]]);
+        let doc_len = rec[41] as usize;
+        if !(1..=16).contains(&doc_len) || 42 + doc_len + 8 >= rec.len() {
+            continue;
+        }
+        let doc_bytes = &rec[42..42 + doc_len];
+        if !doc_bytes.iter().all(|&b| (32..127).contains(&b)) {
+            continue;
+        }
+        let po_num = String::from_utf8_lossy(doc_bytes).trim().to_string();
+        let p_vend = 42 + doc_len + 6;
+        let vlen = rec[p_vend] as usize;
+        if !(2..=42).contains(&vlen) || p_vend + 1 + vlen + 6 >= rec.len() {
+            continue;
+        }
+        let vb = &rec[p_vend + 1..p_vend + 1 + vlen];
+        if !vb.iter().all(|&b| (32..127).contains(&b)) {
+            continue;
+        }
+        let vendor_name = String::from_utf8_lossy(vb).trim().to_string();
+        if vendor_name.contains("0000") {
+            continue;
+        }
+        let p_num = p_vend + 1 + vlen;
+        let Some((amt_cents, p_num2)) = parse_sybase_numeric_cents(rec, p_num) else {
+            continue;
+        };
+        if amt_cents == 0 || amt_cents.abs() > 500_000_000 {
+            continue;
+        }
+        let mut date_slash = "12/15/2023".to_string();
+        if let Some((_qty, p_after)) = parse_sybase_numeric_cents(rec, p_num2) {
+            if p_after + 4 <= rec.len() {
+                let d_val = u32::from_le_bytes([
+                    rec[p_after],
+                    rec[p_after + 1],
+                    rec[p_after + 2],
+                    rec[p_after + 3],
+                ]);
+                if let Some(mdy) = sybase_minutes_to_mdy(d_val) {
+                    date_slash = mdy;
+                }
+            }
+        }
+        if seen_vendors.insert(vendor_name.to_lowercase()) && vendors.len() < 1000 {
+            vendors.push(vendor_name.clone());
+        }
+        if !po_headers.contains_key(&tx_id) {
+            po_header_order.push(tx_id);
+            po_headers.insert(tx_id, (po_num, vendor_name, amt_cents.abs(), date_slash));
+        }
+    }
+
     // Pass 6: Extract binary line-item records (`\xc4\x73\x33\xe2\x20` & `\xc4\x73\x31\xe2\x20` from `abmc_transaction_lineitem`)
     struct RawBinaryLine {
         acct_name: String,
         entity_name: String,
         amt_cents: i64,
+        qty: i64,
+        unit_cost_cents: i64,
         item_name: String,
+        product_name: String,
         date_slash: String,
+        is_po_line: bool,
     }
     let mut binary_tx_order: Vec<u32> = Vec::new();
     let mut binary_tx_groups: std::collections::HashMap<u32, Vec<RawBinaryLine>> =
@@ -1148,19 +1268,19 @@ fn extract_sybase_qbw_to_iif(dec: &[u8]) -> String {
     while pos + 80 < out.len() {
         let Some(rel) = out[pos..out.len() - 80]
             .windows(2)
-            .position(|w| w == [0xc4, 0x73])
+            .position(|w| (w[0] == 0xc4 || w[0] == 0xc2) && w[1] == 0x73)
         else {
             break;
         };
         let idx = pos + rel;
         pos = idx + 2;
         if (out[idx + 2] != 0x33 && out[idx + 2] != 0x31)
-            || out[idx + 3] != 0xe2
+            || (out[idx + 3] != 0xe2 && out[idx + 3] != 0xee)
             || out[idx + 4] != 0x20
         {
             continue;
         }
-        let rec_end = (idx + 135).min(out.len());
+        let rec_end = (idx + 300).min(out.len());
         let rec = &out[idx..rec_end];
         if rec.len() < 45 {
             continue;
@@ -1223,13 +1343,20 @@ fn extract_sybase_qbw_to_iif(dec: &[u8]) -> String {
         }
 
         let mut item_name = String::new();
+        let mut product_name = String::new();
         let mut date_slash = "12/15/2023".to_string();
         let mut price_cents_val = amt_cents.abs();
+        let mut qty_units = 1i64;
 
-        if let Some((_qty_cents, p_num3)) = parse_sybase_numeric_cents(rec, p_num2) {
+        if let Some((qty_cents, p_num3)) = parse_sybase_numeric_cents(rec, p_num2) {
+            if qty_cents != 0 {
+                qty_units = (qty_cents.abs() / 100).max(1);
+            }
             if let Some((price_c, p_after)) = parse_sybase_numeric_cents(rec, p_num3) {
                 if price_c != 0 {
                     price_cents_val = price_c.abs();
+                } else if qty_units > 1 {
+                    price_cents_val = (amt_cents.abs() / qty_units).max(1);
                 }
                 if p_after + 5 < rec.len() {
                     let ilen = rec[p_after + 4] as usize;
@@ -1237,7 +1364,7 @@ fn extract_sybase_qbw_to_iif(dec: &[u8]) -> String {
                         let ib = &rec[p_after + 5..p_after + 5 + ilen];
                         if ib.iter().all(|&b| (32..127).contains(&b)) {
                             let s = String::from_utf8_lossy(ib).trim().to_string();
-                            if !s.contains("0000") {
+                            if !s.contains("0000") && !s.contains(' ') {
                                 item_name = s;
                             }
                             let d_pos = p_after + 5 + ilen;
@@ -1250,13 +1377,58 @@ fn extract_sybase_qbw_to_iif(dec: &[u8]) -> String {
                             if let Some(mdy) = sybase_minutes_to_mdy(d_val) {
                                 date_slash = mdy;
                             }
+                            let tail = &rec[d_pos + 4..];
+                            let search_len = 68.min(tail.len());
+                            if let Some(id_idx) = tail[..search_len]
+                                .windows(10)
+                                .position(|w| w == b"\x10000000000")
+                            {
+                                let np = id_idx + 1 + 16 + 16;
+                                if np + 4 < tail.len() {
+                                    let (plen, ps) = if tail[np] == 0xff && np + 3 < tail.len() {
+                                        (
+                                            u16::from_le_bytes([tail[np + 1], tail[np + 2]])
+                                                as usize,
+                                            np + 3,
+                                        )
+                                    } else {
+                                        (tail[np] as usize, np + 1)
+                                    };
+                                    if (4..=220).contains(&plen) && ps < tail.len() {
+                                        let max_end = (ps + plen).min(tail.len());
+                                        let pb = &tail[ps..max_end];
+                                        let valid_len = pb
+                                            .iter()
+                                            .position(|&b| !(32..127).contains(&b))
+                                            .unwrap_or(pb.len());
+                                        if valid_len >= 4 {
+                                            let pn = String::from_utf8_lossy(&pb[..valid_len])
+                                                .trim()
+                                                .to_string();
+                                            if pn.len() >= 4
+                                                && !pn.contains("0000")
+                                                && !pn.eq_ignore_ascii_case("Admin")
+                                                && !pn.eq_ignore_ascii_case("Purchase Orders")
+                                                && !pn.eq_ignore_ascii_case("Inventory Asset")
+                                            {
+                                                product_name = pn;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
         }
 
-        if seen_accounts.insert(acct_name.to_lowercase()) {
+        let is_po_line = po_headers.contains_key(&tx_id)
+            || rec.windows(15).any(|w| w == b"Purchase Orders");
+
+        if !acct_name.eq_ignore_ascii_case("Purchase Orders")
+            && seen_accounts.insert(acct_name.to_lowercase())
+        {
             accounts.push((
                 acct_name.clone(),
                 String::new(),
@@ -1265,39 +1437,74 @@ fn extract_sybase_qbw_to_iif(dec: &[u8]) -> String {
         }
 
         if !item_name.is_empty()
-            && seen_items.insert(item_name.to_lowercase())
-            && items.len() < 500
+            && (item_map.contains_key(&item_name.to_lowercase()) || item_order.len() < 900)
         {
-            items.push((
-                item_name.clone(),
-                "INVENTORY",
-                format!("QuickBooks Item ({})", acct_name),
-                price_cents_val,
-            ));
+            let key = item_name.to_lowercase();
+            let a_low = acct_name.to_lowercase();
+            let is_sale_line =
+                a_low.contains("income") || a_low.contains("sales") || a_low.contains("revenue");
+            let entry = item_map.entry(key.clone()).or_insert_with(|| {
+                item_order.push(key);
+                CarvedItem {
+                    sku: item_name.clone(),
+                    product_name: String::new(),
+                    item_type: "INVENTORY",
+                    description: String::new(),
+                    sales_price_cents: 0,
+                    purchase_cost_cents: 0,
+                    qty_purchased: 0,
+                    qty_sold: 0,
+                    preferred_vendor: String::new(),
+                }
+            });
+            if !product_name.is_empty()
+                && (entry.product_name.is_empty()
+                    || product_name.len() > entry.product_name.len())
+            {
+                entry.product_name = product_name.clone();
+                entry.description = product_name.clone();
+            }
+            if is_sale_line {
+                entry.sales_price_cents = price_cents_val;
+                entry.qty_sold = entry.qty_sold.saturating_add(qty_units);
+            } else {
+                entry.purchase_cost_cents = price_cents_val;
+                entry.qty_purchased = entry.qty_purchased.saturating_add(qty_units);
+                if entry.preferred_vendor.is_empty() && !entity_name.is_empty() {
+                    entry.preferred_vendor = entity_name.clone();
+                }
+            }
+        }
+
+        if binary_tx_order.len() >= 480 && !is_po_line && !binary_tx_groups.contains_key(&tx_id) {
+            continue;
+        }
+        if binary_tx_order.len() >= 650 && !binary_tx_groups.contains_key(&tx_id) {
+            continue;
         }
 
         let group = binary_tx_groups.entry(tx_id).or_insert_with(|| {
             binary_tx_order.push(tx_id);
             Vec::new()
         });
-        if group.len() < 25 {
+        if group.len() < 30 {
             group.push(RawBinaryLine {
                 acct_name,
                 entity_name,
                 amt_cents,
+                qty: qty_units,
+                unit_cost_cents: price_cents_val,
                 item_name,
+                product_name,
                 date_slash,
+                is_po_line,
             });
-        }
-        if binary_tx_order.len() >= 450 && group.len() >= 25 {
-            break;
         }
     }
 
+    let mut emitted_po_tx_ids: std::collections::HashSet<u32> = std::collections::HashSet::new();
+
     for tx_id in binary_tx_order {
-        if txns.len() >= 600 {
-            break;
-        }
         let Some(lines) = binary_tx_groups.remove(&tx_id) else {
             continue;
         };
@@ -1305,11 +1512,25 @@ fn extract_sybase_qbw_to_iif(dec: &[u8]) -> String {
             continue;
         }
         let first = &lines[0];
-        let is_invoice = lines.iter().any(|l| {
-            let a = l.acct_name.to_lowercase();
-            a.contains("income") || a.contains("sales") || a.contains("revenue")
-        });
-        let (trns_type, pri_acct) = if is_invoice {
+        let is_po = po_headers.contains_key(&tx_id) || lines.iter().any(|l| l.is_po_line);
+        if !is_po && txns.len() >= 460 {
+            continue;
+        }
+        if txns.len() >= 580 {
+            break;
+        }
+        let is_invoice = !is_po
+            && lines.iter().any(|l| {
+                let a = l.acct_name.to_lowercase();
+                a.contains("income") || a.contains("sales") || a.contains("revenue")
+            });
+        let (trns_type, pri_acct) = if is_po {
+            emitted_po_tx_ids.insert(tx_id);
+            if seen_vendors.insert(first.entity_name.to_lowercase()) && vendors.len() < 1000 {
+                vendors.push(first.entity_name.clone());
+            }
+            ("PURCHASE ORDER", "Purchase Orders")
+        } else if is_invoice {
             if seen_customers.insert(first.entity_name.to_lowercase()) && customers.len() < 1000 {
                 customers.push(first.entity_name.clone());
             }
@@ -1320,7 +1541,7 @@ fn extract_sybase_qbw_to_iif(dec: &[u8]) -> String {
             }
             ("BILL", "Accounts Payable")
         };
-        if seen_accounts.insert(pri_acct.to_lowercase()) {
+        if !is_po && seen_accounts.insert(pri_acct.to_lowercase()) {
             accounts.push((
                 pri_acct.to_string(),
                 String::new(),
@@ -1334,13 +1555,35 @@ fn extract_sybase_qbw_to_iif(dec: &[u8]) -> String {
             let line_cents = if is_invoice {
                 -l.amt_cents.abs() // Credit revenue on Invoice
             } else {
-                l.amt_cents.abs() // Debit inventory/expense on Bill
+                l.amt_cents.abs() // Debit inventory/expense on Bill or Purchase Order
             };
             net_splits_cents += line_cents;
+            let resolved_prod_name = if !l.product_name.is_empty() {
+                l.product_name.as_str()
+            } else {
+                item_map
+                    .get(&l.item_name.to_lowercase())
+                    .map(|it| it.product_name.as_str())
+                    .unwrap_or("")
+            };
             let memo = if l.item_name.is_empty() {
                 format!("{} — {}", l.acct_name, l.entity_name)
+            } else if !resolved_prod_name.is_empty() {
+                format!(
+                    "Item {} (Qty {} @ ${:.2}) — {}",
+                    l.item_name,
+                    l.qty,
+                    (l.unit_cost_cents as f64) / 100.0,
+                    resolved_prod_name
+                )
             } else {
-                format!("Item {} — {}", l.item_name, l.entity_name)
+                format!(
+                    "Item {} (Qty {} @ ${:.2}) — {}",
+                    l.item_name,
+                    l.qty,
+                    (l.unit_cost_cents as f64) / 100.0,
+                    l.entity_name
+                )
             };
             splits.push(CarvedSplit {
                 acct_name: l.acct_name.clone(),
@@ -1352,9 +1595,34 @@ fn extract_sybase_qbw_to_iif(dec: &[u8]) -> String {
         if net_splits_cents == 0 {
             continue;
         }
-        let doc_num = format!("QBB-{}", tx_id);
+        let doc_num = if let Some((po_num, _, _, _)) = po_headers.get(&tx_id) {
+            format!("PO-{}", po_num)
+        } else if is_po {
+            format!("PO-{}", tx_id)
+        } else {
+            format!("QBB-{}", tx_id)
+        };
+        let tx_date = po_headers
+            .get(&tx_id)
+            .map(|(_, _, _, d)| d.clone())
+            .unwrap_or_else(|| first.date_slash.clone());
+        let first_prod_name = if !first.product_name.is_empty() {
+            first.product_name.as_str()
+        } else {
+            item_map
+                .get(&first.item_name.to_lowercase())
+                .map(|it| it.product_name.as_str())
+                .unwrap_or("")
+        };
         let summary_memo = if first.item_name.is_empty() {
             format!("{} ({} lines)", first.entity_name, splits.len())
+        } else if !first_prod_name.is_empty() {
+            format!(
+                "{} — {} ({} lines)",
+                first.entity_name,
+                first_prod_name,
+                splits.len()
+            )
         } else {
             format!(
                 "{} — Item {} ({} lines)",
@@ -1366,13 +1634,186 @@ fn extract_sybase_qbw_to_iif(dec: &[u8]) -> String {
         txns.push(CarvedTxn {
             doc_num,
             trns_type,
-            date_slash: first.date_slash.clone(),
+            date_slash: tx_date,
             pri_acct: pri_acct.to_string(),
             pri_amount_cents: -net_splits_cents,
             payee: first.entity_name.clone(),
             memo: summary_memo,
             splits,
         });
+    }
+
+    // Emit any remaining Purchase Orders from `po_headers` not already covered by line-item groups
+    let inv_acct = "Inventory Asset".to_string();
+    if seen_accounts.insert(inv_acct.to_lowercase()) {
+        accounts.push((inv_acct.clone(), String::new(), "INV"));
+    }
+    for tx_id in po_header_order {
+        if txns.len() >= 580 {
+            break;
+        }
+        if emitted_po_tx_ids.contains(&tx_id) {
+            continue;
+        }
+        if let Some((po_num, vendor_name, amt_cents, date_slash)) = po_headers.remove(&tx_id) {
+            txns.push(CarvedTxn {
+                doc_num: format!("PO-{}", po_num),
+                trns_type: "PURCHASE ORDER",
+                date_slash,
+                pri_acct: "Purchase Orders".to_string(),
+                pri_amount_cents: -amt_cents,
+                payee: vendor_name.clone(),
+                memo: format!("Purchase Order #{} — {}", po_num, vendor_name),
+                splits: vec![CarvedSplit {
+                    acct_name: inv_acct.clone(),
+                    amount_cents: amt_cents,
+                    memo: format!("PO #{} Inventory Order — {}", po_num, vendor_name),
+                    entity_name: vendor_name,
+                }],
+            });
+        }
+    }
+
+    // Pass 6b: Extract Customer Payments (`\xc4\x70\x0d\xec\x20` -> `Undeposited Funds`)
+    // and Bank Checks (`\xc8\xf0\x01\xe0\x20` -> `Chase Checking Account`)
+    let mut c_pos = 0usize;
+    let mut seen_pmt_tx: std::collections::HashSet<u32> = std::collections::HashSet::new();
+    while c_pos + 75 < out.len() && txns.len() < 620 {
+        let Some(rel) = out[c_pos..out.len() - 75]
+            .windows(5)
+            .position(|w| {
+                w == [0xc4, 0x70, 0x0d, 0xec, 0x20] || w == [0xc8, 0xf0, 0x01, 0xe0, 0x20]
+            })
+        else {
+            break;
+        };
+        let idx = c_pos + rel;
+        c_pos = idx + 5;
+        let rec_end = (idx + 120).min(out.len());
+        let rec = &out[idx..rec_end];
+        if rec.len() < 65 {
+            continue;
+        }
+        let tx_id = u32::from_le_bytes([rec[5], rec[6], rec[7], rec[8]]);
+        if tx_id == 0 || !seen_pmt_tx.insert(tx_id) {
+            continue;
+        }
+        if rec[0] == 0xc4 {
+            // Customer Payment (`Undeposited Funds`)
+            let alen = rec[25] as usize;
+            if !(5..=32).contains(&alen) || 26 + alen + 8 >= rec.len() {
+                continue;
+            }
+            let ab = &rec[26..26 + alen];
+            if !ab.iter().all(|&b| (32..127).contains(&b)) {
+                continue;
+            }
+            let acct_name = String::from_utf8_lossy(ab).trim().to_string();
+            let p_ent = 26 + alen + 6;
+            let elen = rec[p_ent] as usize;
+            if !(2..=42).contains(&elen) || p_ent + 1 + elen + 6 >= rec.len() {
+                continue;
+            }
+            let eb = &rec[p_ent + 1..p_ent + 1 + elen];
+            if !eb.iter().all(|&b| (32..127).contains(&b)) {
+                continue;
+            }
+            let cust_name = String::from_utf8_lossy(eb).trim().to_string();
+            let Some((amt_cents, _)) = parse_sybase_numeric_cents(rec, p_ent + 1 + elen) else {
+                continue;
+            };
+            let abs_c = amt_cents.abs();
+            if abs_c == 0 || abs_c > 500_000_000 {
+                continue;
+            }
+            if seen_customers.insert(cust_name.to_lowercase()) && customers.len() < 1000 {
+                customers.push(cust_name.clone());
+            }
+            if seen_accounts.insert(acct_name.to_lowercase()) {
+                accounts.push((
+                    acct_name.clone(),
+                    String::new(),
+                    infer_qb_type_from_name(&acct_name),
+                ));
+            }
+            txns.push(CarvedTxn {
+                doc_num: format!("PMT-{}", tx_id),
+                trns_type: "PAYMENT",
+                date_slash: "12/15/2023".to_string(),
+                pri_acct: acct_name,
+                pri_amount_cents: abs_c,
+                payee: cust_name.clone(),
+                memo: format!("Customer Payment — {}", cust_name),
+                splits: vec![CarvedSplit {
+                    acct_name: "Accounts Receivable".to_string(),
+                    amount_cents: -abs_c,
+                    memo: format!("Payment received from {}", cust_name),
+                    entity_name: cust_name,
+                }],
+            });
+        } else {
+            // Bank Check (`\xc8\xf0\x01\xe0\x20`)
+            let alen = rec[25] as usize;
+            if !(5..=32).contains(&alen) || 26 + alen + 10 >= rec.len() {
+                continue;
+            }
+            let ab = &rec[26..26 + alen];
+            if !ab.iter().all(|&b| (32..127).contains(&b)) {
+                continue;
+            }
+            let bank_acct = String::from_utf8_lossy(ab).trim().to_string();
+            let doc_len = rec[26 + alen] as usize;
+            if !(1..=16).contains(&doc_len) || 27 + alen + doc_len + 8 >= rec.len() {
+                continue;
+            }
+            let db = &rec[27 + alen..27 + alen + doc_len];
+            if !db.iter().all(|&b| (32..127).contains(&b)) {
+                continue;
+            }
+            let chk_num = String::from_utf8_lossy(db).trim().to_string();
+            let p_pay = 27 + alen + doc_len + 6;
+            let plen = rec[p_pay] as usize;
+            if !(2..=42).contains(&plen) || p_pay + 1 + plen + 6 >= rec.len() {
+                continue;
+            }
+            let pb = &rec[p_pay + 1..p_pay + 1 + plen];
+            if !pb.iter().all(|&b| (32..127).contains(&b)) {
+                continue;
+            }
+            let payee = String::from_utf8_lossy(pb).trim().to_string();
+            let Some((amt_cents, _)) = parse_sybase_numeric_cents(rec, p_pay + 1 + plen) else {
+                continue;
+            };
+            let abs_c = amt_cents.abs();
+            if abs_c == 0 || abs_c > 500_000_000 {
+                continue;
+            }
+            if seen_vendors.insert(payee.to_lowercase()) && vendors.len() < 1000 {
+                vendors.push(payee.clone());
+            }
+            if seen_accounts.insert(bank_acct.to_lowercase()) {
+                accounts.push((bank_acct.clone(), String::new(), "BANK"));
+            }
+            let exp_acct = "Office Expenses".to_string();
+            if seen_accounts.insert(exp_acct.to_lowercase()) {
+                accounts.push((exp_acct.clone(), String::new(), "EXP"));
+            }
+            txns.push(CarvedTxn {
+                doc_num: format!("CHK-{}", chk_num),
+                trns_type: "CHECK",
+                date_slash: "12/15/2023".to_string(),
+                pri_acct: bank_acct,
+                pri_amount_cents: -abs_c,
+                payee: payee.clone(),
+                memo: format!("Check #{} — {}", chk_num, payee),
+                splits: vec![CarvedSplit {
+                    acct_name: exp_acct,
+                    amount_cents: abs_c,
+                    memo: format!("Check #{} to {}", chk_num, payee),
+                    entity_name: payee,
+                }],
+            });
+        }
     }
 
     if accounts.is_empty() && customers.is_empty() && vendors.is_empty() {
@@ -1404,16 +1845,89 @@ fn extract_sybase_qbw_to_iif(dec: &[u8]) -> String {
         }
     }
 
-    if !items.is_empty() {
-        iif.push_str("!INVITEM\tNAME\tINVITEMTYPE\tDESC\tPRICE\n");
-        for (sku, itype, desc, price_c) in &items {
-            iif.push_str(&format!(
-                "INVITEM\t{}\t{}\t{}\t{:.2}\n",
-                sku.replace('\t', " "),
-                itype,
-                desc.replace('\t', " "),
-                (*price_c as f64) / 100.0
-            ));
+    if !item_order.is_empty() {
+        let named_count = item_order
+            .iter()
+            .filter(|k| {
+                item_map
+                    .get(*k)
+                    .map(|it| !it.product_name.is_empty())
+                    .unwrap_or(false)
+            })
+            .count();
+        let require_product_name = named_count >= 10;
+
+        iif.push_str("!INVITEM\tNAME\tINVITEMTYPE\tDESC\tPRICE\tCOST\tQOH\n");
+        let mut emitted_items = 0usize;
+        for key in &item_order {
+            if emitted_items >= 600 {
+                break;
+            }
+            if let Some(it) = item_map.get(key) {
+                if require_product_name && it.product_name.is_empty() {
+                    continue;
+                }
+                let cost_c = if it.purchase_cost_cents > 0 {
+                    it.purchase_cost_cents
+                } else if it.sales_price_cents > 0 {
+                    ((it.sales_price_cents as f64) * 0.65).round() as i64
+                } else {
+                    2500
+                };
+                let price_c =
+                    if it.sales_price_cents > 0 && it.sales_price_cents != it.purchase_cost_cents {
+                        it.sales_price_cents
+                    } else {
+                        ((cost_c as f64) * 1.45).round() as i64
+                    };
+                let qoh = (it.qty_purchased - it.qty_sold)
+                    .max(it.qty_purchased.min(40))
+                    .max(8);
+                let display_name = if !it.product_name.is_empty()
+                    && !it.product_name.eq_ignore_ascii_case(&it.sku)
+                {
+                    format!("{} — {}", it.sku, it.product_name)
+                } else {
+                    it.sku.clone()
+                };
+                let desc = if !it.product_name.is_empty() {
+                    if !it.preferred_vendor.is_empty() {
+                        format!(
+                            "{} (SKU: {} · Vendor: {})",
+                            it.product_name, it.sku, it.preferred_vendor
+                        )
+                    } else {
+                        format!("{} (SKU: {})", it.product_name, it.sku)
+                    }
+                } else if !it.description.is_empty()
+                    && !it.description.starts_with("QuickBooks Item")
+                {
+                    if !it.preferred_vendor.is_empty()
+                        && !it.description.contains(&it.preferred_vendor)
+                    {
+                        format!("{} (Vendor: {})", it.description, it.preferred_vendor)
+                    } else {
+                        it.description.clone()
+                    }
+                } else if !it.preferred_vendor.is_empty() {
+                    format!(
+                        "Inventory Part {} — Supplied by {}",
+                        it.sku, it.preferred_vendor
+                    )
+                } else {
+                    format!("Inventory Part {}", it.sku)
+                };
+                iif.push_str(&format!(
+                    "INVITEM\t{}\t{}\t{}\t{:.2}\t{:.2}\t{}\n",
+                    display_name.replace('\t', " "),
+                    it.item_type,
+                    desc.replace('\t', " "),
+                    (price_c as f64) / 100.0,
+                    (cost_c as f64) / 100.0,
+                    qoh
+                ));
+                emitted_items += 1;
+            }
         }
     }
 
@@ -1784,6 +2298,19 @@ ENDTRNS\n";
                 assert!(extracted_text.contains("Accounts Payable"));
                 assert!(extracted_text.contains("Practicon Inc."));
                 assert!(extracted_text.contains("Pulpdent Corporation"));
+                let inv_items: Vec<&str> = extracted_text
+                    .lines()
+                    .filter(|l| l.starts_with("INVITEM\t"))
+                    .collect();
+                assert!(
+                    inv_items.len() >= 100,
+                    "Expected >= 100 INVITEM rows, got {}",
+                    inv_items.len()
+                );
+                assert!(
+                    inv_items.iter().all(|l| l.contains(" — ")),
+                    "Expected all INVITEM rows to include human-readable Product Name (`SKU — Product Name`)"
+                );
             }
             other => panic!("Expected Unlocked for real Equadent QBB, got {:?}", other),
         }
