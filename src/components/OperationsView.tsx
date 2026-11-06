@@ -1,9 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
+  Building2,
+  Calculator,
   CalendarClock,
   CheckCircle2,
   Clock,
+  Coins,
   FileCheck2,
   Lock,
   Package,
@@ -14,15 +17,22 @@ import {
   Search,
   ShieldAlert,
   Trash2,
+  Users,
   X,
 } from "lucide-react";
 import {
   AccountWithBalance,
+  AuditLogEntry,
+  BudgetAccountTarget,
   CatalogItem,
+  CurrencyExchangeRate,
   Customer,
+  Employee,
+  FixedAsset,
   InventoryAdjustmentRecord,
   InventoryValuationReport,
   MemorizedTransaction,
+  PayrollSummaryReport,
   SalesTaxCode,
   SalesTaxLiabilityReport,
   TimeActivityEntry,
@@ -37,6 +47,10 @@ import { AccountSelect, ThemedSelect } from "./ThemedSelect";
 
 export type CompanyOpsSubTab =
   | "INVENTORY"
+  | "PAYROLL"
+  | "BUDGETS"
+  | "FIXED_ASSETS"
+  | "CURRENCY_AUDIT"
   | "MEMORIZED"
   | "SALES_TAX"
   | "TIME_TRACKING"
@@ -193,6 +207,52 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
   const [timeSearch, setTimeSearch] = useState("");
   const [closeSearch, setCloseSearch] = useState("");
 
+  // 6. Employees & Payroll state (Phase 12)
+  const [employees, setEmployees] = useState<Employee[]>([]);
+  const [payrollReport, setPayrollReport] =
+    useState<PayrollSummaryReport | null>(null);
+  const [empName, setEmpName] = useState("");
+  const [empRole, setEmpRole] = useState("Senior Software Engineer");
+  const [empCompType, setEmpCompType] = useState<"SALARY" | "HOURLY">("SALARY");
+  const [empAnnualSalaryStr, setEmpAnnualSalaryStr] = useState("120000.00");
+  const [empHourlyRateStr, setEmpHourlyRateStr] = useState("65.00");
+  const [empFilingStatus, setEmpFilingStatus] = useState("SINGLE");
+  const [payPeriodStart, setPayPeriodStart] = useState("2026-11-01");
+  const [payPeriodEnd, setPayPeriodEnd] = useState("2026-11-15");
+  const [payDateStr, setPayDateStr] = useState("2026-11-15");
+  const [payLiabAmountStr, setPayLiabAmountStr] = useState("2500.00");
+
+  // 7. Budgets & Forecasting state (Phase 13)
+  const [budgetFiscalYear, setBudgetFiscalYear] = useState<number>(2026);
+  const [budgetTargets, setBudgetTargets] = useState<BudgetAccountTarget[]>([]);
+  const [budgetAccountId, setBudgetAccountId] = useState<string>("");
+  const [budgetMonthlyAmountStr, setBudgetMonthlyAmountStr] =
+    useState<string>("5000.00");
+
+  // 8. Fixed Assets & Depreciation state (Phase 16)
+  const [fixedAssets, setFixedAssets] = useState<FixedAsset[]>([]);
+  const [faNumber, setFaNumber] = useState("FA-1003");
+  const [faName, setFaName] = useState("");
+  const [faCategory, setFaCategory] = useState("Equipment & Machinery");
+  const [faPurchaseDate, setFaPurchaseDate] = useState("2026-01-15");
+  const [faCostStr, setFaCostStr] = useState("24000.00");
+  const [faSalvageStr, setFaSalvageStr] = useState("2400.00");
+  const [faUsefulMonths, setFaUsefulMonths] = useState("60");
+  const [faMethod, setFaMethod] = useState<
+    "STRAIGHT_LINE" | "DOUBLE_DECLINING"
+  >("STRAIGHT_LINE");
+
+  // 9. Multi-Currency & Audit Trail state (Phase 16)
+  const [currencyRates, setCurrencyRates] = useState<CurrencyExchangeRate[]>(
+    []
+  );
+  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
+  const [auditSearch, setAuditSearch] = useState("");
+  const [fxCode, setFxCode] = useState("CHF");
+  const [fxName, setFxName] = useState("Swiss Franc");
+  const [fxSymbol, setFxSymbol] = useState("CHF");
+  const [fxRateStr, setFxRateStr] = useState("1.1350");
+
   // Default account IDs
   useEffect(() => {
     if (accounts.length === 0) return;
@@ -236,6 +296,11 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
     if (!closeReAcctId) {
       setCloseReAcctId(findCode("3100") || accounts[0].account.id);
     }
+    if (!budgetAccountId) {
+      setBudgetAccountId(
+        findCode("4000") || findCode("6000") || accounts[0].account.id
+      );
+    }
   }, [
     accounts,
     adjAssetAcctId,
@@ -247,6 +312,7 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
     convArAcctId,
     convIncomeAcctId,
     closeReAcctId,
+    budgetAccountId,
   ]);
 
   const loadAllPhase6Data = useCallback(async () => {
@@ -263,6 +329,12 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
         tRep,
         tEntries,
         yPreview,
+        emps,
+        payRep,
+        bTargets,
+        fAssets,
+        fxRates,
+        aLogs,
       ] = await Promise.all([
         ledgerApi.listCustomers(),
         ledgerApi.listVendors(),
@@ -274,6 +346,12 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
         ledgerApi.getSalesTaxLiabilityReport(taxStartDate, taxEndDate),
         ledgerApi.listTimeEntries(timeFilterCustId || undefined),
         ledgerApi.previewYearEndClose(fyEndDate),
+        ledgerApi.listEmployees(),
+        ledgerApi.getPayrollSummaryReport("2026-01-01", "2026-12-31"),
+        ledgerApi.listBudgetTargets(budgetFiscalYear),
+        ledgerApi.listFixedAssets(),
+        ledgerApi.listCurrencyRates(),
+        ledgerApi.listAuditLogs(200),
       ]);
 
       setCustomers(custs);
@@ -286,6 +364,12 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
       setTaxReport(tRep);
       setTimeEntries(tEntries);
       setClosePreview(yPreview);
+      setEmployees(emps);
+      setPayrollReport(payRep);
+      setBudgetTargets(bTargets);
+      setFixedAssets(fAssets);
+      setCurrencyRates(fxRates);
+      setAuditLogs(aLogs);
 
       if (!adjItemId && invRep.rows.length > 0) {
         const first = invRep.rows[0];
@@ -909,6 +993,201 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
     );
   }, [closePreview, closeSearch]);
 
+  // Phase 12–16 Action Handlers
+  const handleAddEmployee = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBannerError(null);
+    setBannerSuccess(null);
+    try {
+      const saved = await ledgerApi.upsertEmployee({
+        id: null,
+        name: empName,
+        email: "",
+        phone: "",
+        role_title: empRole,
+        compensation_type: empCompType,
+        annual_salary_cents: parseDollarsToCents(empAnnualSalaryStr),
+        hourly_rate_cents: parseDollarsToCents(empHourlyRateStr),
+        filing_status: empFilingStatus,
+        allowances: 1,
+        bank_routing_masked: "****4820",
+      });
+      setEmpName("");
+      setBannerSuccess(`Saved Employee '${saved.name}' (${saved.role_title}).`);
+      await loadAllPhase6Data();
+    } catch (err) {
+      setBannerError(String(err));
+    }
+  };
+
+  const handleRunPayrollBatch = async () => {
+    setBannerError(null);
+    setBannerSuccess(null);
+    try {
+      const checks = await Promise.all(
+        employees
+          .filter((e) => e.is_active)
+          .map((emp) =>
+            ledgerApi.runEmployeePayroll({
+              employee_id: emp.id,
+              pay_period_start: payPeriodStart,
+              pay_period_end: payPeriodEnd,
+              pay_date: payDateStr,
+              hours_worked_hundredths: 8000,
+              bank_account_id:
+                payTaxBankAcctId || accounts[0]?.account.id || "",
+              expense_account_id: null,
+              liability_account_id: null,
+              memo: `Bi-weekly payroll run (${payPeriodStart} to ${payPeriodEnd})`,
+            })
+          )
+      );
+      const totalGross = checks.reduce((s, c) => s + c.gross_pay_cents, 0);
+      const totalNet = checks.reduce((s, c) => s + c.net_pay_cents, 0);
+      setBannerSuccess(
+        `Processed ${checks.length} Paychecks (Gross: ${formatCents(totalGross)}, Net Disbursed: ${formatCents(totalNet)}) and posted multi-split GL journal entries!`
+      );
+      await loadAllPhase6Data();
+      await onDataChanged();
+    } catch (err) {
+      setBannerError(String(err));
+    }
+  };
+
+  const handlePayPayrollLiabilities = async () => {
+    setBannerError(null);
+    setBannerSuccess(null);
+    try {
+      const amtCents = parseDollarsToCents(payLiabAmountStr);
+      await ledgerApi.payPayrollLiabilities({
+        payment_date: payDateStr,
+        reference_number: "EFTPS-2026Q4",
+        bank_account_id: payTaxBankAcctId || accounts[0]?.account.id || "",
+        liability_account_id:
+          payTaxPayableAcctId || accounts[0]?.account.id || "",
+        amount_cents: amtCents,
+        memo: "Remit accrued Payroll Tax Liabilities (FIT/SIT/FICA/Medicare)",
+      });
+      setBannerSuccess(
+        `Remitted ${formatCents(amtCents)} in accrued Payroll Tax Liabilities (FIT/SIT/FICA/Medicare) to IRS & State Tax Agencies.`
+      );
+      await loadAllPhase6Data();
+      await onDataChanged();
+    } catch (err) {
+      setBannerError(String(err));
+    }
+  };
+
+  const handleSaveUniformBudget = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBannerError(null);
+    setBannerSuccess(null);
+    try {
+      const mCents = parseDollarsToCents(budgetMonthlyAmountStr);
+      const saved = await ledgerApi.upsertBudgetTarget({
+        account_id: budgetAccountId,
+        fiscal_year: budgetFiscalYear,
+        monthly_cents: Array(12).fill(mCents),
+      });
+      setBannerSuccess(
+        `Saved 12-Month Budget for ${saved.account_code} · ${saved.account_name} (${formatCents(saved.annual_cents)}/yr).`
+      );
+      await loadAllPhase6Data();
+    } catch (err) {
+      setBannerError(String(err));
+    }
+  };
+
+  const handleAutofillBudgets = async () => {
+    setBannerError(null);
+    setBannerSuccess(null);
+    try {
+      const updated = await ledgerApi.autofillBudgetFromActuals(
+        budgetFiscalYear,
+        500
+      );
+      setBudgetTargets(updated);
+      setBannerSuccess(
+        `Auto-populated ${updated.length} P&L account budgets from actual activity (+5.00% growth target).`
+      );
+    } catch (err) {
+      setBannerError(String(err));
+    }
+  };
+
+  const handleSaveFixedAsset = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBannerError(null);
+    setBannerSuccess(null);
+    try {
+      const saved = await ledgerApi.upsertFixedAsset({
+        id: null,
+        asset_number: faNumber,
+        name: faName,
+        category: faCategory,
+        purchase_date: faPurchaseDate,
+        purchase_cost_cents: parseDollarsToCents(faCostStr),
+        salvage_value_cents: parseDollarsToCents(faSalvageStr),
+        useful_life_months: Math.max(12, Number(faUsefulMonths) || 60),
+        depreciation_method: faMethod,
+        asset_account_id: null,
+        accum_depr_account_id: null,
+        depr_expense_account_id: null,
+      });
+      setFaName("");
+      setBannerSuccess(
+        `Registered Fixed Asset ${saved.asset_number} · ${saved.name} (${formatCents(saved.purchase_cost_cents)}).`
+      );
+      await loadAllPhase6Data();
+    } catch (err) {
+      setBannerError(String(err));
+    }
+  };
+
+  const handleDepreciateAsset = async (assetId: string) => {
+    setBannerError(null);
+    setBannerSuccess(null);
+    try {
+      const updated = await ledgerApi.recordFixedAssetDepreciation({
+        asset_id: assetId,
+        depreciation_date: "2026-11-30",
+        months_to_depreciate: 1,
+        memo: "Automated Monthly Fixed Asset Depreciation",
+      });
+      setBannerSuccess(
+        `Recorded monthly depreciation for ${updated.asset_number} (${updated.name}) — New Net Book Value: ${formatCents(updated.net_book_value_cents)}.`
+      );
+      await loadAllPhase6Data();
+      await onDataChanged();
+    } catch (err) {
+      setBannerError(String(err));
+    }
+  };
+
+  const handleSaveCurrencyRate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBannerError(null);
+    setBannerSuccess(null);
+    try {
+      const rateMicros = Math.max(
+        1,
+        Math.round((Number(fxRateStr) || 1) * 1_000_000)
+      );
+      const saved = await ledgerApi.upsertCurrencyRate({
+        currency_code: fxCode,
+        currency_name: fxName,
+        symbol: fxSymbol,
+        rate_to_usd_micros: rateMicros,
+      });
+      setBannerSuccess(
+        `Updated Exchange Rate for ${saved.currency_code} (${saved.currency_name}): 1 ${saved.currency_code} = ${(saved.rate_to_usd_micros / 1_000_000).toFixed(4)} USD.`
+      );
+      await loadAllPhase6Data();
+    } catch (err) {
+      setBannerError(String(err));
+    }
+  };
+
   return (
     <div className="flex flex-col h-full bg-slate-950 text-slate-100">
       {/* Top Workspace Header & Sub-Tab Bar */}
@@ -917,24 +1196,43 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
           <div className="flex items-center gap-2.5">
             <Package className="w-5 h-5 text-emerald-400" />
             <h1 className="text-lg font-bold text-white tracking-tight">
-              Inventory, Memorized Transactions, Sales Tax, Time &amp; Year-End
-              Close
+              Inventory, Payroll, Budgets, Fixed Assets, Sales Tax &amp; Year-End Close
             </h1>
           </div>
           <p className="text-xs text-slate-400 mt-0.5">
-            Manage perpetual inventory valuation, recurring memorized entries
-            (Ctrl+T), multi-rate sales tax liabilities, billable timesheets,
-            and fiscal year-end Retained Earnings rollover
+            Complete QuickBooks Desktop Enterprise operations suite: perpetual
+            inventory, payroll &amp; tax withholdings, 12-month budgets, fixed
+            asset depreciation, multi-currency rates, and audit trail
           </p>
         </div>
 
-        <div className="flex items-center gap-1.5 bg-slate-900 p-1 rounded-xl border border-slate-800">
+        <div className="flex flex-wrap items-center gap-1.5 bg-slate-900 p-1 rounded-xl border border-slate-800">
           {(
             [
               {
                 id: "INVENTORY",
                 label: "Inventory & Valuation",
                 icon: <Package className="w-3.5 h-3.5" />,
+              },
+              {
+                id: "PAYROLL",
+                label: `Payroll (${employees.length})`,
+                icon: <Users className="w-3.5 h-3.5" />,
+              },
+              {
+                id: "BUDGETS",
+                label: "Budgets & Forecast",
+                icon: <Calculator className="w-3.5 h-3.5" />,
+              },
+              {
+                id: "FIXED_ASSETS",
+                label: `Fixed Assets (${fixedAssets.length})`,
+                icon: <Building2 className="w-3.5 h-3.5" />,
+              },
+              {
+                id: "CURRENCY_AUDIT",
+                label: "FX & Audit Trail",
+                icon: <Coins className="w-3.5 h-3.5" />,
               },
               {
                 id: "MEMORIZED",
@@ -2595,6 +2893,692 @@ export const OperationsView: React.FC<OperationsViewProps> = ({
                   Close Fiscal Year &amp; Roll Retained Earnings
                 </button>
               </form>
+            </div>
+          </div>
+        )}
+
+        {/* ============================================================ */}
+        {/* SUB-TAB 6: EMPLOYEES & PAYROLL CENTER (PHASE 12)             */}
+        {/* ============================================================ */}
+        {subTab === "PAYROLL" && (
+          <div className="space-y-6">
+            <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+              <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                  Active Employees
+                </span>
+                <div className="text-2xl font-bold font-mono text-white mt-1">
+                  {employees.length}
+                </div>
+              </div>
+              <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                  YTD Gross Payroll
+                </span>
+                <div className="text-2xl font-bold font-mono text-emerald-400 mt-1">
+                  {formatCents(payrollReport?.total_gross_pay_cents ?? 0)}
+                </div>
+              </div>
+              <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                  YTD Net Disbursed
+                </span>
+                <div className="text-2xl font-bold font-mono text-sky-400 mt-1">
+                  {formatCents(payrollReport?.total_net_pay_cents ?? 0)}
+                </div>
+              </div>
+              <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                  Employer Tax Match
+                </span>
+                <div className="text-2xl font-bold font-mono text-amber-400 mt-1">
+                  {formatCents(payrollReport?.total_employer_taxes_cents ?? 0)}
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+              {/* Left 8 Cols: Employee Roster & Payroll Summary */}
+              <div className="xl:col-span-8 space-y-5">
+                <div className="rounded-xl border border-slate-800 bg-slate-900/50 overflow-hidden">
+                  <div className="px-4 py-3 border-b border-slate-800 bg-slate-900/90 flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-bold uppercase tracking-wider text-slate-200">
+                      Employee Roster &amp; Compensation ({employees.length})
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handleRunPayrollBatch}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs cursor-pointer"
+                      >
+                        <Play className="w-3.5 h-3.5" />
+                        Run Bi-Weekly Payroll Batch
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handlePayPayrollLiabilities}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/30 font-semibold text-xs cursor-pointer"
+                      >
+                        Pay Tax Liabilities ({formatCents(parseDollarsToCents(payLiabAmountStr))})
+                      </button>
+                    </div>
+                  </div>
+                  <table className="w-full text-xs text-left">
+                    <thead className="bg-slate-950 text-slate-400 uppercase text-[10px]">
+                      <tr>
+                        <th className="py-2.5 px-3">Employee Name</th>
+                        <th className="py-2.5 px-3">Role / Department</th>
+                        <th className="py-2.5 px-3">Type</th>
+                        <th className="py-2.5 px-3">Filing Status</th>
+                        <th className="py-2.5 px-3 text-right">Compensation</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-800/60">
+                      {employees.map((emp) => (
+                        <tr key={emp.id} className="hover:bg-slate-800/40">
+                          <td className="py-2.5 px-3 font-semibold text-white">
+                            {emp.name}
+                          </td>
+                          <td className="py-2.5 px-3 text-slate-300">
+                            {emp.role_title}
+                          </td>
+                          <td className="py-2.5 px-3 font-mono text-[10px] text-emerald-400">
+                            {emp.compensation_type}
+                          </td>
+                          <td className="py-2.5 px-3 font-mono text-slate-400">
+                            {emp.filing_status} ({emp.allowances} allow.)
+                          </td>
+                          <td className="py-2.5 px-3 text-right font-mono font-bold text-slate-100">
+                            {emp.compensation_type === "SALARY"
+                              ? `${formatCents(emp.annual_salary_cents)}/yr`
+                              : `${formatCents(emp.hourly_rate_cents)}/hr`}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* Recent Paychecks */}
+                <div className="rounded-xl border border-slate-800 bg-slate-900/50 overflow-hidden">
+                  <div className="px-4 py-3 border-b border-slate-800 bg-slate-900/90">
+                    <span className="text-xs font-bold uppercase tracking-wider text-slate-200">
+                      Processed Paychecks ({payrollReport?.paychecks.length ?? 0})
+                    </span>
+                  </div>
+                  <table className="w-full text-xs text-left">
+                    <thead className="bg-slate-950 text-slate-400 uppercase text-[10px]">
+                      <tr>
+                        <th className="py-2 px-3">Check #</th>
+                        <th className="py-2 px-3">Employee</th>
+                        <th className="py-2 px-3">Pay Date</th>
+                        <th className="py-2 px-3 text-right">Gross</th>
+                        <th className="py-2 px-3 text-right">Taxes Withheld</th>
+                        <th className="py-2 px-3 text-right">Net Pay</th>
+                        <th className="py-2 px-3 text-right">Employer Tax</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-800/60">
+                      {(payrollReport?.paychecks ?? []).map((chk) => (
+                        <tr key={chk.id} className="hover:bg-slate-800/40">
+                          <td className="py-2 px-3 font-mono font-bold text-emerald-400">
+                            {chk.check_number}
+                          </td>
+                          <td className="py-2 px-3 text-white font-medium">
+                            {chk.employee_name}
+                          </td>
+                          <td className="py-2 px-3 font-mono text-slate-300">
+                            {chk.pay_date}
+                          </td>
+                          <td className="py-2 px-3 text-right font-mono text-slate-200">
+                            {formatCents(chk.gross_pay_cents)}
+                          </td>
+                          <td className="py-2 px-3 text-right font-mono text-rose-400">
+                            {formatCents(
+                              chk.federal_withholding_cents +
+                                chk.state_withholding_cents +
+                                chk.employee_ss_cents +
+                                chk.employee_medicare_cents
+                            )}
+                          </td>
+                          <td className="py-2 px-3 text-right font-mono font-bold text-emerald-400">
+                            {formatCents(chk.net_pay_cents)}
+                          </td>
+                          <td className="py-2 px-3 text-right font-mono text-amber-300">
+                            {formatCents(chk.employer_taxes_cents)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              {/* Right 4 Cols: Add Employee Form */}
+              <form
+                onSubmit={handleAddEmployee}
+                className="xl:col-span-4 rounded-xl border border-slate-800 bg-slate-900/50 p-4 space-y-3"
+              >
+                <div className="border-b border-slate-800 pb-2.5">
+                  <span className="text-xs font-bold uppercase tracking-wider text-white">
+                    Add Employee to Roster
+                  </span>
+                </div>
+                <div>
+                  <label className="block text-[10px] font-semibold uppercase text-slate-400 mb-1">
+                    Full Name
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={empName}
+                    onChange={(e) => setEmpName(e.target.value)}
+                    placeholder="e.g. Marcus Sterling"
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-semibold uppercase text-slate-400 mb-1">
+                    Role / Title
+                  </label>
+                  <input
+                    type="text"
+                    value={empRole}
+                    onChange={(e) => setEmpRole(e.target.value)}
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white"
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block text-[10px] font-semibold uppercase text-slate-400 mb-1">
+                      Pay Type
+                    </label>
+                    <ThemedSelect
+                      value={empCompType}
+                      onChange={(val) =>
+                        setEmpCompType(val as "SALARY" | "HOURLY")
+                      }
+                      options={[
+                        { value: "SALARY", label: "Salaried" },
+                        { value: "HOURLY", label: "Hourly" },
+                      ]}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-semibold uppercase text-slate-400 mb-1">
+                      W-4 Filing
+                    </label>
+                    <ThemedSelect
+                      value={empFilingStatus}
+                      onChange={setEmpFilingStatus}
+                      options={[
+                        { value: "SINGLE", label: "Single" },
+                        { value: "MARRIED", label: "Married" },
+                      ]}
+                    />
+                  </div>
+                </div>
+                {empCompType === "SALARY" ? (
+                  <div>
+                    <label className="block text-[10px] font-semibold uppercase text-slate-400 mb-1">
+                      Annual Salary ($)
+                    </label>
+                    <input
+                      type="text"
+                      value={empAnnualSalaryStr}
+                      onChange={(e) => setEmpAnnualSalaryStr(e.target.value)}
+                      className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs font-mono text-white"
+                    />
+                  </div>
+                ) : (
+                  <div>
+                    <label className="block text-[10px] font-semibold uppercase text-slate-400 mb-1">
+                      Hourly Rate ($)
+                    </label>
+                    <input
+                      type="text"
+                      value={empHourlyRateStr}
+                      onChange={(e) => setEmpHourlyRateStr(e.target.value)}
+                      className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs font-mono text-white"
+                    />
+                  </div>
+                )}
+                <button
+                  type="submit"
+                  className="w-full py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs cursor-pointer"
+                >
+                  Save Employee
+                </button>
+              </form>
+            </div>
+          </div>
+        )}
+
+        {/* ============================================================ */}
+        {/* SUB-TAB 7: BUDGETS & FORECASTING (PHASE 13)                  */}
+        {/* ============================================================ */}
+        {subTab === "BUDGETS" && (
+          <div className="space-y-6">
+            <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-800 bg-slate-900/70 p-4">
+              <div>
+                <h2 className="text-sm font-bold text-white">
+                  FY {budgetFiscalYear} Account Budgets (12-Month Matrix)
+                </h2>
+                <p className="text-xs text-slate-400">
+                  Set monthly revenue and expense budgets or auto-populate from
+                  actual GL balances (+5% growth). View variance in Reports →
+                  Budget vs. Actual.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleAutofillBudgets}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs cursor-pointer"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                Auto-Fill from Actuals (+5% Growth)
+              </button>
+            </div>
+
+            <form
+              onSubmit={handleSaveUniformBudget}
+              className="rounded-xl border border-slate-800 bg-slate-900/50 p-4 flex flex-wrap items-end gap-4"
+            >
+              <div className="flex-1 min-w-[260px]">
+                <label className="block text-[10px] font-semibold uppercase text-slate-400 mb-1">
+                  P&amp;L Account
+                </label>
+                <AccountSelect
+                  accounts={accounts.filter(
+                    (a) =>
+                      a.account.account_type === "Revenue" ||
+                      a.account.account_type === "Expense"
+                  )}
+                  value={budgetAccountId}
+                  onChange={setBudgetAccountId}
+                />
+              </div>
+              <div className="w-44">
+                <label className="block text-[10px] font-semibold uppercase text-slate-400 mb-1">
+                  Monthly Target ($)
+                </label>
+                <input
+                  type="text"
+                  value={budgetMonthlyAmountStr}
+                  onChange={(e) => setBudgetMonthlyAmountStr(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs font-mono text-white"
+                />
+              </div>
+              <button
+                type="submit"
+                className="px-4 py-2 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold text-xs cursor-pointer"
+              >
+                Apply Across 12 Months
+              </button>
+            </form>
+
+            <div className="rounded-xl border border-slate-800 bg-slate-900/50 overflow-x-auto">
+              <table className="w-full text-xs text-left">
+                <thead className="bg-slate-950 text-slate-400 uppercase text-[10px]">
+                  <tr>
+                    <th className="py-2.5 px-3">Account</th>
+                    <th className="py-2.5 px-3">Type</th>
+                    <th className="py-2.5 px-3 text-right">Jan</th>
+                    <th className="py-2.5 px-3 text-right">Apr</th>
+                    <th className="py-2.5 px-3 text-right">Jul</th>
+                    <th className="py-2.5 px-3 text-right">Oct</th>
+                    <th className="py-2.5 px-3 text-right">Annual Budget</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800/60">
+                  {budgetTargets.map((b) => (
+                    <tr key={b.account_id} className="hover:bg-slate-800/40">
+                      <td className="py-2.5 px-3 font-medium text-white">
+                        <span className="font-mono text-emerald-400 mr-1.5">
+                          {b.account_code}
+                        </span>
+                        {b.account_name}
+                      </td>
+                      <td className="py-2.5 px-3 font-mono text-[10px] text-slate-400">
+                        {b.account_type}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono text-slate-300">
+                        {formatCents(b.monthly_cents[0] ?? 0)}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono text-slate-300">
+                        {formatCents(b.monthly_cents[3] ?? 0)}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono text-slate-300">
+                        {formatCents(b.monthly_cents[6] ?? 0)}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono text-slate-300">
+                        {formatCents(b.monthly_cents[9] ?? 0)}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono font-bold text-emerald-400">
+                        {formatCents(b.annual_cents)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {/* ============================================================ */}
+        {/* SUB-TAB 8: FIXED ASSET MANAGER & DEPRECIATION (PHASE 16)     */}
+        {/* ============================================================ */}
+        {subTab === "FIXED_ASSETS" && (
+          <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+            <div className="xl:col-span-8 rounded-xl border border-slate-800 bg-slate-900/50 overflow-hidden">
+              <div className="px-4 py-3 border-b border-slate-800 bg-slate-900/90">
+                <span className="text-xs font-bold uppercase tracking-wider text-slate-200">
+                  Fixed Asset Register &amp; Automated Depreciation ({fixedAssets.length})
+                </span>
+              </div>
+              <table className="w-full text-xs text-left">
+                <thead className="bg-slate-950 text-slate-400 uppercase text-[10px]">
+                  <tr>
+                    <th className="py-2.5 px-3">Asset #</th>
+                    <th className="py-2.5 px-3">Description / Category</th>
+                    <th className="py-2.5 px-3">Method</th>
+                    <th className="py-2.5 px-3 text-right">Cost</th>
+                    <th className="py-2.5 px-3 text-right">Accum. Depr.</th>
+                    <th className="py-2.5 px-3 text-right">Net Book Value</th>
+                    <th className="py-2.5 px-3 text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800/60">
+                  {fixedAssets.map((fa) => (
+                    <tr key={fa.id} className="hover:bg-slate-800/40">
+                      <td className="py-2.5 px-3 font-mono font-bold text-emerald-400">
+                        {fa.asset_number}
+                      </td>
+                      <td className="py-2.5 px-3">
+                        <div className="font-semibold text-white">{fa.name}</div>
+                        <div className="text-[10px] text-slate-400">
+                          {fa.category} · Acquired {fa.purchase_date} (
+                          {fa.useful_life_months} mos)
+                        </div>
+                      </td>
+                      <td className="py-2.5 px-3 font-mono text-[10px] text-sky-400">
+                        {fa.depreciation_method}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono text-slate-200">
+                        {formatCents(fa.purchase_cost_cents)}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono text-amber-400">
+                        {formatCents(fa.accumulated_depreciation_cents)}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono font-bold text-emerald-400">
+                        {formatCents(fa.net_book_value_cents)}
+                      </td>
+                      <td className="py-2.5 px-3 text-right">
+                        <button
+                          type="button"
+                          onClick={() => handleDepreciateAsset(fa.id)}
+                          className="px-2.5 py-1 rounded bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/30 font-semibold text-[11px] cursor-pointer"
+                        >
+                          Post Monthly Depr.
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            <form
+              onSubmit={handleSaveFixedAsset}
+              className="xl:col-span-4 rounded-xl border border-slate-800 bg-slate-900/50 p-4 space-y-3"
+            >
+              <div className="border-b border-slate-800 pb-2">
+                <span className="text-xs font-bold uppercase tracking-wider text-white">
+                  Register New Fixed Asset
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-[10px] font-semibold uppercase text-slate-400 mb-1">
+                    Asset Tag #
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={faNumber}
+                    onChange={(e) => setFaNumber(e.target.value)}
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs font-mono text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-semibold uppercase text-slate-400 mb-1">
+                    Acquired Date
+                  </label>
+                  <input
+                    type="date"
+                    value={faPurchaseDate}
+                    onChange={(e) => setFaPurchaseDate(e.target.value)}
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs font-mono text-white"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-[10px] font-semibold uppercase text-slate-400 mb-1">
+                  Asset Name
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={faName}
+                  onChange={(e) => setFaName(e.target.value)}
+                  placeholder="e.g. CNC Milling Center"
+                  className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-[10px] font-semibold uppercase text-slate-400 mb-1">
+                    Cost ($)
+                  </label>
+                  <input
+                    type="text"
+                    value={faCostStr}
+                    onChange={(e) => setFaCostStr(e.target.value)}
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs font-mono text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-semibold uppercase text-slate-400 mb-1">
+                    Salvage ($)
+                  </label>
+                  <input
+                    type="text"
+                    value={faSalvageStr}
+                    onChange={(e) => setFaSalvageStr(e.target.value)}
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs font-mono text-white"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-[10px] font-semibold uppercase text-slate-400 mb-1">
+                    Useful Life (Months)
+                  </label>
+                  <input
+                    type="number"
+                    value={faUsefulMonths}
+                    onChange={(e) => setFaUsefulMonths(e.target.value)}
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs font-mono text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-semibold uppercase text-slate-400 mb-1">
+                    Method
+                  </label>
+                  <ThemedSelect
+                    value={faMethod}
+                    onChange={(v) =>
+                      setFaMethod(v as "STRAIGHT_LINE" | "DOUBLE_DECLINING")
+                    }
+                    options={[
+                      { value: "STRAIGHT_LINE", label: "Straight-Line" },
+                      { value: "DOUBLE_DECLINING", label: "Double-Declining" },
+                    ]}
+                  />
+                </div>
+              </div>
+              <button
+                type="submit"
+                className="w-full py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs cursor-pointer"
+              >
+                Save Fixed Asset
+              </button>
+            </form>
+          </div>
+        )}
+
+        {/* ============================================================ */}
+        {/* SUB-TAB 9: MULTI-CURRENCY & AUDIT TRAIL EXPLORER (PHASE 16)  */}
+        {/* ============================================================ */}
+        {subTab === "CURRENCY_AUDIT" && (
+          <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+            {/* Left 5 Cols: Multi-Currency Exchange Rates */}
+            <div className="xl:col-span-5 space-y-4">
+              <div className="rounded-xl border border-slate-800 bg-slate-900/50 overflow-hidden">
+                <div className="px-4 py-3 border-b border-slate-800 bg-slate-900/90">
+                  <span className="text-xs font-bold uppercase tracking-wider text-slate-200">
+                    Multi-Currency Exchange Rates ({currencyRates.length})
+                  </span>
+                </div>
+                <table className="w-full text-xs text-left">
+                  <thead className="bg-slate-950 text-slate-400 uppercase text-[10px]">
+                    <tr>
+                      <th className="py-2 px-3">ISO</th>
+                      <th className="py-2 px-3">Currency</th>
+                      <th className="py-2 px-3 text-right">1 Unit in USD</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800/60">
+                    {currencyRates.map((fx) => (
+                      <tr key={fx.currency_code} className="hover:bg-slate-800/40">
+                        <td className="py-2 px-3 font-mono font-bold text-emerald-400">
+                          {fx.currency_code} ({fx.symbol})
+                        </td>
+                        <td className="py-2 px-3 text-white">
+                          {fx.currency_name}
+                        </td>
+                        <td className="py-2 px-3 text-right font-mono font-bold text-slate-100">
+                          ${(fx.rate_to_usd_micros / 1_000_000).toFixed(4)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              <form
+                onSubmit={handleSaveCurrencyRate}
+                className="rounded-xl border border-slate-800 bg-slate-900/50 p-4 space-y-3"
+              >
+                <span className="text-xs font-bold uppercase tracking-wider text-white block">
+                  Add / Update Exchange Rate
+                </span>
+                <div className="grid grid-cols-3 gap-2">
+                  <input
+                    type="text"
+                    value={fxCode}
+                    onChange={(e) => setFxCode(e.target.value)}
+                    placeholder="CHF"
+                    className="px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs font-mono text-white"
+                  />
+                  <input
+                    type="text"
+                    value={fxSymbol}
+                    onChange={(e) => setFxSymbol(e.target.value)}
+                    placeholder="Symbol"
+                    className="px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs font-mono text-white"
+                  />
+                  <input
+                    type="text"
+                    value={fxRateStr}
+                    onChange={(e) => setFxRateStr(e.target.value)}
+                    placeholder="1.1350"
+                    className="px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs font-mono text-white"
+                  />
+                </div>
+                <input
+                  type="text"
+                  value={fxName}
+                  onChange={(e) => setFxName(e.target.value)}
+                  placeholder="Currency Name"
+                  className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white"
+                />
+                <button
+                  type="submit"
+                  className="w-full py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs cursor-pointer"
+                >
+                  Save Exchange Rate
+                </button>
+              </form>
+            </div>
+
+            {/* Right 7 Cols: Searchable Audit Trail Explorer */}
+            <div className="xl:col-span-7 rounded-xl border border-slate-800 bg-slate-900/50 overflow-hidden">
+              <div className="px-4 py-3 border-b border-slate-800 bg-slate-900/90 flex items-center justify-between gap-2">
+                <span className="text-xs font-bold uppercase tracking-wider text-slate-200">
+                  Immutable Audit Trail Explorer ({auditLogs.length})
+                </span>
+                <div className="relative w-64">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={auditSearch}
+                    onChange={(e) => setAuditSearch(e.target.value)}
+                    placeholder="Filter action, entity, details..."
+                    className="w-full pl-8 pr-6 py-1 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-200"
+                  />
+                </div>
+              </div>
+              <div className="max-h-[480px] overflow-y-auto">
+                <table className="w-full text-xs text-left">
+                  <thead className="bg-slate-950 text-slate-400 uppercase text-[10px] sticky top-0">
+                    <tr>
+                      <th className="py-2 px-3">Timestamp</th>
+                      <th className="py-2 px-3">Action</th>
+                      <th className="py-2 px-3">Entity</th>
+                      <th className="py-2 px-3">Audit Details</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800/60">
+                    {auditLogs
+                      .filter((log) => {
+                        const q = auditSearch.trim().toLowerCase();
+                        if (!q) return true;
+                        return (
+                          log.event_type.toLowerCase().includes(q) ||
+                          log.entity_type.toLowerCase().includes(q) ||
+                          log.summary.toLowerCase().includes(q)
+                        );
+                      })
+                      .map((log) => (
+                        <tr key={log.id} className="hover:bg-slate-800/40">
+                          <td className="py-2 px-3 font-mono text-[11px] text-slate-400 whitespace-nowrap">
+                            {log.created_at.slice(0, 19).replace("T", " ")}
+                          </td>
+                          <td className="py-2 px-3 font-mono text-[10px] text-emerald-400">
+                            {log.event_type}
+                          </td>
+                          <td className="py-2 px-3 font-mono text-[10px] text-sky-400">
+                            {log.entity_type}
+                          </td>
+                          <td className="py-2 px-3 text-slate-200">
+                            {log.summary}
+                          </td>
+                        </tr>
+                      ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
           </div>
         )}

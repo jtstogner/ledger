@@ -10,7 +10,10 @@ import {
 } from "lucide-react";
 import {
   AccountWithBalance,
+  AssemblyBuildRecord,
+  BomComponent,
   CatalogItem,
+  PriceLevel,
   formatCents,
   parseDollarsToCents,
 } from "../types/ledger";
@@ -56,6 +59,153 @@ export const ItemsCenterView: React.FC<ItemsCenterViewProps> = ({
   const [reorderPoint, setReorderPoint] = useState("5");
   const [isTaxable, setIsTaxable] = useState(true);
   const [saving, setSaving] = useState(false);
+
+  // Price Levels Modal state
+  const [showPriceLevelsModal, setShowPriceLevelsModal] = useState(false);
+  const [priceLevels, setPriceLevels] = useState<PriceLevel[]>([]);
+  const [newPlName, setNewPlName] = useState("");
+  const [newPlPctStr, setNewPlPctStr] = useState("-10.0");
+
+  // Bill of Materials (BOM) & Build Assemblies Modal state
+  const [showBomModal, setShowBomModal] = useState(false);
+  const [bomAssemblyId, setBomAssemblyId] = useState("");
+  const [bomComponents, setBomComponents] = useState<BomComponent[]>([]);
+  const [newBomCompId, setNewBomCompId] = useState("");
+  const [newBomCompQty, setNewBomCompQty] = useState("1");
+  const [buildQty, setBuildQty] = useState("2");
+  const [buildDate, setBuildDate] = useState("2026-11-06");
+  const [buildMemo, setBuildMemo] = useState("Scheduled warehouse assembly build");
+  const [assemblyBuilds, setAssemblyBuilds] = useState<AssemblyBuildRecord[]>([]);
+
+  const loadPriceLevels = async () => {
+    try {
+      const list = await ledgerApi.listPriceLevels();
+      setPriceLevels(list);
+    } catch (err) {
+      setError(String(err));
+    }
+  };
+
+  const loadBomForAssembly = async (asmId: string) => {
+    if (!asmId) return;
+    try {
+      const [comps, builds] = await Promise.all([
+        ledgerApi.getItemBom(asmId),
+        ledgerApi.listAssemblyBuilds(),
+      ]);
+      setBomComponents(comps);
+      setAssemblyBuilds(builds);
+    } catch (err) {
+      setError(String(err));
+    }
+  };
+
+  const handleOpenPriceLevels = async () => {
+    await loadPriceLevels();
+    setShowPriceLevelsModal(true);
+  };
+
+  const handleCreatePriceLevel = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newPlName.trim()) return;
+    try {
+      const pct = parseFloat(newPlPctStr) || 0;
+      await ledgerApi.upsertPriceLevel({
+        id: null,
+        name: newPlName.trim(),
+        adjustment_bps: Math.round(pct * 100),
+      });
+      setNewPlName("");
+      await loadPriceLevels();
+      setBanner(`Saved Price Level "${newPlName.trim()}" (${pct.toFixed(1)}%).`);
+    } catch (err) {
+      setError(String(err));
+    }
+  };
+
+  const handleOpenBomModal = async () => {
+    const firstAsm =
+      items.find((i) => i.item_type.toUpperCase().includes("ASSEMBLY")) ??
+      items[0];
+    const targetId = bomAssemblyId || firstAsm?.id || "";
+    setBomAssemblyId(targetId);
+    const secondItem = items.find((i) => i.id !== targetId) ?? items[0];
+    if (!newBomCompId && secondItem) {
+      setNewBomCompId(secondItem.id);
+    }
+    if (targetId) {
+      await loadBomForAssembly(targetId);
+    }
+    setShowBomModal(true);
+  };
+
+  const handleAddBomComponent = async () => {
+    if (!bomAssemblyId || !newBomCompId) return;
+    const qty = Math.max(1, parseInt(newBomCompQty, 10) || 1);
+    const existing = bomComponents
+      .filter((c) => c.component_item_id !== newBomCompId)
+      .map((c) => ({
+        component_item_id: c.component_item_id,
+        quantity_per_assembly: c.quantity_per_assembly,
+      }));
+    existing.push({
+      component_item_id: newBomCompId,
+      quantity_per_assembly: qty,
+    });
+    try {
+      const updated = await ledgerApi.saveItemBom({
+        assembly_item_id: bomAssemblyId,
+        components: existing,
+      });
+      setBomComponents(updated);
+      await loadItems();
+    } catch (err) {
+      setError(String(err));
+    }
+  };
+
+  const handleRemoveBomComponent = async (compItemId: string) => {
+    if (!bomAssemblyId) return;
+    const remaining = bomComponents
+      .filter((c) => c.component_item_id !== compItemId)
+      .map((c) => ({
+        component_item_id: c.component_item_id,
+        quantity_per_assembly: c.quantity_per_assembly,
+      }));
+    try {
+      const updated = await ledgerApi.saveItemBom({
+        assembly_item_id: bomAssemblyId,
+        components: remaining,
+      });
+      setBomComponents(updated);
+      await loadItems();
+    } catch (err) {
+      setError(String(err));
+    }
+  };
+
+  const handleExecuteBuildAssembly = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!bomAssemblyId) return;
+    try {
+      const rec = await ledgerApi.buildInventoryAssembly({
+        assembly_item_id: bomAssemblyId,
+        quantity_to_build: Math.max(1, parseInt(buildQty, 10) || 1),
+        build_date: buildDate,
+        memo: buildMemo,
+      });
+      await loadBomForAssembly(bomAssemblyId);
+      await loadItems();
+      onDataChanged();
+      setBanner(
+        `Built ${rec.quantity_built} unit(s) of "${rec.assembly_item_name}" (${rec.build_number}, Total Cost ${formatCents(
+          rec.total_build_cost_cents
+        )}).`
+      );
+    } catch (err) {
+      setError(String(err));
+    }
+  };
 
   const loadItems = async () => {
     setLoading(true);
@@ -262,7 +412,23 @@ export const ItemsCenterView: React.FC<ItemsCenterViewProps> = ({
             </p>
           </div>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={handleOpenPriceLevels}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-300 text-xs font-semibold cursor-pointer"
+          >
+            <Tag className="w-3.5 h-3.5" />
+            Price Levels
+          </button>
+          <button
+            type="button"
+            onClick={handleOpenBomModal}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 text-xs font-semibold cursor-pointer"
+          >
+            <Package className="w-3.5 h-3.5" />
+            Build Assemblies (BOM)
+          </button>
           <button
             type="button"
             onClick={loadItems}
@@ -716,6 +882,338 @@ export const ItemsCenterView: React.FC<ItemsCenterViewProps> = ({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Price Levels Modal */}
+      {showPriceLevelsModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4"
+          onClick={() => setShowPriceLevelsModal(false)}
+        >
+          <div
+            className="w-full max-w-xl rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-5 py-3 bg-[#1e3a5f] text-white">
+              <div className="flex items-center gap-2">
+                <Tag className="w-4 h-4 text-amber-300" />
+                <span className="text-xs font-bold uppercase tracking-wider">
+                  QuickBooks Price Level List (Wholesale / VIP / Custom Tiers)
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowPriceLevelsModal(false)}
+                className="text-slate-300 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-4 text-xs">
+              <form
+                onSubmit={handleCreatePriceLevel}
+                className="grid grid-cols-1 md:grid-cols-3 gap-2.5 items-end p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800"
+              >
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Price Level Name
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={newPlName}
+                    onChange={(e) => setNewPlName(e.target.value)}
+                    placeholder="e.g., Dental Group -12%"
+                    className="w-full px-2.5 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Price Adjustment (%)
+                  </label>
+                  <input
+                    type="text"
+                    value={newPlPctStr}
+                    onChange={(e) => setNewPlPctStr(e.target.value)}
+                    placeholder="-10.0"
+                    className="w-full px-2.5 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold cursor-pointer"
+                >
+                  Save Price Level
+                </button>
+              </form>
+
+              <table className="w-full text-xs border-collapse">
+                <thead className="bg-slate-100 dark:bg-slate-800 text-[10px] uppercase text-slate-500">
+                  <tr>
+                    <th className="py-2 px-3 text-left">Price Level Name</th>
+                    <th className="py-2 px-3 text-left">Type</th>
+                    <th className="py-2 px-3 text-right">Rate Adjustment</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                  {priceLevels.map((pl) => (
+                    <tr key={pl.id}>
+                      <td className="py-2 px-3 font-semibold text-slate-900 dark:text-slate-100">
+                        {pl.name}
+                      </td>
+                      <td className="py-2 px-3 text-slate-500">{pl.level_type}</td>
+                      <td className="py-2 px-3 text-right font-mono font-bold text-indigo-600 dark:text-indigo-400">
+                        {pl.adjustment_bps >= 0 ? "+" : ""}
+                        {(pl.adjustment_bps / 100).toFixed(2)}%
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Bill of Materials (BOM) & Build Assemblies Modal */}
+      {showBomModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4"
+          onClick={() => setShowBomModal(false)}
+        >
+          <div
+            className="w-full max-w-3xl rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden max-h-[90vh] flex flex-col"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-5 py-3 bg-[#1e3a5f] text-white">
+              <div className="flex items-center gap-2">
+                <Package className="w-4 h-4 text-emerald-300" />
+                <span className="text-xs font-bold uppercase tracking-wider">
+                  Bill of Materials (BOM) &amp; Build Inventory Assemblies
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowBomModal(false)}
+                className="text-slate-300 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-4 text-xs overflow-y-auto">
+              <div>
+                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Select Parent Assembly Product
+                </label>
+                <select
+                  value={bomAssemblyId}
+                  onChange={(e) => {
+                    setBomAssemblyId(e.target.value);
+                    void loadBomForAssembly(e.target.value);
+                  }}
+                  className="w-full px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-semibold"
+                >
+                  {items.map((it) => (
+                    <option key={it.id} value={it.id}>
+                      {it.name} ({it.item_type} — On Hand: {it.quantity_on_hand})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold uppercase text-[10px] tracking-wider text-slate-500">
+                    Bill of Materials (Component Parts per 1 Assembly)
+                  </span>
+                  <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400">
+                    Rolled-Up BOM Unit Cost:{" "}
+                    {formatCents(
+                      bomComponents.reduce((s, c) => s + c.extended_cost_cents, 0)
+                    )}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-4 gap-2 items-end">
+                  <div className="md:col-span-2">
+                    <label className="block text-[11px] font-medium mb-1">
+                      Component Item
+                    </label>
+                    <select
+                      value={newBomCompId}
+                      onChange={(e) => setNewBomCompId(e.target.value)}
+                      className="w-full px-2.5 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+                    >
+                      {items
+                        .filter((i) => i.id !== bomAssemblyId)
+                        .map((i) => (
+                          <option key={i.id} value={i.id}>
+                            {i.name} (Cost: {formatCents(i.purchase_cost_cents)})
+                          </option>
+                        ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium mb-1">
+                      Qty per Assembly
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      value={newBomCompQty}
+                      onChange={(e) => setNewBomCompQty(e.target.value)}
+                      className="w-full px-2.5 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleAddBomComponent}
+                    className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold cursor-pointer"
+                  >
+                    + Add to BOM
+                  </button>
+                </div>
+
+                <table className="w-full text-xs border-collapse">
+                  <thead className="bg-slate-100 dark:bg-slate-800 text-[10px] uppercase text-slate-500">
+                    <tr>
+                      <th className="py-1.5 px-2 text-left">Component Item</th>
+                      <th className="py-1.5 px-2 text-right">Qty Needed</th>
+                      <th className="py-1.5 px-2 text-right">Stock On Hand</th>
+                      <th className="py-1.5 px-2 text-right">Unit Cost</th>
+                      <th className="py-1.5 px-2 text-right">Extended Cost</th>
+                      <th className="py-1.5 px-2 text-right">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                    {bomComponents.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} className="py-3 text-center text-slate-400">
+                          No BOM components assigned yet. Add component parts above.
+                        </td>
+                      </tr>
+                    ) : (
+                      bomComponents.map((c) => (
+                        <tr key={c.id}>
+                          <td className="py-1.5 px-2 font-medium">
+                            {c.component_item_name}
+                          </td>
+                          <td className="py-1.5 px-2 text-right font-mono font-bold">
+                            {c.quantity_per_assembly}
+                          </td>
+                          <td className="py-1.5 px-2 text-right font-mono">
+                            {c.available_on_hand}
+                          </td>
+                          <td className="py-1.5 px-2 text-right font-mono">
+                            {formatCents(c.unit_cost_cents)}
+                          </td>
+                          <td className="py-1.5 px-2 text-right font-mono font-semibold">
+                            {formatCents(c.extended_cost_cents)}
+                          </td>
+                          <td className="py-1.5 px-2 text-right">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleRemoveBomComponent(c.component_item_id)
+                              }
+                              className="text-rose-500 hover:underline text-[11px] cursor-pointer"
+                            >
+                              Remove
+                            </button>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+
+              <form
+                onSubmit={handleExecuteBuildAssembly}
+                className="p-3.5 rounded-xl border border-emerald-500/30 bg-emerald-500/5 grid grid-cols-1 md:grid-cols-4 gap-3 items-end"
+              >
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Quantity to Build
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    value={buildQty}
+                    onChange={(e) => setBuildQty(e.target.value)}
+                    className="w-full px-2.5 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Build Date
+                  </label>
+                  <input
+                    type="date"
+                    value={buildDate}
+                    onChange={(e) => setBuildDate(e.target.value)}
+                    className="w-full px-2.5 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Memo
+                  </label>
+                  <input
+                    type="text"
+                    value={buildMemo}
+                    onChange={(e) => setBuildMemo(e.target.value)}
+                    className="w-full px-2.5 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold cursor-pointer"
+                >
+                  Build Assemblies Now
+                </button>
+              </form>
+
+              {assemblyBuilds.length > 0 && (
+                <div>
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1.5">
+                    Recent Assembly Build Log
+                  </div>
+                  <div className="max-h-36 overflow-y-auto border border-slate-200 dark:border-slate-800 rounded-lg">
+                    <table className="w-full text-xs">
+                      <thead className="bg-slate-100 dark:bg-slate-800 text-[10px] uppercase text-slate-500">
+                        <tr>
+                          <th className="py-1.5 px-2 text-left">Build #</th>
+                          <th className="py-1.5 px-2 text-left">Date</th>
+                          <th className="py-1.5 px-2 text-left">Assembly</th>
+                          <th className="py-1.5 px-2 text-right">Qty Built</th>
+                          <th className="py-1.5 px-2 text-right">Total Cost</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                        {assemblyBuilds.map((b) => (
+                          <tr key={b.id}>
+                            <td className="py-1.5 px-2 font-mono font-semibold">
+                              {b.build_number}
+                            </td>
+                            <td className="py-1.5 px-2 font-mono">{b.build_date}</td>
+                            <td className="py-1.5 px-2">{b.assembly_item_name}</td>
+                            <td className="py-1.5 px-2 text-right font-mono font-bold">
+                              {b.quantity_built}
+                            </td>
+                            <td className="py-1.5 px-2 text-right font-mono">
+                              {formatCents(b.total_build_cost_cents)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         </div>
       )}

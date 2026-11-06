@@ -22,6 +22,7 @@ import {
   ApAgingReport,
   ArAgingReport,
   BalanceSheetReport,
+  BudgetVsActualReport,
   CashFlowReport,
   GeneralLedgerReport,
   JobProfitabilityReport,
@@ -37,6 +38,7 @@ import { ledgerApi } from "../lib/api";
 
 export type ReportSubTab =
   | "PNL"
+  | "BUDGET_VS_ACTUAL"
   | "PNL_CLASS"
   | "JOB_PROFITABILITY"
   | "BS"
@@ -90,6 +92,8 @@ export const ReportsView: React.FC<Props> = ({
   const [tbDuckDb, setTbDuckDb] = useState<TrialBalanceReport | null>(null);
   const [glSqlite, setGlSqlite] = useState<GeneralLedgerReport | null>(null);
   const [glDuckDb, setGlDuckDb] = useState<GeneralLedgerReport | null>(null);
+  const [bvaSqlite, setBvaSqlite] = useState<BudgetVsActualReport | null>(null);
+  const [bvaDuckDb, setBvaDuckDb] = useState<BudgetVsActualReport | null>(null);
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
@@ -115,6 +119,8 @@ export const ReportsView: React.FC<Props> = ({
         pnlSq,
         pnlDk,
         pnlPrior,
+        bvaSq,
+        bvaDk,
         pnlClsSq,
         pnlClsDk,
         jobSq,
@@ -136,6 +142,8 @@ export const ReportsView: React.FC<Props> = ({
         ledgerApi.getProfitAndLoss(startDate, endDate, basis, "Sqlite"),
         ledgerApi.getProfitAndLoss(startDate, endDate, basis, "DuckDb"),
         ledgerApi.getProfitAndLoss(priorStart, priorEnd, basis, engine),
+        ledgerApi.getBudgetVsActualReport(2026, startDate, endDate, "Sqlite"),
+        ledgerApi.getBudgetVsActualReport(2026, startDate, endDate, "DuckDb"),
         ledgerApi.getProfitAndLossByClass(startDate, endDate, "Sqlite"),
         ledgerApi.getProfitAndLossByClass(startDate, endDate, "DuckDb"),
         ledgerApi.getJobProfitabilityReport(startDate, endDate, "Sqlite"),
@@ -157,6 +165,8 @@ export const ReportsView: React.FC<Props> = ({
       setPnlSqlite(pnlSq);
       setPnlDuckDb(pnlDk);
       setPriorPnl(pnlPrior);
+      setBvaSqlite(bvaSq);
+      setBvaDuckDb(bvaDk);
       setPnlClassSqlite(pnlClsSq);
       setPnlClassDuckDb(pnlClsDk);
       setJobProfSqlite(jobSq);
@@ -184,6 +194,7 @@ export const ReportsView: React.FC<Props> = ({
   }, [asOfDate, startDate, endDate, basis, engine]);
 
   const activePnl = engine === "DuckDb" ? pnlDuckDb : pnlSqlite;
+  const activeBva = engine === "DuckDb" ? bvaDuckDb : bvaSqlite;
   const activePnlClass = engine === "DuckDb" ? pnlClassDuckDb : pnlClassSqlite;
   const activeJobProf = engine === "DuckDb" ? jobProfDuckDb : jobProfSqlite;
   const activeBs = engine === "DuckDb" ? bsDuckDb : bsSqlite;
@@ -196,6 +207,8 @@ export const ReportsView: React.FC<Props> = ({
   const sqliteTimeUs =
     reportTab === "PNL"
       ? pnlSqlite?.execution_time_us
+      : reportTab === "BUDGET_VS_ACTUAL"
+      ? bvaSqlite?.execution_time_us
       : reportTab === "PNL_CLASS"
       ? pnlClassSqlite?.execution_time_us
       : reportTab === "JOB_PROFITABILITY"
@@ -215,6 +228,8 @@ export const ReportsView: React.FC<Props> = ({
   const duckdbTimeUs =
     reportTab === "PNL"
       ? pnlDuckDb?.execution_time_us
+      : reportTab === "BUDGET_VS_ACTUAL"
+      ? bvaDuckDb?.execution_time_us
       : reportTab === "PNL_CLASS"
       ? pnlClassDuckDb?.execution_time_us
       : reportTab === "JOB_PROFITABILITY"
@@ -237,6 +252,10 @@ export const ReportsView: React.FC<Props> = ({
         pnlDuckDb &&
         pnlSqlite.net_income_cents === pnlDuckDb.net_income_cents &&
         pnlSqlite.total_income_cents === pnlDuckDb.total_income_cents
+      : reportTab === "BUDGET_VS_ACTUAL"
+      ? bvaSqlite &&
+        bvaDuckDb &&
+        bvaSqlite.actual_net_income_cents === bvaDuckDb.actual_net_income_cents
       : reportTab === "PNL_CLASS"
       ? pnlClassSqlite &&
         pnlClassDuckDb &&
@@ -271,6 +290,17 @@ export const ReportsView: React.FC<Props> = ({
         tbSqlite.total_credit_cents === tbDuckDb.total_credit_cents;
 
   const exportCsv = () => {
+    const downloadCsv = (filename: string, headers: string[], lines: string[][]) => {
+      const csv = [headers.join(","), ...lines.map((l) => l.join(","))].join("\n");
+      const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      a.click();
+      URL.revokeObjectURL(url);
+    };
+
     if (reportTab === "PNL" && activePnl) {
       const headers = ["Section", "Code", "Account Name", "Amount ($)", "% of Income"];
       const lines: string[][] = [];
@@ -308,14 +338,65 @@ export const ReportsView: React.FC<Props> = ({
         (activePnl.net_income_cents / 100).toFixed(2),
         "",
       ]);
-      const csv = [headers.join(","), ...lines.map((l) => l.join(","))].join("\n");
-      const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `profit-and-loss-${basis.toLowerCase()}-${startDate}-to-${endDate}.csv`;
-      a.click();
-      URL.revokeObjectURL(url);
+      downloadCsv(
+        `profit-and-loss-${basis.toLowerCase()}-${startDate}-to-${endDate}.csv`,
+        headers,
+        lines
+      );
+    } else if (reportTab === "BUDGET_VS_ACTUAL" && activeBva) {
+      const headers = [
+        "Section",
+        "Code",
+        "Account Name",
+        "Actual ($)",
+        "Budget ($)",
+        "Variance ($)",
+        "% of Budget",
+      ];
+      const lines = [...activeBva.income_rows, ...activeBva.expense_rows].map((r) => [
+        r.account_type,
+        r.account_code,
+        `"${r.account_name}"`,
+        (r.actual_cents / 100).toFixed(2),
+        (r.budget_cents / 100).toFixed(2),
+        (r.variance_cents / 100).toFixed(2),
+        `${(r.pct_of_budget_bps / 100).toFixed(1)}%`,
+      ]);
+      downloadCsv(`budget-vs-actual-${activeBva.fiscal_year}.csv`, headers, lines);
+    } else if (reportTab === "BS" && activeBs) {
+      const headers = ["Section", "Code", "Account Name", "Balance ($)"];
+      const lines = [
+        ...activeBs.current_asset_rows.map((r) => ["Current Asset", r.account_code, `"${r.account_name}"`, (r.amount_cents / 100).toFixed(2)]),
+        ...activeBs.fixed_asset_rows.map((r) => ["Fixed Asset", r.account_code, `"${r.account_name}"`, (r.amount_cents / 100).toFixed(2)]),
+        ...activeBs.current_liability_rows.map((r) => ["Current Liability", r.account_code, `"${r.account_name}"`, (r.amount_cents / 100).toFixed(2)]),
+        ...activeBs.long_term_liability_rows.map((r) => ["Long-Term Liability", r.account_code, `"${r.account_name}"`, (r.amount_cents / 100).toFixed(2)]),
+        ...activeBs.equity_rows.map((r) => ["Equity", r.account_code, `"${r.account_name}"`, (r.amount_cents / 100).toFixed(2)]),
+      ];
+      downloadCsv(`balance-sheet-${asOfDate}.csv`, headers, lines);
+    } else if (reportTab === "AR_AGING" && activeAr) {
+      const headers = ["Customer", "Current", "1-30 Days", "31-60 Days", "61-90 Days", "90+ Days", "Total"];
+      const lines = activeAr.customer_rows.map((r) => [
+        `"${r.customer_name}"`,
+        (r.current_cents / 100).toFixed(2),
+        (r.days_1_30_cents / 100).toFixed(2),
+        (r.days_31_60_cents / 100).toFixed(2),
+        (r.days_61_90_cents / 100).toFixed(2),
+        (r.over_90_cents / 100).toFixed(2),
+        (r.total_balance_cents / 100).toFixed(2),
+      ]);
+      downloadCsv(`ar-aging-${asOfDate}.csv`, headers, lines);
+    } else if (reportTab === "AP_AGING" && activeAp) {
+      const headers = ["Vendor", "Current", "1-30 Days", "31-60 Days", "61-90 Days", "90+ Days", "Total"];
+      const lines = activeAp.vendor_rows.map((r) => [
+        `"${r.vendor_name}"`,
+        (r.current_cents / 100).toFixed(2),
+        (r.days_1_30_cents / 100).toFixed(2),
+        (r.days_31_60_cents / 100).toFixed(2),
+        (r.days_61_90_cents / 100).toFixed(2),
+        (r.over_90_cents / 100).toFixed(2),
+        (r.total_balance_cents / 100).toFixed(2),
+      ]);
+      downloadCsv(`ap-aging-${asOfDate}.csv`, headers, lines);
     } else if (reportTab === "TB" && activeTb) {
       const headers = [
         "Account Code",
@@ -335,14 +416,7 @@ export const ReportsView: React.FC<Props> = ({
         (r.debit_balance_cents / 100).toFixed(2),
         (r.credit_balance_cents / 100).toFixed(2),
       ]);
-      const csv = [headers.join(","), ...lines.map((l) => l.join(","))].join("\n");
-      const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `trial-balance-${asOfDate}.csv`;
-      a.click();
-      URL.revokeObjectURL(url);
+      downloadCsv(`trial-balance-${asOfDate}.csv`, headers, lines);
     }
   };
 
@@ -381,6 +455,17 @@ export const ReportsView: React.FC<Props> = ({
             >
               <TrendingUp className="w-3.5 h-3.5" />
               Profit &amp; Loss
+            </button>
+            <button
+              onClick={() => setReportTab("BUDGET_VS_ACTUAL")}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                reportTab === "BUDGET_VS_ACTUAL"
+                  ? "bg-emerald-500 text-slate-950"
+                  : "bg-slate-800 text-slate-300 hover:bg-slate-700"
+              }`}
+            >
+              <GitCompareArrows className="w-3.5 h-3.5" />
+              Budget vs. Actual
             </button>
             <button
               onClick={() => setReportTab("PNL_CLASS")}
@@ -794,6 +879,165 @@ export const ReportsView: React.FC<Props> = ({
                 <span className="text-base font-bold text-emerald-400 underline decoration-double">
                   {formatCents(activePnl.net_income_cents)}
                 </span>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 1A-2. PROFIT & LOSS: BUDGET VS. ACTUAL (PHASE 13) */}
+      {reportTab === "BUDGET_VS_ACTUAL" && activeBva && (
+        <div className="bg-slate-900/90 border border-slate-800 rounded-xl overflow-hidden">
+          <div className="px-6 py-4 bg-slate-950/70 border-b border-slate-800 flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <h3 className="text-base font-bold text-slate-100">
+                Profit &amp; Loss: Budget vs. Actual (FY {activeBva.fiscal_year})
+              </h3>
+              <p className="text-xs text-slate-400">
+                Engine: {activeBva.engine} · Compares actual YTD posted GL
+                activity against 12-month account budgets with $ Variance &amp;
+                % of Budget
+              </p>
+            </div>
+            <div className="flex items-center gap-4 text-xs font-mono">
+              <div className="px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800">
+                <span className="text-slate-400 mr-1.5">Actual Net:</span>
+                <span className="font-bold text-emerald-400">
+                  {formatCents(activeBva.actual_net_income_cents)}
+                </span>
+              </div>
+              <div className="px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800">
+                <span className="text-slate-400 mr-1.5">Budget Net:</span>
+                <span className="font-bold text-sky-400">
+                  {formatCents(activeBva.budget_net_income_cents)}
+                </span>
+              </div>
+              <div className="px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800">
+                <span className="text-slate-400 mr-1.5">Variance:</span>
+                <span
+                  className={`font-bold ${
+                    activeBva.actual_net_income_cents -
+                      activeBva.budget_net_income_cents >=
+                    0
+                      ? "text-emerald-400"
+                      : "text-rose-400"
+                  }`}
+                >
+                  {formatCents(
+                    activeBva.actual_net_income_cents -
+                      activeBva.budget_net_income_cents
+                  )}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div className="p-6 space-y-6">
+            <div>
+              <h4 className="text-xs font-bold uppercase tracking-wider text-emerald-400 mb-2">
+                Revenue Accounts — Actual vs. Budget
+              </h4>
+              <div className="overflow-x-auto rounded-lg border border-slate-800">
+                <table className="w-full text-xs text-left">
+                  <thead className="bg-slate-950 text-slate-400 uppercase text-[10px]">
+                    <tr>
+                      <th className="py-2.5 px-3">Account</th>
+                      <th className="py-2.5 px-3 text-right">Actual ($)</th>
+                      <th className="py-2.5 px-3 text-right">Budget ($)</th>
+                      <th className="py-2.5 px-3 text-right">$ Over/Under Budget</th>
+                      <th className="py-2.5 px-3 text-right">% of Budget</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800/60">
+                    {activeBva.income_rows.map((r) => (
+                      <tr
+                        key={r.account_id}
+                        onClick={() => onOpenRegister(r.account_id)}
+                        className="hover:bg-slate-800/40 cursor-pointer"
+                      >
+                        <td className="py-2 px-3 font-medium text-white">
+                          <span className="font-mono text-emerald-400 mr-2">
+                            {r.account_code}
+                          </span>
+                          {r.account_name}
+                        </td>
+                        <td className="py-2 px-3 text-right font-mono text-slate-100">
+                          {formatCents(r.actual_cents)}
+                        </td>
+                        <td className="py-2 px-3 text-right font-mono text-slate-400">
+                          {formatCents(r.budget_cents)}
+                        </td>
+                        <td
+                          className={`py-2 px-3 text-right font-mono font-semibold ${
+                            r.variance_cents >= 0
+                              ? "text-emerald-400"
+                              : "text-rose-400"
+                          }`}
+                        >
+                          {r.variance_cents >= 0 ? "+" : ""}
+                          {formatCents(r.variance_cents)}
+                        </td>
+                        <td className="py-2 px-3 text-right font-mono text-sky-400">
+                          {(r.pct_of_budget_bps / 100).toFixed(1)}%
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div>
+              <h4 className="text-xs font-bold uppercase tracking-wider text-amber-400 mb-2">
+                Expense Accounts — Actual vs. Budget
+              </h4>
+              <div className="overflow-x-auto rounded-lg border border-slate-800">
+                <table className="w-full text-xs text-left">
+                  <thead className="bg-slate-950 text-slate-400 uppercase text-[10px]">
+                    <tr>
+                      <th className="py-2.5 px-3">Account</th>
+                      <th className="py-2.5 px-3 text-right">Actual ($)</th>
+                      <th className="py-2.5 px-3 text-right">Budget ($)</th>
+                      <th className="py-2.5 px-3 text-right">$ Over/Under Budget</th>
+                      <th className="py-2.5 px-3 text-right">% of Budget</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800/60">
+                    {activeBva.expense_rows.map((r) => (
+                      <tr
+                        key={r.account_id}
+                        onClick={() => onOpenRegister(r.account_id)}
+                        className="hover:bg-slate-800/40 cursor-pointer"
+                      >
+                        <td className="py-2 px-3 font-medium text-white">
+                          <span className="font-mono text-amber-400 mr-2">
+                            {r.account_code}
+                          </span>
+                          {r.account_name}
+                        </td>
+                        <td className="py-2 px-3 text-right font-mono text-slate-100">
+                          {formatCents(r.actual_cents)}
+                        </td>
+                        <td className="py-2 px-3 text-right font-mono text-slate-400">
+                          {formatCents(r.budget_cents)}
+                        </td>
+                        <td
+                          className={`py-2 px-3 text-right font-mono font-semibold ${
+                            r.variance_cents <= 0
+                              ? "text-emerald-400"
+                              : "text-rose-400"
+                          }`}
+                        >
+                          {r.variance_cents >= 0 ? "+" : ""}
+                          {formatCents(r.variance_cents)}
+                        </td>
+                        <td className="py-2 px-3 text-right font-mono text-sky-400">
+                          {(r.pct_of_budget_bps / 100).toFixed(1)}%
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
             </div>
           </div>

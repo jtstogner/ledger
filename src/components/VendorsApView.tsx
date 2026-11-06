@@ -957,6 +957,43 @@ export const VendorsApView: React.FC<Props> = ({
     }
   };
 
+  const handleReceivePoPartial = async (po: PurchaseOrder, fraction: number) => {
+    try {
+      setError(null);
+      const lineSpecs = po.lines
+        .map((l) => {
+          const remaining = Math.max(0, l.quantity - (l.quantity_received ?? 0));
+          const toReceive =
+            fraction >= 1
+              ? remaining
+              : Math.max(1, Math.round(remaining * fraction));
+          return {
+            line_number: l.line_number,
+            quantity_to_receive: Math.min(remaining, toReceive),
+          };
+        })
+        .filter((s) => s.quantity_to_receive > 0);
+      if (lineSpecs.length === 0) {
+        setError("All lines on this Purchase Order have already been received.");
+        return;
+      }
+      const bill = await ledgerApi.receivePurchaseOrderPartial({
+        po_id: po.id,
+        bill_date: po.po_date,
+        due_date: po.expected_date || po.po_date,
+        ap_account_id: null,
+        line_specs: lineSpecs,
+      });
+      setBanner(
+        `Partially received ${po.po_number} (${Math.round(fraction * 100)}% shipment) into Vendor Bill ${bill.bill_number} (${formatCents(bill.total_cents)}).`
+      );
+      await loadApData();
+      await onRefreshLedger();
+    } catch (err) {
+      setError(String(err));
+    }
+  };
+
   const handleCreateVendorCredit = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
@@ -2323,15 +2360,25 @@ export const VendorsApView: React.FC<Props> = ({
                             >
                               <Printer className="w-3 h-3" /> Print
                             </button>
-                            {po.status === "Open" && (
-                              <button
-                                type="button"
-                                onClick={() => handleReceivePoIntoBill(po)}
-                                className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/30 border border-emerald-500/30 text-[11px] font-semibold"
-                              >
-                                Receive Into Bill{" "}
-                                <ArrowRight className="w-3 h-3" />
-                              </button>
+                            {po.status !== "Received" && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => handleReceivePoPartial(po, 0.5)}
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 hover:bg-amber-500/30 border border-amber-500/30 text-[11px] font-semibold"
+                                  title="Receive 50% partial shipment into a Vendor Bill"
+                                >
+                                  Receive 50%
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleReceivePoIntoBill(po)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/30 border border-emerald-500/30 text-[11px] font-semibold"
+                                >
+                                  Receive All{" "}
+                                  <ArrowRight className="w-3 h-3" />
+                                </button>
+                              </>
                             )}
                           </td>
                         </tr>
@@ -2384,7 +2431,10 @@ export const VendorsApView: React.FC<Props> = ({
                                           Description
                                         </th>
                                         <th className="py-2 px-3 text-right">
-                                          Qty
+                                          Ordered
+                                        </th>
+                                        <th className="py-2 px-3 text-right">
+                                          Received
                                         </th>
                                         <th className="py-2 px-3 text-right">
                                           Unit Cost
@@ -2423,6 +2473,10 @@ export const VendorsApView: React.FC<Props> = ({
                                               {line.description || "—"}
                                             </td>
                                             <td className="py-2 px-3 text-right font-mono text-slate-200">
+                                              {line.quantity}
+                                            </td>
+                                            <td className="py-2 px-3 text-right font-mono text-emerald-400">
+                                              {line.quantity_received ?? 0} /{" "}
                                               {line.quantity}
                                             </td>
                                             <td className="py-2 px-3 text-right font-mono text-slate-300">
