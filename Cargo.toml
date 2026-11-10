@@ -3,9 +3,10 @@ resolver = "2"
 members = [
     "crates/ledger-core",
     "crates/ledger-storage",
+    "crates/ledger-gui",
     "src-tauri",
 ]
-default-members = ["src-tauri"]
+default-members = ["crates/ledger-gui"]
 
 [workspace.package]
 version = "0.1.0"
