@@ -559,3 +559,43 @@ pub struct UpsertPriceLevelInput {
     pub adjustment_bps: i64,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CustomerRefund {
+    pub id: String,
+    pub refund_number: String,
+    pub customer_id: String,
+    pub customer_name: String,
+    pub refund_date: String,
+    pub payment_account_id: String,
+    pub payment_method: String,
+    pub credit_memo_id: Option<String>,
+    pub memo: String,
+    pub amount_cents: i64,
+    pub journal_entry_id: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NewCustomerRefundInput {
+    pub refund_number: Option<String>,
+    pub customer_id: String,
+    pub refund_date: String,
+    pub payment_account_id: String,
+    pub payment_method: String,
+    pub credit_memo_id: Option<String>,
+    pub memo: String,
+    pub amount_cents: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct BillableCostCandidate {
+    pub source_type: String,
+    pub source_id: String,
+    pub line_id: String,
+    pub doc_number: String,
+    pub tx_date: String,
+    pub vendor_or_worker: String,
+    pub description: String,
+    pub amount_cents: i64,
+}
+

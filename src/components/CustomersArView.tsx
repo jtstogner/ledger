@@ -44,6 +44,7 @@ import {
   PrintableDocPayload,
   PrintableDocumentModal,
 } from "./PrintableDocumentModal";
+import { CustomerRefundsPanel } from "./CustomerRefundsPanel";
 
 export type ArSubTab =
   | "CENTER"
@@ -53,6 +54,7 @@ export type ArSubTab =
   | "SALES_RECEIPTS"
   | "CREDIT_MEMOS"
   | "PAYMENTS"
+  | "REFUNDS"
   | "DEPOSITS";
 
 interface Props {
@@ -1244,6 +1246,16 @@ export const CustomersArView: React.FC<Props> = ({
             Receive Payments ({payments.length})
           </button>
           <button
+            onClick={() => setSubTab("REFUNDS")}
+            className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold transition cursor-pointer ${
+              subTab === "REFUNDS"
+                ? "bg-emerald-500 text-slate-950"
+                : "bg-slate-800 text-slate-300 hover:bg-slate-700"
+            }`}
+          >
+            Customer Refunds
+          </button>
+          <button
             onClick={() => setSubTab("DEPOSITS")}
             className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold transition cursor-pointer ${
               subTab === "DEPOSITS"
@@ -1913,28 +1925,67 @@ export const CustomersArView: React.FC<Props> = ({
                 </tbody>
               </table>
               <div className="p-2.5 bg-slate-950 border-t border-slate-800 flex items-center justify-between">
-                <button
-                  type="button"
-                  onClick={() =>
-                    setInvLines((prev) => [
-                      ...prev,
-                      {
-                        itemId: "",
-                        itemName: "",
-                        description: "",
-                        qtyStr: "1",
-                        rateStr: "0.00",
-                        incomeAccountId: "",
-                        className: "",
-                        isTaxable: false,
-                      },
-                    ])
-                  }
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-emerald-400 cursor-pointer"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  Add Invoice Line
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setInvLines((prev) => [
+                        ...prev,
+                        {
+                          itemId: "",
+                          itemName: "",
+                          description: "",
+                          qtyStr: "1",
+                          rateStr: "0.00",
+                          incomeAccountId: "",
+                          className: "",
+                          isTaxable: false,
+                        },
+                      ])
+                    }
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-emerald-400 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Add Invoice Line
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      if (!invCustomerId) return;
+                      const costs =
+                        await ledgerApi.listBillableCostsForCustomer(
+                          invCustomerId
+                        );
+                      if (costs.length === 0) {
+                        setError(
+                          "No unbilled time or billable expenses found for this customer."
+                        );
+                        return;
+                      }
+                      const defaultInc =
+                        accounts.find((a) => a.account.account_type === "Revenue")
+                          ?.account.id ?? "";
+                      setInvLines((prev) => [
+                        ...prev.filter(
+                          (l) => l.description.trim() !== "" || l.rateStr !== "0.00"
+                        ),
+                        ...costs.map((c) => ({
+                          itemId: "",
+                          itemName: c.source_type,
+                          description: `${c.tx_date} · ${c.vendor_or_worker}: ${c.description || c.doc_number}`,
+                          qtyStr: "1",
+                          rateStr: (c.amount_cents / 100).toFixed(2),
+                          incomeAccountId: defaultInc,
+                          className: "",
+                          isTaxable: false,
+                        })),
+                      ]);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/30 text-xs font-medium text-sky-300 cursor-pointer"
+                  >
+                    Add Time &amp; Costs
+                  </button>
+                </div>
 
                 <div className="flex items-center gap-6 text-xs">
                   <div className="flex items-center gap-2">
@@ -3701,6 +3752,16 @@ export const CustomersArView: React.FC<Props> = ({
             </div>
           </form>
         </div>
+      )}
+
+      {subTab === "REFUNDS" && (
+        <CustomerRefundsPanel
+          customers={customers}
+          accounts={accounts}
+          creditMemos={creditMemos}
+          onRefreshLedger={onRefreshLedger}
+          onInspectJournalEntry={onInspectJournalEntry}
+        />
       )}
     </div>
   );

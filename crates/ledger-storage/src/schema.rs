@@ -768,6 +768,123 @@ CREATE TABLE IF NOT EXISTS currency_rates (
     rate_to_usd_micros INTEGER NOT NULL DEFAULT 1000000,
     updated_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS memorized_reports (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE,
+    group_name TEXT NOT NULL DEFAULT 'General',
+    report_type TEXT NOT NULL,
+    basis TEXT NOT NULL DEFAULT 'Accrual',
+    engine TEXT NOT NULL DEFAULT 'DuckDb',
+    start_date TEXT NOT NULL,
+    end_date TEXT NOT NULL,
+    as_of_date TEXT NOT NULL,
+    notes TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS item_receipts (
+    id TEXT PRIMARY KEY,
+    receipt_number TEXT NOT NULL UNIQUE,
+    vendor_id TEXT NOT NULL REFERENCES vendors(id) ON DELETE CASCADE,
+    vendor_name TEXT NOT NULL,
+    po_id TEXT REFERENCES purchase_orders(id) ON DELETE SET NULL,
+    receipt_date TEXT NOT NULL,
+    ref_no TEXT NOT NULL DEFAULT '',
+    memo TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'OPEN' CHECK (status IN ('OPEN', 'BILLED')),
+    total_cents INTEGER NOT NULL DEFAULT 0,
+    converted_bill_id TEXT REFERENCES vendor_bills(id) ON DELETE SET NULL,
+    journal_entry_id TEXT NOT NULL REFERENCES journal_entries(id),
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS item_receipt_lines (
+    id TEXT PRIMARY KEY,
+    receipt_id TEXT NOT NULL REFERENCES item_receipts(id) ON DELETE CASCADE,
+    line_number INTEGER NOT NULL,
+    po_line_id TEXT,
+    item_id TEXT REFERENCES items(id) ON DELETE SET NULL,
+    item_name TEXT,
+    expense_account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE RESTRICT,
+    description TEXT NOT NULL DEFAULT '',
+    quantity INTEGER NOT NULL DEFAULT 1,
+    unit_cost_cents INTEGER NOT NULL DEFAULT 0,
+    amount_cents INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS customer_refunds (
+    id TEXT PRIMARY KEY,
+    refund_number TEXT NOT NULL UNIQUE,
+    customer_id TEXT NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+    customer_name TEXT NOT NULL,
+    refund_date TEXT NOT NULL,
+    payment_account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE RESTRICT,
+    payment_method TEXT NOT NULL DEFAULT 'Check',
+    credit_memo_id TEXT REFERENCES credit_memos(id) ON DELETE SET NULL,
+    memo TEXT NOT NULL DEFAULT '',
+    amount_cents INTEGER NOT NULL DEFAULT 0,
+    journal_entry_id TEXT NOT NULL REFERENCES journal_entries(id),
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS check_print_queue (
+    id TEXT PRIMARY KEY,
+    source_type TEXT NOT NULL,
+    source_id TEXT NOT NULL,
+    bank_account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    payee_name TEXT NOT NULL,
+    payment_date TEXT NOT NULL,
+    amount_cents INTEGER NOT NULL DEFAULT 0,
+    memo TEXT NOT NULL DEFAULT '',
+    check_number TEXT,
+    status TEXT NOT NULL DEFAULT 'QUEUED' CHECK (status IN ('QUEUED', 'PRINTED')),
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS document_attachments (
+    id TEXT PRIMARY KEY,
+    entity_type TEXT NOT NULL,
+    entity_id TEXT NOT NULL,
+    file_name TEXT NOT NULL,
+    mime_type TEXT NOT NULL,
+    size_bytes INTEGER NOT NULL DEFAULT 0,
+    content_base64 TEXT NOT NULL,
+    notes TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_attachments_entity ON document_attachments(entity_type, entity_id);
+
+CREATE TABLE IF NOT EXISTS form_templates (
+    form_type TEXT PRIMARY KEY,
+    company_display_name TEXT NOT NULL DEFAULT '',
+    header_note TEXT NOT NULL DEFAULT '',
+    footer_note TEXT NOT NULL DEFAULT 'Thank you for your business!',
+    accent_color TEXT NOT NULL DEFAULT '#10b981',
+    show_class_col INTEGER NOT NULL DEFAULT 1,
+    show_tax_col INTEGER NOT NULL DEFAULT 1,
+    show_balance_due INTEGER NOT NULL DEFAULT 1,
+    logo_data_url TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS unit_of_measure_sets (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE,
+    base_unit TEXT NOT NULL,
+    related_unit TEXT NOT NULL,
+    conversion_factor INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS app_users (
+    id TEXT PRIMARY KEY,
+    username TEXT NOT NULL UNIQUE,
+    role TEXT NOT NULL DEFAULT 'ADMIN',
+    is_active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL
+);
 "#;
 
 pub const DUCKDB_SCHEMA_DDL: &str = r#"

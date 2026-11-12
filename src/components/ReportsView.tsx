@@ -26,6 +26,7 @@ import {
   CashFlowReport,
   GeneralLedgerReport,
   JobProfitabilityReport,
+  MemorizedReport,
   ProfitAndLossByClassReport,
   ProfitAndLossReport,
   ReportEngine,
@@ -35,6 +36,23 @@ import {
   formatSubtypeLabel,
 } from "../types/ledger";
 import { ledgerApi } from "../lib/api";
+import {
+  ExtendedReportTab,
+  ExtendedReportsPanel,
+} from "./ExtendedReportsPanel";
+
+const EXTENDED_TABS: ExtendedReportTab[] = [
+  "PNL_PERIOD",
+  "SALES_CUSTOMER",
+  "SALES_ITEM",
+  "OPEN_INVOICES",
+  "UNPAID_BILLS",
+  "STOCK_STATUS",
+  "UNBILLED_COSTS",
+  "TX_LIST",
+  "AUDIT_TRAIL",
+  "MEMORIZED",
+];
 
 export type ReportSubTab =
   | "PNL"
@@ -46,7 +64,8 @@ export type ReportSubTab =
   | "AR_AGING"
   | "AP_AGING"
   | "TB"
-  | "GL";
+  | "GL"
+  | ExtendedReportTab;
 
 interface Props {
   initialSubTab?: ReportSubTab;
@@ -555,6 +574,32 @@ export const ReportsView: React.FC<Props> = ({
               <Database className="w-3.5 h-3.5" />
               General Ledger
             </button>
+            {(
+              [
+                { id: "PNL_PERIOD", label: "P&L by Month/Qtr" },
+                { id: "SALES_CUSTOMER", label: "Sales by Customer" },
+                { id: "SALES_ITEM", label: "Sales by Item" },
+                { id: "OPEN_INVOICES", label: "Open Invoices" },
+                { id: "UNPAID_BILLS", label: "Unpaid Bills" },
+                { id: "STOCK_STATUS", label: "Stock Status" },
+                { id: "UNBILLED_COSTS", label: "Unbilled Job Costs" },
+                { id: "TX_LIST", label: "Tx List / Voided" },
+                { id: "AUDIT_TRAIL", label: "Audit Trail" },
+                { id: "MEMORIZED", label: "Memorized Reports" },
+              ] as { id: ExtendedReportTab; label: string }[]
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                onClick={() => setReportTab(tab.id)}
+                className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                  reportTab === tab.id
+                    ? "bg-emerald-500 text-slate-950"
+                    : "bg-slate-800 text-slate-300 hover:bg-slate-700"
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
           </div>
 
           {/* Right Controls: Search + Accrual/Cash + YoY Compare + SQLite/DuckDB + Dates */}
@@ -2350,6 +2395,31 @@ export const ReportsView: React.FC<Props> = ({
             </div>
           ))}
         </div>
+      )}
+
+      {EXTENDED_TABS.includes(reportTab as ExtendedReportTab) && (
+        <ExtendedReportsPanel
+          activeTab={reportTab as ExtendedReportTab}
+          startDate={startDate}
+          endDate={endDate}
+          asOfDate={asOfDate}
+          basis={basis}
+          engine={engine}
+          search={reportSearch}
+          onInspectJournalEntry={onInspectJournalEntry}
+          onApplyMemorizedReport={(mem: MemorizedReport) => {
+            setStartDate(mem.start_date);
+            setEndDate(mem.end_date);
+            setAsOfDate(mem.as_of_date);
+            if (mem.basis === "Cash" || mem.basis === "Accrual") {
+              setBasis(mem.basis);
+            }
+            if (mem.engine === "Sqlite" || mem.engine === "DuckDb") {
+              setEngine(mem.engine);
+            }
+            setReportTab(mem.report_type as ReportSubTab);
+          }}
+        />
       )}
     </div>
   );

@@ -365,3 +365,251 @@ pub struct BudgetVsActualReport {
     pub variance_net_income_cents: i64,
     pub pct_of_budget_net_bps: i64,
 }
+
+// ============================================================================
+// Milestone 1: Extended Report Center & Memorized Reports
+// ============================================================================
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum PeriodGranularity {
+    Monthly,
+    Quarterly,
+}
+
+impl FromStr for PeriodGranularity {
+    type Err = LedgerError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s.trim().to_uppercase().as_str() {
+            "MONTHLY" | "MONTH" | "" => Ok(PeriodGranularity::Monthly),
+            "QUARTERLY" | "QUARTER" => Ok(PeriodGranularity::Quarterly),
+            other => Err(LedgerError::Validation(format!(
+                "Unknown period granularity '{}'",
+                other
+            ))),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PnlByPeriodAccountRow {
+    pub account_id: String,
+    pub account_code: String,
+    pub account_name: String,
+    pub account_type: AccountType,
+    pub account_subtype: AccountSubtype,
+    pub period_amounts_cents: Vec<i64>,
+    pub total_cents: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ProfitAndLossByPeriodReport {
+    pub engine: ReportEngine,
+    pub basis: AccountingBasis,
+    pub granularity: PeriodGranularity,
+    pub start_date: String,
+    pub end_date: String,
+    pub execution_time_us: u64,
+    pub period_labels: Vec<String>,
+    pub income_rows: Vec<PnlByPeriodAccountRow>,
+    pub cogs_rows: Vec<PnlByPeriodAccountRow>,
+    pub expense_rows: Vec<PnlByPeriodAccountRow>,
+    pub period_income_totals_cents: Vec<i64>,
+    pub total_income_cents: i64,
+    pub period_cogs_totals_cents: Vec<i64>,
+    pub total_cogs_cents: i64,
+    pub period_gross_profit_cents: Vec<i64>,
+    pub total_gross_profit_cents: i64,
+    pub period_expense_totals_cents: Vec<i64>,
+    pub total_expense_cents: i64,
+    pub period_net_income_cents: Vec<i64>,
+    pub total_net_income_cents: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SalesBreakdownRow {
+    pub key_id: String,
+    pub name: String,
+    pub secondary_label: String,
+    pub transaction_count: i64,
+    pub quantity_sold: i64,
+    pub total_cents: i64,
+    pub pct_of_total_bps: i64,
+    pub average_cents: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SalesBreakdownReport {
+    pub engine: ReportEngine,
+    pub dimension: String,
+    pub start_date: String,
+    pub end_date: String,
+    pub execution_time_us: u64,
+    pub rows: Vec<SalesBreakdownRow>,
+    pub total_transactions: i64,
+    pub total_amount_cents: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct OpenInvoiceRow {
+    pub invoice_id: String,
+    pub invoice_number: String,
+    pub customer_id: String,
+    pub customer_name: String,
+    pub invoice_date: String,
+    pub due_date: String,
+    pub terms: String,
+    pub days_past_due: i64,
+    pub total_cents: i64,
+    pub balance_due_cents: i64,
+    pub status: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct OpenInvoicesReport {
+    pub as_of_date: String,
+    pub execution_time_us: u64,
+    pub rows: Vec<OpenInvoiceRow>,
+    pub total_open_balance_cents: i64,
+    pub overdue_balance_cents: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct UnpaidBillRow {
+    pub bill_id: String,
+    pub bill_number: String,
+    pub ref_no: String,
+    pub vendor_id: String,
+    pub vendor_name: String,
+    pub bill_date: String,
+    pub due_date: String,
+    pub days_past_due: i64,
+    pub total_cents: i64,
+    pub balance_due_cents: i64,
+    pub status: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct UnpaidBillsReport {
+    pub as_of_date: String,
+    pub execution_time_us: u64,
+    pub rows: Vec<UnpaidBillRow>,
+    pub total_unpaid_cents: i64,
+    pub overdue_balance_cents: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct InventoryStockStatusRow {
+    pub item_id: String,
+    pub sku: String,
+    pub name: String,
+    pub item_type: String,
+    pub qty_on_hand: i64,
+    pub reorder_point: i64,
+    pub qty_on_po: i64,
+    pub qty_on_so: i64,
+    pub avg_cost_cents: i64,
+    pub sales_price_cents: i64,
+    pub asset_value_cents: i64,
+    pub needs_reorder: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct InventoryStockStatusReport {
+    pub as_of_date: String,
+    pub execution_time_us: u64,
+    pub rows: Vec<InventoryStockStatusRow>,
+    pub total_asset_value_cents: i64,
+    pub reorder_alert_count: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct UnbilledJobCostRow {
+    pub source_type: String,
+    pub source_id: String,
+    pub doc_number: String,
+    pub tx_date: String,
+    pub customer_id: String,
+    pub customer_name: String,
+    pub vendor_or_worker: String,
+    pub description: String,
+    pub amount_cents: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct UnbilledJobCostsReport {
+    pub as_of_date: String,
+    pub execution_time_us: u64,
+    pub rows: Vec<UnbilledJobCostRow>,
+    pub total_unbilled_cents: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TransactionListRow {
+    pub journal_entry_id: String,
+    pub entry_number: String,
+    pub entry_date: String,
+    pub source_type: String,
+    pub status: String,
+    pub memo: String,
+    pub account_summary: String,
+    pub total_debit_cents: i64,
+    pub total_credit_cents: i64,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TransactionListReport {
+    pub start_date: String,
+    pub end_date: String,
+    pub include_voided_only: bool,
+    pub execution_time_us: u64,
+    pub rows: Vec<TransactionListRow>,
+    pub total_amount_cents: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AuditTrailRow {
+    pub id: String,
+    pub event_type: String,
+    pub entity_type: String,
+    pub entity_id: String,
+    pub summary: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AuditTrailReport {
+    pub start_date: String,
+    pub end_date: String,
+    pub execution_time_us: u64,
+    pub rows: Vec<AuditTrailRow>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct MemorizedReport {
+    pub id: String,
+    pub name: String,
+    pub group_name: String,
+    pub report_type: String,
+    pub basis: String,
+    pub engine: String,
+    pub start_date: String,
+    pub end_date: String,
+    pub as_of_date: String,
+    pub notes: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct NewMemorizedReportInput {
+    pub name: String,
+    pub group_name: String,
+    pub report_type: String,
+    pub basis: String,
+    pub engine: String,
+    pub start_date: String,
+    pub end_date: String,
+    pub as_of_date: String,
+    pub notes: String,
+}

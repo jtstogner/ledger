@@ -48,10 +48,12 @@ import {
   PrintableDocPayload,
   PrintableDocumentModal,
 } from "./PrintableDocumentModal";
+import { ItemReceiptsPanel } from "./ItemReceiptsPanel";
 
 export type ApSubTab =
   | "CENTER"
   | "PURCHASE_ORDERS"
+  | "ITEM_RECEIPTS"
   | "BILLS"
   | "PAY_BILLS"
   | "VENDOR_CREDITS"
@@ -1183,6 +1185,17 @@ export const VendorsApView: React.FC<Props> = ({
           >
             <ClipboardList className="w-4 h-4" />
             Purchase Orders ({purchaseOrders.length})
+          </button>
+
+          <button
+            onClick={() => setSubTab("ITEM_RECEIPTS")}
+            className={`flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold transition-all ${
+              subTab === "ITEM_RECEIPTS"
+                ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 shadow-sm"
+                : "text-slate-400 hover:text-slate-200 hover:bg-slate-800"
+            }`}
+          >
+            Item Receipts
           </button>
 
           <button
@@ -4400,6 +4413,17 @@ export const VendorsApView: React.FC<Props> = ({
             </form>
           </div>
         </div>
+      )}
+
+      {subTab === "ITEM_RECEIPTS" && (
+        <ItemReceiptsPanel
+          vendors={vendors}
+          items={items}
+          accounts={accounts}
+          purchaseOrders={purchaseOrders}
+          onRefreshLedger={onRefreshLedger}
+          onInspectJournalEntry={onInspectJournalEntry}
+        />
       )}
     </div>
   );

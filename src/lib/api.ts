@@ -6,21 +6,26 @@ import {
   AccountingBasis,
   AccountingClass,
   ApAgingReport,
+  AppUserProfile,
   ArAgingReport,
   AssemblyBuildRecord,
   AssessFinanceChargeInput,
   AuditLogEntry,
+  AuditTrailReport,
   BalanceSheetReport,
   BankDeposit,
   BankFeedItem,
   BankFeedRule,
   BankReconciliationRecord,
+  BatchReclassifyInput,
+  BillableCostCandidate,
   BomComponent,
   BudgetAccountTarget,
   BudgetVsActualReport,
   BuildAssemblyInput,
   CashFlowReport,
   CatalogItem,
+  CheckPrintQueueItem,
   CompanyFileEntry,
   CompanyMetadata,
   CompanyStatusResponse,
@@ -29,13 +34,17 @@ import {
   CurrencyExchangeRate,
   Customer,
   CustomerPayment,
+  CustomerRefund,
   CustomerStatementReport,
+  DbIntegrityReport,
   DirectDisbursement,
+  DocumentAttachment,
   Employee,
   Estimate,
   ExecuteYearEndCloseInput,
   FinishReconciliationInput,
   FixedAsset,
+  FormTemplateConfig,
   FulfillSalesOrderInput,
   FundsTransferRecord,
   GeneralLedgerReport,
@@ -43,10 +52,14 @@ import {
   ImportBankFeedInput,
   InitCompanyInput,
   InventoryAdjustmentRecord,
+  InventoryStockStatusReport,
   InventoryValuationReport,
   Invoice,
+  ItemReceipt,
   JobProfitabilityReport,
   JournalEntry,
+  MarkChecksPrintedInput,
+  MemorizedReport,
   MemorizedTransaction,
   NewAccountInput,
   NewBankDepositInput,
@@ -55,40 +68,50 @@ import {
   NewCreditMemoInput,
   NewCustomerInput,
   NewCustomerPaymentInput,
+  NewCustomerRefundInput,
   NewDirectDisbursementInput,
+  NewDocumentAttachmentInput,
   NewEmployeeInput,
   NewEstimateInput,
   NewFixedAssetInput,
   NewFundsTransferInput,
   NewInventoryAdjustmentInput,
   NewInvoiceInput,
+  NewItemReceiptInput,
   NewJournalEntryInput,
+  NewMemorizedReportInput,
   NewMemorizedTransactionInput,
   NewPurchaseOrderInput,
   NewSalesOrderInput,
   NewSalesReceiptInput,
   NewSalesTaxCodeInput,
   NewTimeActivityInput,
+  NewUomSetInput,
   NewVendorBillInput,
   NewVendorBillPaymentInput,
   NewVendorCreditInput,
   NewVendorInput,
+  OpenInvoicesReport,
   PayPayrollLiabilitiesInput,
   PaySalesTaxInput,
   PaycheckRecord,
   PayrollSummaryReport,
+  PeriodGranularity,
   PriceLevel,
   ProfitAndLossByClassReport,
+  ProfitAndLossByPeriodReport,
   ProfitAndLossReport,
   ProgressInvoiceEstimateInput,
   PurchaseOrder,
   QbImportCommitResult,
   QbImportPreview,
+  QueueCheckPrintInput,
   ReceivePurchaseOrderPartialInput,
   ReconciliationWorkspace,
   RecordDepreciationInput,
   ReportEngine,
   RunPayrollInput,
+  SalesBreakdownReport,
   SalesOrder,
   SalesReceipt,
   SalesTaxCode,
@@ -97,7 +120,11 @@ import {
   SampleQbFileResponse,
   SaveItemBomInput,
   TimeActivityEntry,
+  TransactionListReport,
   TrialBalanceReport,
+  UnbilledJobCostsReport,
+  UnitOfMeasureSet,
+  UnpaidBillsReport,
   UpdateAccountInput,
   UpsertBudgetTargetInput,
   UpsertCurrencyRateInput,
@@ -843,5 +870,193 @@ export const ledgerApi = {
     input: UpsertCurrencyRateInput
   ): Promise<CurrencyExchangeRate> {
     return invoke("upsert_currency_rate", { input });
+  },
+
+  getProfitAndLossByPeriod(
+    startDate: string,
+    endDate: string,
+    basis: AccountingBasis,
+    granularity: PeriodGranularity,
+    engine: ReportEngine
+  ): Promise<ProfitAndLossByPeriodReport> {
+    return invoke("get_profit_and_loss_by_period", {
+      startDate,
+      endDate,
+      basis,
+      granularity,
+      engine,
+    });
+  },
+
+  getSalesBreakdownReport(
+    dimension: "CUSTOMER" | "ITEM",
+    startDate: string,
+    endDate: string,
+    engine: ReportEngine
+  ): Promise<SalesBreakdownReport> {
+    return invoke("get_sales_breakdown_report", {
+      dimension,
+      startDate,
+      endDate,
+      engine,
+    });
+  },
+
+  getOpenInvoicesReport(asOfDate: string): Promise<OpenInvoicesReport> {
+    return invoke("get_open_invoices_report", { asOfDate });
+  },
+
+  getUnpaidBillsReport(asOfDate: string): Promise<UnpaidBillsReport> {
+    return invoke("get_unpaid_bills_report", { asOfDate });
+  },
+
+  getInventoryStockStatusReport(
+    asOfDate: string
+  ): Promise<InventoryStockStatusReport> {
+    return invoke("get_inventory_stock_status_report", { asOfDate });
+  },
+
+  getUnbilledJobCostsReport(
+    asOfDate: string
+  ): Promise<UnbilledJobCostsReport> {
+    return invoke("get_unbilled_job_costs_report", { asOfDate });
+  },
+
+  getTransactionListReport(
+    startDate: string,
+    endDate: string,
+    includeVoidedOnly: boolean
+  ): Promise<TransactionListReport> {
+    return invoke("get_transaction_list_report", {
+      startDate,
+      endDate,
+      includeVoidedOnly,
+    });
+  },
+
+  getAuditTrailReport(
+    startDate: string,
+    endDate: string
+  ): Promise<AuditTrailReport> {
+    return invoke("get_audit_trail_report", { startDate, endDate });
+  },
+
+  listMemorizedReports(): Promise<MemorizedReport[]> {
+    return invoke("list_memorized_reports");
+  },
+
+  saveMemorizedReport(
+    input: NewMemorizedReportInput
+  ): Promise<MemorizedReport> {
+    return invoke("save_memorized_report", { input });
+  },
+
+  deleteMemorizedReport(id: string): Promise<void> {
+    return invoke("delete_memorized_report", { id });
+  },
+
+  listItemReceipts(): Promise<ItemReceipt[]> {
+    return invoke("list_item_receipts");
+  },
+
+  createItemReceipt(input: NewItemReceiptInput): Promise<ItemReceipt> {
+    return invoke("create_item_receipt", { input });
+  },
+
+  convertItemReceiptToBill(
+    receiptId: string,
+    billDate: string,
+    dueDate: string
+  ): Promise<VendorBill> {
+    return invoke("convert_item_receipt_to_bill", {
+      receiptId,
+      billDate,
+      dueDate,
+    });
+  },
+
+  listCustomerRefunds(): Promise<CustomerRefund[]> {
+    return invoke("list_customer_refunds");
+  },
+
+  createCustomerRefund(
+    input: NewCustomerRefundInput
+  ): Promise<CustomerRefund> {
+    return invoke("create_customer_refund", { input });
+  },
+
+  listBillableCostsForCustomer(
+    customerId: string
+  ): Promise<BillableCostCandidate[]> {
+    return invoke("list_billable_costs_for_customer", { customerId });
+  },
+
+  processDueMemorizedTransactions(asOfDate: string): Promise<number> {
+    return invoke("process_due_memorized_transactions", { asOfDate });
+  },
+
+  listCheckPrintQueue(): Promise<CheckPrintQueueItem[]> {
+    return invoke("list_check_print_queue");
+  },
+
+  queueCheckForPrint(
+    input: QueueCheckPrintInput
+  ): Promise<CheckPrintQueueItem> {
+    return invoke("queue_check_for_print", { input });
+  },
+
+  markChecksPrinted(
+    input: MarkChecksPrintedInput
+  ): Promise<CheckPrintQueueItem[]> {
+    return invoke("mark_checks_printed", { input });
+  },
+
+  listDocumentAttachments(
+    entityType: string,
+    entityId: string
+  ): Promise<DocumentAttachment[]> {
+    return invoke("list_document_attachments", { entityType, entityId });
+  },
+
+  addDocumentAttachment(
+    input: NewDocumentAttachmentInput
+  ): Promise<DocumentAttachment> {
+    return invoke("add_document_attachment", { input });
+  },
+
+  deleteDocumentAttachment(id: string): Promise<void> {
+    return invoke("delete_document_attachment", { id });
+  },
+
+  getFormTemplate(formType: string): Promise<FormTemplateConfig> {
+    return invoke("get_form_template", { formType });
+  },
+
+  saveFormTemplate(input: FormTemplateConfig): Promise<FormTemplateConfig> {
+    return invoke("save_form_template", { input });
+  },
+
+  batchReclassifyJournalLines(input: BatchReclassifyInput): Promise<number> {
+    return invoke("batch_reclassify_journal_lines", { input });
+  },
+
+  listUomSets(): Promise<UnitOfMeasureSet[]> {
+    return invoke("list_uom_sets");
+  },
+
+  createUomSet(input: NewUomSetInput): Promise<UnitOfMeasureSet> {
+    return invoke("create_uom_set", { input });
+  },
+
+  listAppUsers(): Promise<AppUserProfile[]> {
+    return invoke("list_app_users");
+  },
+
+  createAppUser(username: string, role: string): Promise<AppUserProfile> {
+    return invoke("create_app_user", { username, role });
+  },
+
+  verifyDatabaseIntegrity(): Promise<DbIntegrityReport> {
+    return invoke("verify_database_integrity");
   },
 };

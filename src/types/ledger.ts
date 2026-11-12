@@ -2057,6 +2057,400 @@ export interface UpsertCurrencyRateInput {
   rate_to_usd_micros: number;
 }
 
+export type PeriodGranularity = "Monthly" | "Quarterly";
+
+export interface PnlByPeriodAccountRow {
+  account_id: string;
+  account_code: string;
+  account_name: string;
+  account_type: AccountType;
+  account_subtype: AccountSubtype;
+  period_amounts_cents: number[];
+  total_cents: number;
+}
+
+export interface ProfitAndLossByPeriodReport {
+  engine: ReportEngine;
+  basis: AccountingBasis;
+  granularity: PeriodGranularity;
+  start_date: string;
+  end_date: string;
+  execution_time_us: number;
+  period_labels: string[];
+  income_rows: PnlByPeriodAccountRow[];
+  cogs_rows: PnlByPeriodAccountRow[];
+  expense_rows: PnlByPeriodAccountRow[];
+  period_income_totals_cents: number[];
+  total_income_cents: number;
+  period_cogs_totals_cents: number[];
+  total_cogs_cents: number;
+  period_gross_profit_cents: number[];
+  total_gross_profit_cents: number;
+  period_expense_totals_cents: number[];
+  total_expense_cents: number;
+  period_net_income_cents: number[];
+  total_net_income_cents: number;
+}
+
+export interface SalesBreakdownRow {
+  key_id: string;
+  name: string;
+  secondary_label: string;
+  transaction_count: number;
+  quantity_sold: number;
+  total_cents: number;
+  pct_of_total_bps: number;
+  average_cents: number;
+}
+
+export interface SalesBreakdownReport {
+  engine: ReportEngine;
+  dimension: string;
+  start_date: string;
+  end_date: string;
+  execution_time_us: number;
+  rows: SalesBreakdownRow[];
+  total_transactions: number;
+  total_amount_cents: number;
+}
+
+export interface OpenInvoiceRow {
+  invoice_id: string;
+  invoice_number: string;
+  customer_id: string;
+  customer_name: string;
+  invoice_date: string;
+  due_date: string;
+  terms: string;
+  days_past_due: number;
+  total_cents: number;
+  balance_due_cents: number;
+  status: string;
+}
+
+export interface OpenInvoicesReport {
+  as_of_date: string;
+  execution_time_us: number;
+  rows: OpenInvoiceRow[];
+  total_open_balance_cents: number;
+  overdue_balance_cents: number;
+}
+
+export interface UnpaidBillRow {
+  bill_id: string;
+  bill_number: string;
+  ref_no: string;
+  vendor_id: string;
+  vendor_name: string;
+  bill_date: string;
+  due_date: string;
+  days_past_due: number;
+  total_cents: number;
+  balance_due_cents: number;
+  status: string;
+}
+
+export interface UnpaidBillsReport {
+  as_of_date: string;
+  execution_time_us: number;
+  rows: UnpaidBillRow[];
+  total_unpaid_cents: number;
+  overdue_balance_cents: number;
+}
+
+export interface InventoryStockStatusRow {
+  item_id: string;
+  sku: string;
+  name: string;
+  item_type: string;
+  qty_on_hand: number;
+  reorder_point: number;
+  qty_on_po: number;
+  qty_on_so: number;
+  avg_cost_cents: number;
+  sales_price_cents: number;
+  asset_value_cents: number;
+  needs_reorder: boolean;
+}
+
+export interface InventoryStockStatusReport {
+  as_of_date: string;
+  execution_time_us: number;
+  rows: InventoryStockStatusRow[];
+  total_asset_value_cents: number;
+  reorder_alert_count: number;
+}
+
+export interface UnbilledJobCostRow {
+  source_type: string;
+  source_id: string;
+  doc_number: string;
+  tx_date: string;
+  customer_id: string;
+  customer_name: string;
+  vendor_or_worker: string;
+  description: string;
+  amount_cents: number;
+}
+
+export interface UnbilledJobCostsReport {
+  as_of_date: string;
+  execution_time_us: number;
+  rows: UnbilledJobCostRow[];
+  total_unbilled_cents: number;
+}
+
+export interface TransactionListRow {
+  journal_entry_id: string;
+  entry_number: string;
+  entry_date: string;
+  source_type: string;
+  status: string;
+  memo: string;
+  account_summary: string;
+  total_debit_cents: number;
+  total_credit_cents: number;
+  created_at: string;
+}
+
+export interface TransactionListReport {
+  start_date: string;
+  end_date: string;
+  include_voided_only: boolean;
+  execution_time_us: number;
+  rows: TransactionListRow[];
+  total_amount_cents: number;
+}
+
+export interface AuditTrailRow {
+  id: string;
+  event_type: string;
+  entity_type: string;
+  entity_id: string;
+  summary: string;
+  created_at: string;
+}
+
+export interface AuditTrailReport {
+  start_date: string;
+  end_date: string;
+  execution_time_us: number;
+  rows: AuditTrailRow[];
+}
+
+export interface MemorizedReport {
+  id: string;
+  name: string;
+  group_name: string;
+  report_type: string;
+  basis: string;
+  engine: string;
+  start_date: string;
+  end_date: string;
+  as_of_date: string;
+  notes: string;
+  created_at: string;
+}
+
+export interface NewMemorizedReportInput {
+  name: string;
+  group_name: string;
+  report_type: string;
+  basis: string;
+  engine: string;
+  start_date: string;
+  end_date: string;
+  as_of_date: string;
+  notes: string;
+}
+
+export interface ItemReceiptLine {
+  id: string;
+  receipt_id: string;
+  line_number: number;
+  po_line_id: string | null;
+  item_id: string | null;
+  item_name: string | null;
+  expense_account_id: string;
+  description: string;
+  quantity: number;
+  unit_cost_cents: number;
+  amount_cents: number;
+}
+
+export interface ItemReceipt {
+  id: string;
+  receipt_number: string;
+  vendor_id: string;
+  vendor_name: string;
+  po_id: string | null;
+  receipt_date: string;
+  ref_no: string;
+  memo: string;
+  status: string;
+  total_cents: number;
+  converted_bill_id: string | null;
+  journal_entry_id: string;
+  created_at: string;
+  lines: ItemReceiptLine[];
+}
+
+export interface NewItemReceiptLineInput {
+  po_line_id: string | null;
+  item_id: string | null;
+  expense_account_id: string;
+  description: string;
+  quantity: number;
+  unit_cost_cents: number;
+}
+
+export interface NewItemReceiptInput {
+  receipt_number: string | null;
+  vendor_id: string;
+  po_id: string | null;
+  receipt_date: string;
+  ref_no: string;
+  memo: string;
+  lines: NewItemReceiptLineInput[];
+}
+
+export interface CustomerRefund {
+  id: string;
+  refund_number: string;
+  customer_id: string;
+  customer_name: string;
+  refund_date: string;
+  payment_account_id: string;
+  payment_method: string;
+  credit_memo_id: string | null;
+  memo: string;
+  amount_cents: number;
+  journal_entry_id: string;
+  created_at: string;
+}
+
+export interface NewCustomerRefundInput {
+  refund_number: string | null;
+  customer_id: string;
+  refund_date: string;
+  payment_account_id: string;
+  payment_method: string;
+  credit_memo_id: string | null;
+  memo: string;
+  amount_cents: number;
+}
+
+export interface BillableCostCandidate {
+  source_type: string;
+  source_id: string;
+  line_id: string;
+  doc_number: string;
+  tx_date: string;
+  vendor_or_worker: string;
+  description: string;
+  amount_cents: number;
+}
+
+export interface CheckPrintQueueItem {
+  id: string;
+  source_type: string;
+  source_id: string;
+  bank_account_id: string;
+  payee_name: string;
+  payment_date: string;
+  amount_cents: number;
+  memo: string;
+  check_number: string | null;
+  status: string;
+  created_at: string;
+}
+
+export interface QueueCheckPrintInput {
+  source_type: string;
+  source_id: string;
+  bank_account_id: string;
+  payee_name: string;
+  payment_date: string;
+  amount_cents: number;
+  memo: string;
+}
+
+export interface MarkChecksPrintedInput {
+  ids: string[];
+  starting_check_number: number;
+}
+
+export interface DocumentAttachment {
+  id: string;
+  entity_type: string;
+  entity_id: string;
+  file_name: string;
+  mime_type: string;
+  size_bytes: number;
+  content_base64: string;
+  notes: string;
+  created_at: string;
+}
+
+export interface NewDocumentAttachmentInput {
+  entity_type: string;
+  entity_id: string;
+  file_name: string;
+  mime_type: string;
+  content_base64: string;
+  notes: string;
+}
+
+export interface FormTemplateConfig {
+  form_type: string;
+  company_display_name: string;
+  header_note: string;
+  footer_note: string;
+  accent_color: string;
+  show_class_col: boolean;
+  show_tax_col: boolean;
+  show_balance_due: boolean;
+  logo_data_url: string;
+  updated_at: string;
+}
+
+export interface UnitOfMeasureSet {
+  id: string;
+  name: string;
+  base_unit: string;
+  related_unit: string;
+  conversion_factor: number;
+  created_at: string;
+}
+
+export interface NewUomSetInput {
+  name: string;
+  base_unit: string;
+  related_unit: string;
+  conversion_factor: number;
+}
+
+export interface AppUserProfile {
+  id: string;
+  username: string;
+  role: string;
+  is_active: boolean;
+  created_at: string;
+}
+
+export interface BatchReclassifyInput {
+  line_ids: string[];
+  new_account_id: string;
+  reason: string;
+}
+
+export interface DbIntegrityReport {
+  status: string;
+  checked_at: string;
+  journal_entry_count: number;
+  account_count: number;
+}
+
 /**
  * Returns the user's current local date formatted as YYYY-MM-DD for HTML date inputs.
  */

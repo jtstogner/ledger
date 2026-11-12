@@ -1,28 +1,38 @@
 use ledger_core::{
     AcceptBankFeedItemInput, AccountRegisterReport, AccountWithBalance, AccountingBasis,
     AccountingClass, ApAgingReport, ArAgingReport, AssemblyBuildRecord, AssessFinanceChargeInput,
-    BalanceSheetReport, BankDeposit, BankFeedItem, BankFeedRule, BankReconciliationRecord,
-    BomComponent, BudgetAccountTarget, BudgetVsActualReport, BuildAssemblyInput, CashFlowReport,
-    CatalogItem, ChartTemplate, CompanyMetadata, ConvertTimeToInvoiceInput, CreditMemo,
-    CurrencyExchangeRate, Customer, CustomerPayment, CustomerStatementReport, DirectDisbursement,
-    Employee, EntryStatus, Estimate, ExecuteYearEndCloseInput, FinishReconciliationInput,
-    FixedAsset, FulfillSalesOrderInput, FundsTransferRecord, GeneralLedgerReport,
-    GlobalFindResultRow, ImportBankFeedInput, InventoryAdjustmentRecord, InventoryValuationReport,
-    Invoice, JobProfitabilityReport, JournalEntry, MemorizedTransaction, NewAccountInput,
-    NewBankDepositInput, NewBankFeedRuleInput, NewCatalogItemInput, NewCreditMemoInput,
-    NewCustomerInput, NewCustomerPaymentInput, NewDirectDisbursementInput, NewEmployeeInput,
-    NewEstimateInput, NewFixedAssetInput, NewFundsTransferInput, NewInventoryAdjustmentInput,
-    NewInvoiceInput, NewJournalEntryInput, NewMemorizedTransactionInput, NewPurchaseOrderInput,
+    AuditTrailReport, BalanceSheetReport, BankDeposit, BankFeedItem, BankFeedRule,
+    BankReconciliationRecord, BillableCostCandidate, BomComponent, BudgetAccountTarget, BudgetVsActualReport,
+    BuildAssemblyInput, CashFlowReport, CatalogItem, ChartTemplate, CheckPrintQueueItem,
+    CompanyMetadata, ConvertTimeToInvoiceInput, CreditMemo, CurrencyExchangeRate, Customer,
+    CustomerPayment, CustomerRefund, CustomerStatementReport, DirectDisbursement,
+    DocumentAttachment, Employee, EntryStatus, Estimate, ExecuteYearEndCloseInput,
+    FinishReconciliationInput, FixedAsset, FormTemplateConfig, FulfillSalesOrderInput,
+    FundsTransferRecord, GeneralLedgerReport, GlobalFindResultRow, ImportBankFeedInput,
+    InventoryAdjustmentRecord, InventoryStockStatusReport, InventoryValuationReport, Invoice,
+    ItemReceipt, JobProfitabilityReport, JournalEntry, MarkChecksPrintedInput, MemorizedReport,
+    MemorizedTransaction, NewAccountInput, NewBankDepositInput, NewBankFeedRuleInput,
+    NewCatalogItemInput, NewCreditMemoInput, NewCustomerInput, NewCustomerPaymentInput,
+    NewCustomerRefundInput, NewDirectDisbursementInput, NewDocumentAttachmentInput,
+    NewEmployeeInput, NewEstimateInput, NewFixedAssetInput, NewFundsTransferInput,
+    NewInventoryAdjustmentInput, NewInvoiceInput, NewItemReceiptInput, NewJournalEntryInput,
+    NewMemorizedReportInput, NewMemorizedTransactionInput, NewPurchaseOrderInput,
     NewSalesOrderInput, NewSalesReceiptInput, NewSalesTaxCodeInput, NewTimeActivityInput,
     NewVendorBillInput, NewVendorBillPaymentInput, NewVendorCreditInput, NewVendorInput,
-    PayPayrollLiabilitiesInput, PaySalesTaxInput, PaycheckRecord, PayrollSummaryReport,
-    PriceLevel, ProfitAndLossByClassReport, ProfitAndLossReport, ProgressInvoiceEstimateInput,
-    PurchaseOrder, ReceivePurchaseOrderPartialInput, ReconciliationWorkspace,
-    RecordDepreciationInput, ReportEngine, RunPayrollInput, SalesOrder, SalesReceipt,
-    SalesTaxCode, SalesTaxLiabilityReport, SalesTaxRemittanceRecord, SaveItemBomInput,
-    TimeActivityEntry, TrialBalanceReport, UpdateAccountInput, UpsertBudgetTargetInput,
-    UpsertCurrencyRateInput, UpsertPriceLevelInput, Vendor, Vendor1099Report, VendorBill,
-    VendorBillPayment, VendorCredit, YearEndClosePreview, YearEndClosingRecord,
+    OpenInvoicesReport, PayPayrollLiabilitiesInput, PaySalesTaxInput, PaycheckRecord,
+    PayrollSummaryReport, PeriodGranularity, PriceLevel, ProfitAndLossByClassReport,
+    ProfitAndLossByPeriodReport, ProfitAndLossReport, ProgressInvoiceEstimateInput, PurchaseOrder,
+    QueueCheckPrintInput, ReceivePurchaseOrderPartialInput,
+    ReconciliationWorkspace, RecordDepreciationInput, ReportEngine, RunPayrollInput,
+    SalesBreakdownReport, SalesOrder, SalesReceipt, SalesTaxCode, SalesTaxLiabilityReport,
+    SalesTaxRemittanceRecord, SaveItemBomInput, TimeActivityEntry, TransactionListReport,
+    TrialBalanceReport, UnbilledJobCostsReport, UnpaidBillsReport, UpdateAccountInput,
+    UpsertBudgetTargetInput, UpsertCurrencyRateInput, UpsertPriceLevelInput, Vendor,
+    Vendor1099Report, VendorBill, VendorBillPayment, VendorCredit, YearEndClosePreview,
+    YearEndClosingRecord,
+};
+use ledger_storage::accountant_repo::{
+    AppUserProfile, BatchReclassifyInput, DbIntegrityReport, NewUomSetInput, UnitOfMeasureSet,
 };
 use ledger_storage::{
     AuditLogEntry, InitCompanyInput, LedgerStorage, QbImportCommitResult, QbImportPreview,
@@ -2043,6 +2053,436 @@ fn upsert_currency_rate(
 }
 
 #[tauri::command]
+fn get_profit_and_loss_by_period(
+    state: State<'_, AppState>,
+    start_date: String,
+    end_date: String,
+    basis: String,
+    granularity: String,
+    engine: String,
+) -> Result<ProfitAndLossByPeriodReport, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    let parsed_basis = AccountingBasis::from_str(&basis).map_err(|e| e.to_string())?;
+    let parsed_granularity =
+        PeriodGranularity::from_str(&granularity).map_err(|e| e.to_string())?;
+    let parsed_engine = ReportEngine::from_str(&engine).map_err(|e| e.to_string())?;
+    storage
+        .get_profit_and_loss_by_period(
+            &start_date,
+            &end_date,
+            parsed_basis,
+            parsed_granularity,
+            parsed_engine,
+        )
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_sales_breakdown_report(
+    state: State<'_, AppState>,
+    dimension: String,
+    start_date: String,
+    end_date: String,
+    engine: String,
+) -> Result<SalesBreakdownReport, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    let parsed_engine = ReportEngine::from_str(&engine).map_err(|e| e.to_string())?;
+    storage
+        .get_sales_breakdown_report(&dimension, &start_date, &end_date, parsed_engine)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_open_invoices_report(
+    state: State<'_, AppState>,
+    as_of_date: String,
+) -> Result<OpenInvoicesReport, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .get_open_invoices_report(&as_of_date)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_unpaid_bills_report(
+    state: State<'_, AppState>,
+    as_of_date: String,
+) -> Result<UnpaidBillsReport, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .get_unpaid_bills_report(&as_of_date)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_inventory_stock_status_report(
+    state: State<'_, AppState>,
+    as_of_date: String,
+) -> Result<InventoryStockStatusReport, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .get_inventory_stock_status_report(&as_of_date)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_unbilled_job_costs_report(
+    state: State<'_, AppState>,
+    as_of_date: String,
+) -> Result<UnbilledJobCostsReport, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .get_unbilled_job_costs_report(&as_of_date)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_transaction_list_report(
+    state: State<'_, AppState>,
+    start_date: String,
+    end_date: String,
+    include_voided_only: bool,
+) -> Result<TransactionListReport, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .get_transaction_list_report(&start_date, &end_date, include_voided_only)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_audit_trail_report(
+    state: State<'_, AppState>,
+    start_date: String,
+    end_date: String,
+) -> Result<AuditTrailReport, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .get_audit_trail_report(&start_date, &end_date)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_memorized_reports(state: State<'_, AppState>) -> Result<Vec<MemorizedReport>, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage.list_memorized_reports().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn save_memorized_report(
+    state: State<'_, AppState>,
+    input: NewMemorizedReportInput,
+) -> Result<MemorizedReport, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .save_memorized_report(input)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn delete_memorized_report(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .delete_memorized_report(&id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_item_receipts(state: State<'_, AppState>) -> Result<Vec<ItemReceipt>, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage.list_item_receipts().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn create_item_receipt(
+    state: State<'_, AppState>,
+    input: NewItemReceiptInput,
+) -> Result<ItemReceipt, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage.create_item_receipt(input).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn convert_item_receipt_to_bill(
+    state: State<'_, AppState>,
+    receipt_id: String,
+    bill_date: String,
+    due_date: String,
+) -> Result<VendorBill, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .convert_item_receipt_to_bill(&receipt_id, &bill_date, &due_date)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_customer_refunds(state: State<'_, AppState>) -> Result<Vec<CustomerRefund>, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage.list_customer_refunds().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn create_customer_refund(
+    state: State<'_, AppState>,
+    input: NewCustomerRefundInput,
+) -> Result<CustomerRefund, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .create_customer_refund(input)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_billable_costs_for_customer(
+    state: State<'_, AppState>,
+    customer_id: String,
+) -> Result<Vec<BillableCostCandidate>, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .list_billable_costs_for_customer(&customer_id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn process_due_memorized_transactions(
+    state: State<'_, AppState>,
+    as_of_date: String,
+) -> Result<i64, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .process_due_memorized_transactions(&as_of_date)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_check_print_queue(state: State<'_, AppState>) -> Result<Vec<CheckPrintQueueItem>, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .list_check_print_queue()
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn queue_check_for_print(
+    state: State<'_, AppState>,
+    input: QueueCheckPrintInput,
+) -> Result<CheckPrintQueueItem, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .queue_check_for_print(input)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn mark_checks_printed(
+    state: State<'_, AppState>,
+    input: MarkChecksPrintedInput,
+) -> Result<Vec<CheckPrintQueueItem>, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .mark_checks_printed(input)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_document_attachments(
+    state: State<'_, AppState>,
+    entity_type: String,
+    entity_id: String,
+) -> Result<Vec<DocumentAttachment>, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .list_document_attachments(&entity_type, &entity_id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn add_document_attachment(
+    state: State<'_, AppState>,
+    input: NewDocumentAttachmentInput,
+) -> Result<DocumentAttachment, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .add_document_attachment(input)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn delete_document_attachment(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .delete_document_attachment(&id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_form_template(
+    state: State<'_, AppState>,
+    form_type: String,
+) -> Result<FormTemplateConfig, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .get_form_template(&form_type)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn save_form_template(
+    state: State<'_, AppState>,
+    input: FormTemplateConfig,
+) -> Result<FormTemplateConfig, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage.save_form_template(input).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn batch_reclassify_journal_lines(
+    state: State<'_, AppState>,
+    input: BatchReclassifyInput,
+) -> Result<i64, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .batch_reclassify_journal_lines(input)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_uom_sets(state: State<'_, AppState>) -> Result<Vec<UnitOfMeasureSet>, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage.list_uom_sets().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn create_uom_set(
+    state: State<'_, AppState>,
+    input: NewUomSetInput,
+) -> Result<UnitOfMeasureSet, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage.create_uom_set(input).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_app_users(state: State<'_, AppState>) -> Result<Vec<AppUserProfile>, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage.list_app_users().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn create_app_user(
+    state: State<'_, AppState>,
+    username: String,
+    role: String,
+) -> Result<AppUserProfile, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .create_app_user(&username, &role)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn verify_database_integrity(state: State<'_, AppState>) -> Result<DbIntegrityReport, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .verify_database_integrity()
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn get_os_theme(window: tauri::Window) -> String {
     #[cfg(target_os = "linux")]
     {
@@ -2221,6 +2661,38 @@ pub fn run() {
             record_fixed_asset_depreciation,
             list_currency_rates,
             upsert_currency_rate,
+            get_profit_and_loss_by_period,
+            get_sales_breakdown_report,
+            get_open_invoices_report,
+            get_unpaid_bills_report,
+            get_inventory_stock_status_report,
+            get_unbilled_job_costs_report,
+            get_transaction_list_report,
+            get_audit_trail_report,
+            list_memorized_reports,
+            save_memorized_report,
+            delete_memorized_report,
+            list_item_receipts,
+            create_item_receipt,
+            convert_item_receipt_to_bill,
+            list_customer_refunds,
+            create_customer_refund,
+            list_billable_costs_for_customer,
+            process_due_memorized_transactions,
+            list_check_print_queue,
+            queue_check_for_print,
+            mark_checks_printed,
+            list_document_attachments,
+            add_document_attachment,
+            delete_document_attachment,
+            get_form_template,
+            save_form_template,
+            batch_reclassify_journal_lines,
+            list_uom_sets,
+            create_uom_set,
+            list_app_users,
+            create_app_user,
+            verify_database_integrity,
             preview_qb_import,
             commit_qb_import,
             export_company_iif,

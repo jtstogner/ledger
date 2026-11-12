@@ -404,3 +404,57 @@ pub struct NewVendorCreditInput {
     pub lines: Vec<NewVendorBillLineInput>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ItemReceiptLine {
+    pub id: String,
+    pub receipt_id: String,
+    pub line_number: usize,
+    pub po_line_id: Option<String>,
+    pub item_id: Option<String>,
+    pub item_name: Option<String>,
+    pub expense_account_id: String,
+    pub description: String,
+    pub quantity: i64,
+    pub unit_cost_cents: i64,
+    pub amount_cents: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ItemReceipt {
+    pub id: String,
+    pub receipt_number: String,
+    pub vendor_id: String,
+    pub vendor_name: String,
+    pub po_id: Option<String>,
+    pub receipt_date: String,
+    pub ref_no: String,
+    pub memo: String,
+    pub status: String, // "OPEN", "BILLED"
+    pub total_cents: i64,
+    pub converted_bill_id: Option<String>,
+    pub journal_entry_id: String,
+    pub created_at: String,
+    pub lines: Vec<ItemReceiptLine>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NewItemReceiptLineInput {
+    pub po_line_id: Option<String>,
+    pub item_id: Option<String>,
+    pub expense_account_id: String,
+    pub description: String,
+    pub quantity: i64,
+    pub unit_cost_cents: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NewItemReceiptInput {
+    pub receipt_number: Option<String>,
+    pub vendor_id: String,
+    pub po_id: Option<String>,
+    pub receipt_date: String,
+    pub ref_no: String,
+    pub memo: String,
+    pub lines: Vec<NewItemReceiptLineInput>,
+}
+

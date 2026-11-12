@@ -1,10 +1,14 @@
+pub mod accountant_repo;
 pub mod ap_repo;
 pub mod ar_repo;
 pub mod banking_repo;
 pub mod commercial_repo;
 pub mod enterprise_repo;
 pub mod entities_repo;
+pub mod extended_reports;
+pub mod forms_repo;
 pub mod operations_repo;
+pub mod parity_workflows;
 pub mod qbb_crypto;
 pub mod qbx;
 pub mod schema;

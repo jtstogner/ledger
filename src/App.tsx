@@ -32,9 +32,14 @@ import {
   NewAccountInput,
   NewJournalEntryInput,
   UpdateAccountInput,
+  todayIsoDate,
 } from "./types/ledger";
 import { ledgerApi } from "./lib/api";
 import { useTheme } from "./lib/theme";
+import {
+  applyQuickBooksDateShortcut,
+  evalQuickBooksMath,
+} from "./lib/qbShortcuts";
 import { HomeWorkflowView } from "./components/HomeWorkflowView";
 import { ChartOfAccountsView } from "./components/ChartOfAccountsView";
 import { ArSubTab, CustomersArView } from "./components/CustomersArView";
@@ -49,6 +54,8 @@ import { QuickBooksMenuBar } from "./components/QuickBooksMenuBar";
 import { CompanySplashScreen } from "./components/CompanySplashScreen";
 import { ItemsCenterView } from "./components/ItemsCenterView";
 import { GlobalFindModal } from "./components/GlobalFindModal";
+import { CheckPrintAndFormsModal } from "./components/CheckPrintAndFormsModal";
+import { AccountantToolsModal } from "./components/AccountantToolsModal";
 import {
   CompanySettingsModal,
   SettingsTab,
@@ -147,6 +154,8 @@ export const App: React.FC = () => {
     string | null
   >(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [formsModalOpen, setFormsModalOpen] = useState(false);
+  const [accountantToolsOpen, setAccountantToolsOpen] = useState(false);
   const [settingsInitialTab, setSettingsInitialTab] =
     useState<SettingsTab>("SETTINGS");
   const [settingsMenuOpen, setSettingsMenuOpen] = useState(false);
@@ -283,8 +292,50 @@ export const App: React.FC = () => {
   );
 
   // Global QuickBooks Desktop Keyboard Shortcuts (Ctrl+F, Ctrl+I, Ctrl+W, Ctrl+A, Ctrl+J, Ctrl+T, Ctrl+R, Ctrl+G, Ctrl+O)
+  // Plus classic QuickBooks Date Shortcuts (T, +, -, M, H, Y, R) and inline math (+ - * /)
+  useEffect(() => {
+    ledgerApi.processDueMemorizedTransactions(todayIsoDate()).catch(() => {});
+  }, []);
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      const inputTarget = e.target as HTMLInputElement | null;
+      if (
+        inputTarget &&
+        inputTarget.tagName === "INPUT" &&
+        inputTarget.type === "date" &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey
+      ) {
+        const nextDate = applyQuickBooksDateShortcut(inputTarget.value, e.key);
+        if (nextDate) {
+          e.preventDefault();
+          const setter = Object.getOwnPropertyDescriptor(
+            window.HTMLInputElement.prototype,
+            "value"
+          )?.set;
+          setter?.call(inputTarget, nextDate);
+          inputTarget.dispatchEvent(new Event("input", { bubbles: true }));
+          return;
+        }
+      }
+      if (
+        inputTarget &&
+        inputTarget.tagName === "INPUT" &&
+        (inputTarget.type === "text" || inputTarget.type === "number") &&
+        (e.key === "Enter" || e.key === "Tab")
+      ) {
+        const evaluated = evalQuickBooksMath(inputTarget.value);
+        if (evaluated !== null) {
+          const setter = Object.getOwnPropertyDescriptor(
+            window.HTMLInputElement.prototype,
+            "value"
+          )?.set;
+          setter?.call(inputTarget, evaluated);
+          inputTarget.dispatchEvent(new Event("input", { bubbles: true }));
+        }
+      }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
         e.preventDefault();
         setGlobalFindOpen(true);
@@ -622,6 +673,26 @@ export const App: React.FC = () => {
                       }`}
                     >
                       Ctrl+T
+                    </span>
+                  </button>
+
+                  <button
+                    onClick={() => setFormsModalOpen(true)}
+                    className="w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs font-semibold text-slate-300 hover:bg-slate-800/80 transition-colors cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2">
+                      <Layers className="w-3.5 h-3.5 text-sky-400" />
+                      Print Checks &amp; Forms
+                    </span>
+                  </button>
+
+                  <button
+                    onClick={() => setAccountantToolsOpen(true)}
+                    className="w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs font-semibold text-slate-300 hover:bg-slate-800/80 transition-colors cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2">
+                      <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
+                      Accountant Tools
                     </span>
                   </button>
 
@@ -1113,6 +1184,19 @@ export const App: React.FC = () => {
         onClose={() => setGlobalFindOpen(false)}
         onInspectJournalEntry={handleInspectJournalEntry}
         onOpenAccountRegister={handleOpenRegister}
+      />
+
+      <CheckPrintAndFormsModal
+        isOpen={formsModalOpen}
+        onClose={() => setFormsModalOpen(false)}
+      />
+
+      <AccountantToolsModal
+        isOpen={accountantToolsOpen}
+        onClose={() => setAccountantToolsOpen(false)}
+        accounts={accounts}
+        entries={entries}
+        onRefreshLedger={refreshAll}
       />
     </div>
   );
