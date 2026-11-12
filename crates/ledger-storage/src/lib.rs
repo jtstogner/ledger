@@ -3,6 +3,7 @@ pub mod ap_repo;
 pub mod ar_repo;
 pub mod banking_repo;
 pub mod commercial_repo;
+pub mod enterprise_parity;
 pub mod enterprise_repo;
 pub mod entities_repo;
 pub mod extended_reports;

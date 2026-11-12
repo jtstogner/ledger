@@ -1,12 +1,21 @@
 import React, { useEffect, useState } from "react";
 import {
+  Car,
   CheckCircle2,
+  FileSpreadsheet,
+  KeyRound,
   Layers,
   Package,
   ShieldCheck,
   Users,
   X,
 } from "lucide-react";
+import {
+  ClosingAndCopyPanel,
+  LotsAndDropShipPanel,
+  MileagePanel,
+  PayrollTaxAndFxPanel,
+} from "./EnterpriseParityPanels";
 import {
   AccountWithBalance,
   AppUserProfile,
@@ -33,7 +42,14 @@ export const AccountantToolsModal: React.FC<Props> = ({
   onRefreshLedger,
 }) => {
   const [tab, setTab] = useState<
-    "RECLASSIFY" | "UOM" | "USERS" | "INTEGRITY"
+    | "RECLASSIFY"
+    | "CLOSING_COPY"
+    | "MILEAGE"
+    | "LOTS_DROPSHIP"
+    | "PAYROLL_FX"
+    | "UOM"
+    | "USERS"
+    | "INTEGRITY"
   >("RECLASSIFY");
   const [selectedLineIds, setSelectedLineIds] = useState<string[]>([]);
   const [targetAccountId, setTargetAccountId] = useState(
@@ -112,11 +128,15 @@ export const AccountantToolsModal: React.FC<Props> = ({
   return (
     <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
       <div className="w-full max-w-4xl rounded-2xl bg-slate-900 border border-slate-700 shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
-        <div className="px-5 py-3.5 border-b border-slate-800 flex items-center justify-between">
-          <div className="flex items-center gap-2">
+        <div className="px-5 py-3.5 border-b border-slate-800 flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
             {(
               [
                 { id: "RECLASSIFY", label: "Batch Reclassify", icon: Layers },
+                { id: "CLOSING_COPY", label: "Closing & Copy", icon: KeyRound },
+                { id: "MILEAGE", label: "Mileage", icon: Car },
+                { id: "LOTS_DROPSHIP", label: "Lots & Drop-Ship", icon: Package },
+                { id: "PAYROLL_FX", label: "941 / W-2 & FX", icon: FileSpreadsheet },
                 { id: "UOM", label: "Units of Measure", icon: Package },
                 { id: "USERS", label: "User Profiles", icon: Users },
                 {
@@ -353,6 +373,22 @@ export const AccountantToolsModal: React.FC<Props> = ({
               </div>
             </div>
           )}
+
+          {tab === "CLOSING_COPY" && (
+            <ClosingAndCopyPanel
+              entries={entries}
+              onRefreshLedger={onRefreshLedger}
+              onStatus={setStatusMsg}
+            />
+          )}
+
+          {tab === "MILEAGE" && <MileagePanel onStatus={setStatusMsg} />}
+
+          {tab === "LOTS_DROPSHIP" && (
+            <LotsAndDropShipPanel onStatus={setStatusMsg} />
+          )}
+
+          {tab === "PAYROLL_FX" && <PayrollTaxAndFxPanel />}
 
           {tab === "INTEGRITY" && integrity && (
             <div className="p-5 rounded-xl bg-slate-950 border border-slate-800 space-y-3">

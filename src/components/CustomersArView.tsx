@@ -12,6 +12,7 @@ import {
   FileText,
   Landmark,
   Package,
+  Paperclip,
   Plus,
   Printer,
   Receipt,
@@ -45,6 +46,7 @@ import {
   PrintableDocumentModal,
 } from "./PrintableDocumentModal";
 import { CustomerRefundsPanel } from "./CustomerRefundsPanel";
+import { CheckPrintAndFormsModal } from "./CheckPrintAndFormsModal";
 
 export type ArSubTab =
   | "CENTER"
@@ -91,6 +93,10 @@ export const CustomersArView: React.FC<Props> = ({
   const [receiptSearch, setReceiptSearch] = useState<string>("");
   const [creditMemoSearch, setCreditMemoSearch] = useState<string>("");
   const [printDoc, setPrintDoc] = useState<PrintableDocPayload | null>(null);
+  const [attachmentTarget, setAttachmentTarget] = useState<{
+    entityType: string;
+    entityId: string;
+  } | null>(null);
   const [browsedInvoiceIdx, setBrowsedInvoiceIdx] = useState<number>(-1);
 
   // Estimate Form State
@@ -2098,6 +2104,20 @@ export const CustomersArView: React.FC<Props> = ({
                       <td className="py-2.5 px-4 text-right space-x-1.5 whitespace-nowrap">
                         <button
                           type="button"
+                          onClick={() =>
+                            setAttachmentTarget({
+                              entityType: "INVOICE",
+                              entityId: inv.id,
+                            })
+                          }
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded bg-slate-800 text-slate-200 hover:bg-slate-700 text-[11px] font-medium cursor-pointer"
+                          title="Manage Invoice Attachments"
+                        >
+                          <Paperclip className="w-3 h-3 text-amber-400" />
+                          Attach
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => handlePrintInvoice(inv)}
                           className="inline-flex items-center gap-1 px-2 py-1 rounded bg-slate-800 text-slate-200 hover:bg-slate-700 text-[11px] font-medium cursor-pointer"
                         >
@@ -3578,6 +3598,14 @@ export const CustomersArView: React.FC<Props> = ({
         companyName="Ledger Desktop Company"
         doc={printDoc}
         onClose={() => setPrintDoc(null)}
+      />
+
+      <CheckPrintAndFormsModal
+        isOpen={!!attachmentTarget}
+        onClose={() => setAttachmentTarget(null)}
+        initialTab="ATTACHMENTS"
+        entityType={attachmentTarget?.entityType}
+        entityId={attachmentTarget?.entityId}
       />
 
       {/* MODAL: NEW CUSTOMER / JOB */}

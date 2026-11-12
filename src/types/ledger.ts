@@ -2451,6 +2451,108 @@ export interface DbIntegrityReport {
   account_count: number;
 }
 
+export interface MileageLog {
+  id: string;
+  trip_date: string;
+  vehicle_name: string;
+  odometer_start: number;
+  odometer_end: number;
+  total_miles_hundredths: number;
+  rate_cents_per_mile: number;
+  deductible_cents: number;
+  customer_id: string | null;
+  customer_name: string | null;
+  is_billable: boolean;
+  notes: string;
+  created_at: string;
+}
+
+export interface NewMileageLogInput {
+  trip_date: string;
+  vehicle_name: string;
+  odometer_start: number;
+  odometer_end: number;
+  total_miles_hundredths?: number | null;
+  rate_cents_per_mile: number;
+  customer_id?: string | null;
+  is_billable: boolean;
+  notes: string;
+}
+
+export interface InventoryLot {
+  id: string;
+  item_id: string;
+  item_name: string;
+  lot_or_serial: string;
+  warehouse_bin: string;
+  quantity_hundredths: number;
+  expiration_date: string;
+  notes: string;
+  created_at: string;
+}
+
+export interface NewInventoryLotInput {
+  item_id: string;
+  lot_or_serial: string;
+  warehouse_bin: string;
+  quantity_hundredths: number;
+  expiration_date: string;
+  notes: string;
+}
+
+export interface AccountantAdjustmentImportResult {
+  imported_count: number;
+  entry_ids: string[];
+}
+
+export interface Payroll941Preview {
+  year: number;
+  quarter: number;
+  paycheck_count: number;
+  total_wages_cents: number;
+  federal_income_tax_withheld_cents: number;
+  taxable_ss_wages_cents: number;
+  ss_tax_cents: number;
+  taxable_medicare_wages_cents: number;
+  medicare_tax_cents: number;
+  total_taxes_before_adjustments_cents: number;
+}
+
+export interface PayrollW2Row {
+  employee_id: string;
+  employee_name: string;
+  box1_wages_cents: number;
+  box2_fed_tax_cents: number;
+  box3_ss_wages_cents: number;
+  box4_ss_tax_cents: number;
+  box5_medicare_wages_cents: number;
+  box6_medicare_tax_cents: number;
+  box17_state_tax_cents: number;
+}
+
+export interface PayrollTaxFormsPreview {
+  year: number;
+  quarter: number;
+  form_941: Payroll941Preview;
+  w2_rows: PayrollW2Row[];
+}
+
+export interface FxRevaluationRow {
+  currency_code: string;
+  currency_name: string;
+  symbol: string;
+  rate_to_usd_micros: number;
+  updated_at: string;
+  foreign_exposure_cents: number;
+  usd_equivalent_cents: number;
+}
+
+export interface FxRevaluationPreview {
+  base_currency: string;
+  rates: FxRevaluationRow[];
+  total_usd_equivalent_cents: number;
+}
+
 /**
  * Returns the user's current local date formatted as YYYY-MM-DD for HTML date inputs.
  */

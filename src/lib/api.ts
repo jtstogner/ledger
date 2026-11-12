@@ -1059,4 +1059,89 @@ export const ledgerApi = {
   verifyDatabaseIntegrity(): Promise<DbIntegrityReport> {
     return invoke("verify_database_integrity");
   },
+
+  listMileageLogs(): Promise<import("../types/ledger").MileageLog[]> {
+    return invoke("list_mileage_logs");
+  },
+
+  createMileageLog(
+    input: import("../types/ledger").NewMileageLogInput
+  ): Promise<import("../types/ledger").MileageLog> {
+    return invoke("create_mileage_log", { input });
+  },
+
+  listInventoryLots(
+    itemId?: string | null
+  ): Promise<import("../types/ledger").InventoryLot[]> {
+    return invoke("list_inventory_lots", { itemId: itemId ?? null });
+  },
+
+  createInventoryLot(
+    input: import("../types/ledger").NewInventoryLotInput
+  ): Promise<import("../types/ledger").InventoryLot> {
+    return invoke("create_inventory_lot", { input });
+  },
+
+  createPoFromSalesOrder(
+    soId: string,
+    vendorId: string,
+    poDate: string,
+    expectedDate: string,
+    memo: string
+  ): Promise<PurchaseOrder> {
+    return invoke("create_po_from_sales_order", {
+      soId,
+      vendorId,
+      poDate,
+      expectedDate,
+      memo,
+    });
+  },
+
+  setClosingPassword(password: string): Promise<void> {
+    return invoke("set_closing_password", { password });
+  },
+
+  hasClosingPassword(): Promise<boolean> {
+    return invoke("has_closing_password");
+  },
+
+  verifyClosingPassword(password: string): Promise<boolean> {
+    return invoke("verify_closing_password", { password });
+  },
+
+  voidEntryWithReversalOnDate(
+    entryId: string,
+    reversalDate: string,
+    closingPassword?: string | null
+  ): Promise<JournalEntry> {
+    return invoke("void_entry_with_reversal_on_date", {
+      entryId,
+      reversalDate,
+      closingPassword: closingPassword ?? null,
+    });
+  },
+
+  exportAccountantsCopyJson(): Promise<string> {
+    return invoke("export_accountants_copy_json");
+  },
+
+  importAccountantAdjustmentsJson(
+    jsonPayload: string
+  ): Promise<import("../types/ledger").AccountantAdjustmentImportResult> {
+    return invoke("import_accountant_adjustments_json", { jsonPayload });
+  },
+
+  getPayrollTaxFormsPreview(
+    year: number,
+    quarter: number
+  ): Promise<import("../types/ledger").PayrollTaxFormsPreview> {
+    return invoke("get_payroll_tax_forms_preview", { year, quarter });
+  },
+
+  getFxRevaluationPreview(): Promise<
+    import("../types/ledger").FxRevaluationPreview
+  > {
+    return invoke("get_fx_revaluation_preview");
+  },
 };

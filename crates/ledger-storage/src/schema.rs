@@ -885,6 +885,40 @@ CREATE TABLE IF NOT EXISTS app_users (
     is_active INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS mileage_logs (
+    id TEXT PRIMARY KEY,
+    trip_date TEXT NOT NULL,
+    vehicle_name TEXT NOT NULL,
+    odometer_start INTEGER NOT NULL DEFAULT 0,
+    odometer_end INTEGER NOT NULL DEFAULT 0,
+    total_miles_hundredths INTEGER NOT NULL DEFAULT 0,
+    rate_cents_per_mile INTEGER NOT NULL DEFAULT 67,
+    deductible_cents INTEGER NOT NULL DEFAULT 0,
+    customer_id TEXT REFERENCES customers(id) ON DELETE SET NULL,
+    customer_name TEXT,
+    is_billable INTEGER NOT NULL DEFAULT 0,
+    notes TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS inventory_lots (
+    id TEXT PRIMARY KEY,
+    item_id TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+    item_name TEXT NOT NULL,
+    lot_or_serial TEXT NOT NULL,
+    warehouse_bin TEXT NOT NULL DEFAULT 'MAIN',
+    quantity_hundredths INTEGER NOT NULL DEFAULT 0,
+    expiration_date TEXT NOT NULL DEFAULT '',
+    notes TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS company_security (
+    id TEXT PRIMARY KEY,
+    closing_password_hash TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL
+);
 "#;
 
 pub const DUCKDB_SCHEMA_DDL: &str = r#"

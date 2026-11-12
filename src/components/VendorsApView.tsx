@@ -15,6 +15,7 @@ import {
   FilePlus2,
   FileText,
   Landmark,
+  Paperclip,
   Plus,
   Printer,
   Receipt,
@@ -49,6 +50,7 @@ import {
   PrintableDocumentModal,
 } from "./PrintableDocumentModal";
 import { ItemReceiptsPanel } from "./ItemReceiptsPanel";
+import { CheckPrintAndFormsModal } from "./CheckPrintAndFormsModal";
 
 export type ApSubTab =
   | "CENTER"
@@ -221,6 +223,11 @@ export const VendorsApView: React.FC<Props> = ({
   const [disbPayeeName, setDisbPayeeName] = useState("");
   const [disbDate, setDisbDate] = useState(todayIsoDate);
   const [disbRefNumber, setDisbRefNumber] = useState("CHK-5002");
+  const [disbToBePrinted, setDisbToBePrinted] = useState(false);
+  const [attachmentTarget, setAttachmentTarget] = useState<{
+    entityType: string;
+    entityId: string;
+  } | null>(null);
   const [disbMemo, setDisbMemo] = useState("");
   const [disbLines, setDisbLines] = useState<
     {
@@ -821,8 +828,20 @@ export const VendorsApView: React.FC<Props> = ({
         lines: validLines,
       });
 
+      if (disbType === "CHECK" && disbToBePrinted) {
+        await ledgerApi.queueCheckForPrint({
+          source_type: "DISBURSEMENT",
+          source_id: created.id,
+          bank_account_id: created.payment_account_id,
+          payee_name: created.payee_name,
+          payment_date: created.disbursement_date,
+          amount_cents: created.total_cents,
+          memo: created.memo,
+        });
+      }
+
       setBanner(
-        `Posted ${created.disbursement_type === "CREDIT_CARD" ? "Credit Card Charge" : "Check"} ${created.doc_number} to ${created.payee_name} for ${formatCents(created.total_cents)}.`
+        `Posted ${created.disbursement_type === "CREDIT_CARD" ? "Credit Card Charge" : "Check"} ${created.doc_number} to ${created.payee_name} for ${formatCents(created.total_cents)}${disbType === "CHECK" && disbToBePrinted ? " (queued to print)" : ""}.`
       );
       setDisbMemo("");
       setDisbLines([
@@ -3034,6 +3053,19 @@ export const VendorsApView: React.FC<Props> = ({
                       <td className="py-2.5 px-3 text-right space-x-2">
                         <button
                           type="button"
+                          onClick={() =>
+                            setAttachmentTarget({
+                              entityType: "VENDOR_BILL",
+                              entityId: b.id,
+                            })
+                          }
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px]"
+                          title="Manage Bill Attachments"
+                        >
+                          <Paperclip className="w-3 h-3" /> Attach
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => {
                             const v = vendors.find((x) => x.id === b.vendor_id);
                             setPrintableDoc({
@@ -3890,6 +3922,17 @@ export const VendorsApView: React.FC<Props> = ({
                   onChange={(e) => setDisbRefNumber(e.target.value)}
                   className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs font-mono text-emerald-400"
                 />
+                {disbType === "CHECK" && (
+                  <label className="mt-1.5 inline-flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={disbToBePrinted}
+                      onChange={(e) => setDisbToBePrinted(e.target.checked)}
+                      className="rounded border-slate-700 bg-slate-950 text-emerald-500"
+                    />
+                    To Be Printed (Queue)
+                  </label>
+                )}
               </div>
 
               <div>
@@ -4265,6 +4308,14 @@ export const VendorsApView: React.FC<Props> = ({
       <PrintableDocumentModal
         doc={printableDoc}
         onClose={() => setPrintableDoc(null)}
+      />
+
+      <CheckPrintAndFormsModal
+        isOpen={!!attachmentTarget}
+        onClose={() => setAttachmentTarget(null)}
+        initialTab="ATTACHMENTS"
+        entityType={attachmentTarget?.entityType}
+        entityId={attachmentTarget?.entityId}
       />
 
       {/* + NEW VENDOR MODAL */}

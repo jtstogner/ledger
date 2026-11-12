@@ -34,6 +34,10 @@ use ledger_core::{
 use ledger_storage::accountant_repo::{
     AppUserProfile, BatchReclassifyInput, DbIntegrityReport, NewUomSetInput, UnitOfMeasureSet,
 };
+use ledger_storage::enterprise_parity::{
+    AccountantAdjustmentImportResult, FxRevaluationPreview, InventoryLot, MileageLog,
+    NewInventoryLotInput, NewMileageLogInput, PayrollTaxFormsPreview,
+};
 use ledger_storage::{
     AuditLogEntry, InitCompanyInput, LedgerStorage, QbImportCommitResult, QbImportPreview,
 };
@@ -2483,6 +2487,171 @@ fn verify_database_integrity(state: State<'_, AppState>) -> Result<DbIntegrityRe
 }
 
 #[tauri::command]
+fn list_mileage_logs(state: State<'_, AppState>) -> Result<Vec<MileageLog>, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage.list_mileage_logs().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn create_mileage_log(
+    state: State<'_, AppState>,
+    input: NewMileageLogInput,
+) -> Result<MileageLog, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage.create_mileage_log(input).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_inventory_lots(
+    state: State<'_, AppState>,
+    item_id: Option<String>,
+) -> Result<Vec<InventoryLot>, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .list_inventory_lots(item_id.as_deref())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn create_inventory_lot(
+    state: State<'_, AppState>,
+    input: NewInventoryLotInput,
+) -> Result<InventoryLot, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .create_inventory_lot(input)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn create_po_from_sales_order(
+    state: State<'_, AppState>,
+    so_id: String,
+    vendor_id: String,
+    po_date: String,
+    expected_date: String,
+    memo: String,
+) -> Result<PurchaseOrder, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .create_po_from_sales_order(&so_id, &vendor_id, &po_date, &expected_date, &memo)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn set_closing_password(state: State<'_, AppState>, password: String) -> Result<(), String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .set_closing_password(&password)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn has_closing_password(state: State<'_, AppState>) -> Result<bool, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage.has_closing_password().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn verify_closing_password(state: State<'_, AppState>, password: String) -> Result<bool, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .verify_closing_password(&password)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn void_entry_with_reversal_on_date(
+    state: State<'_, AppState>,
+    entry_id: String,
+    reversal_date: String,
+    closing_password: Option<String>,
+) -> Result<JournalEntry, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .void_entry_with_reversal_on_date(&entry_id, &reversal_date, closing_password.as_deref())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn export_accountants_copy_json(state: State<'_, AppState>) -> Result<String, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .export_accountants_copy_json()
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn import_accountant_adjustments_json(
+    state: State<'_, AppState>,
+    json_payload: String,
+) -> Result<AccountantAdjustmentImportResult, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .import_accountant_adjustments_json(&json_payload)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_payroll_tax_forms_preview(
+    state: State<'_, AppState>,
+    year: i32,
+    quarter: u8,
+) -> Result<PayrollTaxFormsPreview, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .get_payroll_tax_forms_preview(year, quarter)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_fx_revaluation_preview(state: State<'_, AppState>) -> Result<FxRevaluationPreview, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .get_fx_revaluation_preview()
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn get_os_theme(window: tauri::Window) -> String {
     #[cfg(target_os = "linux")]
     {
@@ -2693,6 +2862,19 @@ pub fn run() {
             list_app_users,
             create_app_user,
             verify_database_integrity,
+            list_mileage_logs,
+            create_mileage_log,
+            list_inventory_lots,
+            create_inventory_lot,
+            create_po_from_sales_order,
+            set_closing_password,
+            has_closing_password,
+            verify_closing_password,
+            void_entry_with_reversal_on_date,
+            export_accountants_copy_json,
+            import_accountant_adjustments_json,
+            get_payroll_tax_forms_preview,
+            get_fx_revaluation_preview,
             preview_qb_import,
             commit_qb_import,
             export_company_iif,
