@@ -160,7 +160,7 @@ export const HomeWorkflowView: React.FC<Props> = ({
       <div className="px-6 py-4 border-b border-slate-800 bg-slate-900/60 flex flex-wrap items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2.5">
-            <h1 className="text-lg font-bold text-white tracking-tight">
+            <h1 className="text-lg font-bold text-slate-100 tracking-tight">
               Home Page — QuickBooks Workflow Map
             </h1>
             <span className="px-2 py-0.5 rounded text-[10px] font-mono uppercase tracking-wider bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
@@ -573,7 +573,7 @@ export const HomeWorkflowView: React.FC<Props> = ({
                     <tbody className="divide-y divide-slate-800/60">
                       {customers.map((c) => (
                         <tr key={c.id} className="hover:bg-slate-800/40">
-                          <td className="py-1.5 px-2 font-medium text-white">
+                          <td className="py-1.5 px-2 font-medium text-slate-100">
                             {c.name}
                           </td>
                           <td className="py-1.5 px-2 text-slate-300">
@@ -610,7 +610,7 @@ export const HomeWorkflowView: React.FC<Props> = ({
                     <tbody className="divide-y divide-slate-800/60">
                       {vendors.map((v) => (
                         <tr key={v.id} className="hover:bg-slate-800/40">
-                          <td className="py-1.5 px-2 font-medium text-white">
+                          <td className="py-1.5 px-2 font-medium text-slate-100">
                             {v.name}
                           </td>
                           <td className="py-1.5 px-2 text-slate-300">
@@ -652,7 +652,7 @@ export const HomeWorkflowView: React.FC<Props> = ({
                     <tbody className="divide-y divide-slate-800/60">
                       {items.map((item) => (
                         <tr key={item.id} className="hover:bg-slate-800/40">
-                          <td className="py-1.5 px-2 font-medium text-white">
+                          <td className="py-1.5 px-2 font-medium text-slate-100">
                             {item.name}
                           </td>
                           <td className="py-1.5 px-2 text-emerald-400 font-mono text-[11px]">

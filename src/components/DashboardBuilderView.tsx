@@ -647,7 +647,7 @@ export const DashboardBuilderView: React.FC<Props> = ({
               </span>
             </div>
             <div className="flex justify-between border-t border-slate-800 pt-2">
-              <span className="font-semibold text-white">Net Cash Flow</span>
+              <span className="font-semibold text-slate-100">Net Cash Flow</span>
               <span className="font-mono font-bold text-sky-300">
                 {formatCents(pnl?.net_income_cents ?? 0)}
               </span>
@@ -795,7 +795,7 @@ export const DashboardBuilderView: React.FC<Props> = ({
       {/* Header & Dashboard Switcher */}
       <div className="rounded-2xl border border-slate-800 bg-slate-900/75 p-5 flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-lg font-bold text-white flex items-center gap-2">
+          <h1 className="text-lg font-bold text-slate-100 flex items-center gap-2">
             <LayoutDashboard className="w-5 h-5 text-violet-400" />
             Custom Dashboards &amp; Widget Builder
           </h1>
@@ -852,7 +852,7 @@ export const DashboardBuilderView: React.FC<Props> = ({
             onClick={() => setActiveDashId(d.id)}
             className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold cursor-pointer border transition ${
               activeDash?.id === d.id
-                ? "bg-violet-500/20 border-violet-500/50 text-violet-200"
+                ? "bg-violet-500/20 border-violet-500/50 text-slate-100"
                 : "bg-slate-900 border-slate-800 text-slate-400 hover:text-slate-200"
             }`}
           >
@@ -968,7 +968,7 @@ export const DashboardBuilderView: React.FC<Props> = ({
             onSubmit={handleCreateDashboard}
             className="w-full max-w-md rounded-2xl border border-slate-700 bg-slate-900 p-6 space-y-4"
           >
-            <h3 className="text-sm font-bold text-white flex items-center gap-2">
+            <h3 className="text-sm font-bold text-slate-100 flex items-center gap-2">
               <Sparkles className="w-4 h-4 text-violet-400" />
               Create Custom Dashboard
             </h3>
@@ -977,14 +977,14 @@ export const DashboardBuilderView: React.FC<Props> = ({
               value={newDashName}
               onChange={(e) => setNewDashName(e.target.value)}
               placeholder="Dashboard Name (e.g., Cash Watch / Retirement)"
-              className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white"
+              className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-100"
             />
             <select
               value={newDashMode}
               onChange={(e) =>
                 setNewDashMode(e.target.value as WorkspaceViewMode)
               }
-              className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white"
+              className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-100"
             >
               <option value="BUSINESS">Business View Preset</option>
               <option value="PERSONAL">Personal Finance Preset</option>
@@ -993,7 +993,7 @@ export const DashboardBuilderView: React.FC<Props> = ({
               value={newDashDesc}
               onChange={(e) => setNewDashDesc(e.target.value)}
               placeholder="Optional description..."
-              className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white"
+              className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-100"
             />
             <div className="flex justify-end gap-2">
               <button
@@ -1021,7 +1021,7 @@ export const DashboardBuilderView: React.FC<Props> = ({
             onSubmit={handleSaveWidget}
             className="w-full max-w-lg rounded-2xl border border-slate-700 bg-slate-900 p-6 space-y-4"
           >
-            <h3 className="text-sm font-bold text-white flex items-center gap-2">
+            <h3 className="text-sm font-bold text-slate-100 flex items-center gap-2">
               <ShieldCheck className="w-4 h-4 text-emerald-400" />
               {editingWidget ? "Edit Widget" : "Add Dashboard Widget"}
             </h3>
@@ -1035,7 +1035,7 @@ export const DashboardBuilderView: React.FC<Props> = ({
                   required
                   value={wTitle}
                   onChange={(e) => setWTitle(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white"
+                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-100"
                 />
               </div>
               <div>
@@ -1047,7 +1047,7 @@ export const DashboardBuilderView: React.FC<Props> = ({
                   onChange={(e) =>
                     setWSize(e.target.value as "SMALL" | "WIDE" | "FULL")
                   }
-                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white"
+                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-100"
                 >
                   <option value="SMALL">Small (1/3 width)</option>
                   <option value="WIDE">Wide (2/3 width)</option>
@@ -1063,7 +1063,7 @@ export const DashboardBuilderView: React.FC<Props> = ({
               <select
                 value={wType}
                 onChange={(e) => setWType(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white"
+                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-100"
               >
                 {WIDGET_TYPES.map((t) => (
                   <option key={t.id} value={t.id}>
@@ -1082,7 +1082,7 @@ export const DashboardBuilderView: React.FC<Props> = ({
                   <select
                     value={wKpiAccountId}
                     onChange={(e) => setWKpiAccountId(e.target.value)}
-                    className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white"
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100"
                   >
                     {accounts.map((a) => (
                       <option key={a.account.id} value={a.account.id}>
@@ -1099,7 +1099,7 @@ export const DashboardBuilderView: React.FC<Props> = ({
                     type="number"
                     value={wKpiTarget}
                     onChange={(e) => setWKpiTarget(e.target.value)}
-                    className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs font-mono text-white"
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs font-mono text-slate-100"
                   />
                 </div>
               </div>

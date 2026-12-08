@@ -257,7 +257,7 @@ export const PlanningAndToolsView: React.FC<Props> = ({
       {/* Header & Tabs */}
       <div className="rounded-2xl border border-slate-800 bg-slate-900/75 p-5 flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-lg font-bold text-white flex items-center gap-2">
+          <h1 className="text-lg font-bold text-slate-100 flex items-center gap-2">
             <TrendingUp className="w-5 h-5 text-emerald-400" />
             Forecasting, Goals, Vault, Tags &amp; Safety
           </h1>
@@ -500,7 +500,7 @@ export const PlanningAndToolsView: React.FC<Props> = ({
               onSubmit={handleSaveGoal}
               className="p-4 rounded-2xl border border-slate-800 bg-slate-900/70 space-y-3"
             >
-              <h3 className="text-sm font-bold text-white flex items-center gap-2">
+              <h3 className="text-sm font-bold text-slate-100 flex items-center gap-2">
                 <Plus className="w-4 h-4 text-emerald-400" />
                 Add Savings Goal or Debt Payoff Target
               </h3>
@@ -510,14 +510,14 @@ export const PlanningAndToolsView: React.FC<Props> = ({
                   value={goalName}
                   onChange={(e) => setGoalName(e.target.value)}
                   placeholder="Goal Name (e.g., Emergency Fund)"
-                  className="px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-white"
+                  className="px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-slate-100"
                 />
                 <select
                   value={goalType}
                   onChange={(e) =>
                     setGoalType(e.target.value as "SAVINGS" | "DEBT")
                   }
-                  className="px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-white"
+                  className="px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-slate-100"
                 >
                   <option value="SAVINGS">Savings Goal</option>
                   <option value="DEBT">Debt Payoff Target</option>
@@ -526,32 +526,32 @@ export const PlanningAndToolsView: React.FC<Props> = ({
                   value={goalTargetStr}
                   onChange={(e) => setGoalTargetStr(e.target.value)}
                   placeholder="Target Amount ($)"
-                  className="px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-800 font-mono text-white"
+                  className="px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-800 font-mono text-slate-100"
                 />
                 <input
                   value={goalCurrentStr}
                   onChange={(e) => setGoalCurrentStr(e.target.value)}
                   placeholder="Current Balance ($)"
-                  className="px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-800 font-mono text-white"
+                  className="px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-800 font-mono text-slate-100"
                 />
                 <input
                   value={goalMonthlyStr}
                   onChange={(e) => setGoalMonthlyStr(e.target.value)}
                   placeholder="Monthly Contribution ($)"
-                  className="px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-800 font-mono text-white"
+                  className="px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-800 font-mono text-slate-100"
                 />
                 <input
                   value={goalAprPct}
                   onChange={(e) => setGoalAprPct(e.target.value)}
                   placeholder="APR % (for Debt)"
-                  className="px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-800 font-mono text-white"
+                  className="px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-800 font-mono text-slate-100"
                 />
               </div>
               <div className="flex gap-2">
                 <select
                   value={goalLinkedAcct}
                   onChange={(e) => setGoalLinkedAcct(e.target.value)}
-                  className="flex-1 px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-xs text-white"
+                  className="flex-1 px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-100"
                 >
                   <option value="">
                     (Optional) Sync live balance from Ledger account...
@@ -586,7 +586,7 @@ export const PlanningAndToolsView: React.FC<Props> = ({
                     className="p-4 rounded-xl border border-slate-800 bg-slate-900/60 space-y-2"
                   >
                     <div className="flex justify-between items-center text-xs">
-                      <span className="font-bold text-white">
+                      <span className="font-bold text-slate-100">
                         {g.name}{" "}
                         <span className="ml-1 px-1.5 py-0.2 rounded bg-slate-800 text-[10px] text-slate-300">
                           {g.goal_type}
@@ -624,7 +624,7 @@ export const PlanningAndToolsView: React.FC<Props> = ({
 
           <div className="lg:col-span-6 p-5 rounded-2xl border border-slate-800 bg-slate-900/70 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-sm font-bold text-white">
+              <h3 className="text-sm font-bold text-slate-100">
                 Debt Payoff Planner (Snowball vs. Avalanche)
               </h3>
               <div className="flex gap-1 bg-slate-950 p-1 rounded-lg border border-slate-800 text-xs">
@@ -741,7 +741,7 @@ export const PlanningAndToolsView: React.FC<Props> = ({
                     >
                       {al.category}
                     </span>
-                    <span className="font-bold text-white">{al.title}</span>
+                    <span className="font-bold text-slate-100">{al.title}</span>
                   </div>
                   <div className="text-xs text-slate-400">{al.detail}</div>
                 </div>
@@ -768,7 +768,7 @@ export const PlanningAndToolsView: React.FC<Props> = ({
             <select
               value={tagJeId}
               onChange={(e) => setTagJeId(e.target.value)}
-              className="flex-1 min-w-[240px] px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white"
+              className="flex-1 min-w-[240px] px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-100"
             >
               {entries.slice(0, 50).map((je) => (
                 <option key={je.id} value={je.id}>
