@@ -1,8 +1,10 @@
 import React, { useCallback, useEffect, useState } from "react";
 import {
+  ArrowLeftRight,
   BarChart3,
   BookOpen,
   Building2,
+  Columns2,
   Database,
   FolderTree,
   Home,
@@ -13,6 +15,7 @@ import {
   Monitor,
   Moon,
   Package,
+  Plus,
   Scale,
   Search,
   Settings,
@@ -52,6 +55,7 @@ import {
   PlanningSubTab,
 } from "./components/PlanningAndToolsView";
 import { CommandPaletteModal } from "./components/CommandPaletteModal";
+import { QuickCreateMenu } from "./components/QuickCreateMenu";
 import { AppLockOverlay } from "./components/AppLockOverlay";
 import { ChartOfAccountsView } from "./components/ChartOfAccountsView";
 import { ArSubTab, CustomersArView } from "./components/CustomersArView";
@@ -200,6 +204,8 @@ export const App: React.FC = () => {
   const [splashOpen, setSplashOpen] = useState(true);
   const [globalFindOpen, setGlobalFindOpen] = useState(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [quickCreateOpen, setQuickCreateOpen] = useState(false);
+  const [splitNav, setSplitNav] = useState<NavSection | null>(null);
   const [appLocked, setAppLocked] = useState(false);
   const [loading, setLoading] = useState(true);
   const [viewMode, setViewMode] = useState<WorkspaceViewMode>("BUSINESS");
@@ -218,6 +224,14 @@ export const App: React.FC = () => {
           curr === "ITEMS_LIST" ||
           curr === "JOURNAL_ENTRIES"
             ? "HOME"
+            : curr
+        );
+        setSplitNav((curr) =>
+          curr === "CUSTOMERS_AR" ||
+          curr === "VENDORS_AP" ||
+          curr === "ITEMS_LIST" ||
+          curr === "JOURNAL_ENTRIES"
+            ? null
             : curr
         );
       }
@@ -241,6 +255,7 @@ export const App: React.FC = () => {
   const closeNavWindow = (section: NavSection, e: React.MouseEvent) => {
     e.stopPropagation();
     if (section === "HOME") return; // Keep Home anchored
+    setSplitNav((curr) => (curr === section ? null : curr));
     setOpenWindows((prev) => {
       const next = prev.filter((item) => item !== section);
       if (activeNav === section) {
@@ -249,6 +264,38 @@ export const App: React.FC = () => {
       return next.length > 0 ? next : ["HOME"];
     });
   };
+
+  const toggleSplitView = useCallback(() => {
+    setSplitNav((curr) => {
+      if (curr !== null) return null;
+      const candidate: NavSection =
+        activeNav === "ACCOUNT_REGISTER"
+          ? "BANKING"
+          : activeNav === "REPORTS"
+          ? viewMode === "PERSONAL"
+            ? "ACCOUNT_REGISTER"
+            : "JOURNAL_ENTRIES"
+          : "ACCOUNT_REGISTER";
+      setOpenWindows((prev) =>
+        prev.includes(candidate) ? prev : [...prev, candidate]
+      );
+      return candidate;
+    });
+  }, [activeNav, viewMode]);
+
+  const openInSplitPane = useCallback((section: NavSection) => {
+    setOpenWindows((prev) =>
+      prev.includes(section) ? prev : [...prev, section]
+    );
+    setSplitNav(section);
+  }, []);
+
+  const swapSplitPanes = useCallback(() => {
+    if (!splitNav) return;
+    const prevPrimary = activeNav;
+    setActiveNav(splitNav);
+    setSplitNav(prevPrimary);
+  }, [activeNav, splitNav]);
 
   const refreshAll = useCallback(async () => {
     const [status, accs, jes, nextNum] = await Promise.all([
@@ -458,9 +505,32 @@ export const App: React.FC = () => {
           setCommandPaletteOpen((prev) => !prev);
           return;
         }
+        if (key === "i") {
+          e.preventDefault();
+          handleWorkflowNavigate("CUSTOMERS", { arSubTab: "INVOICES" });
+          return;
+        }
+        if (key === "w") {
+          e.preventDefault();
+          handleWorkflowNavigate("VENDORS_AP", { apSubTab: "CHECKS_CC" });
+          return;
+        }
         if (e.shiftKey && key === "l") {
           e.preventDefault();
           void handleLockApp();
+          return;
+        }
+      }
+      if (e.altKey && !e.ctrlKey && !e.metaKey) {
+        const key = e.key.toLowerCase();
+        if (key === "n") {
+          e.preventDefault();
+          setQuickCreateOpen((prev) => !prev);
+          return;
+        }
+        if (key === "s") {
+          e.preventDefault();
+          toggleSplitView();
           return;
         }
       }
@@ -468,13 +538,7 @@ export const App: React.FC = () => {
 
       if (e.ctrlKey || e.metaKey) {
         const key = e.key.toLowerCase();
-        if (key === "i") {
-          e.preventDefault();
-          handleWorkflowNavigate("CUSTOMERS", { arSubTab: "INVOICES" });
-        } else if (key === "w") {
-          e.preventDefault();
-          handleWorkflowNavigate("VENDORS_AP", { apSubTab: "CHECKS_CC" });
-        } else if (key === "a") {
+        if (key === "a") {
           e.preventDefault();
           handleWorkflowNavigate("COA");
         } else if (key === "j") {
@@ -500,7 +564,7 @@ export const App: React.FC = () => {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [handleWorkflowNavigate, openSettingsTab]);
+  }, [handleLockApp, handleWorkflowNavigate, openSettingsTab, toggleSplitView]);
 
   const handleCreateAccount = async (input: NewAccountInput) => {
     await ledgerApi.createAccount(input);
@@ -652,6 +716,9 @@ export const App: React.FC = () => {
         viewMode={viewMode}
         onSetViewMode={(m) => applyViewMode(m)}
         onOpenCommandPalette={() => setCommandPaletteOpen(true)}
+        onOpenQuickCreate={() => setQuickCreateOpen(true)}
+        isSplitView={splitNav !== null}
+        onToggleSplitView={toggleSplitView}
         onLockApp={() => void handleLockApp()}
         onOpenSettingsTab={openSettingsTab}
         onOpenAccountantTool={(tab) => {
@@ -673,6 +740,22 @@ export const App: React.FC = () => {
         {showLeftSideBar && (
           <aside className="w-64 bg-slate-900 border-r border-slate-800 flex flex-col justify-between shrink-0 overflow-hidden">
             <div className="flex-1 flex flex-col min-h-0">
+              {/* Prominent QuickBooks Online + New Quick-Create Button */}
+              <div className="px-2.5 pt-2.5 pb-1">
+                <button
+                  type="button"
+                  onClick={() => setQuickCreateOpen(true)}
+                  className="w-full flex items-center justify-center gap-2 py-2 px-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs shadow-md shadow-emerald-500/15 transition cursor-pointer"
+                  title="Create Invoice, Check, Bill, Journal Entry, or Transfer (Alt+N)"
+                >
+                  <Plus className="w-4 h-4 stroke-[2.75]" />
+                  <span>New</span>
+                  <kbd className="ml-auto px-1.5 py-0.5 rounded bg-slate-950/15 text-[9px] font-mono">
+                    Alt+N
+                  </kbd>
+                </button>
+              </div>
+
               {/* QuickBooks Left Bar Mode Switcher */}
               <div className="p-2 border-b border-slate-800 bg-slate-950/60">
                 <div className="grid grid-cols-3 gap-1 p-0.5 rounded-lg bg-slate-950 border border-slate-800 text-[10px] font-semibold">
@@ -1183,17 +1266,33 @@ export const App: React.FC = () => {
               </span>
               {visibleOpenWindows.map((win) => {
                 const active = activeNav === win;
+                const isInRightPane = splitNav === win;
                 return (
                   <div
                     key={win}
                     onClick={() => setActiveNav(win)}
-                    className={`group inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded text-xs font-medium cursor-pointer transition ${
+                    className={`group inline-flex items-center gap-1 px-2.5 py-0.5 rounded text-xs font-medium cursor-pointer transition ${
                       active
                         ? "bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
+                        : isInRightPane
+                        ? "bg-sky-500/15 text-sky-300 border border-sky-500/30"
                         : "bg-slate-900 text-slate-400 hover:text-slate-200 border border-slate-800"
                     }`}
                   >
                     <span>{getWindowShortLabel(win)}</span>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openInSplitPane(win);
+                      }}
+                      className={`opacity-0 group-hover:opacity-80 hover:!opacity-100 p-0.5 rounded ${
+                        isInRightPane ? "!opacity-100 text-sky-400" : "text-slate-400 hover:text-sky-400"
+                      }`}
+                      title="Open in Right Split Pane"
+                    >
+                      <Columns2 className="w-3 h-3" />
+                    </button>
                     {win !== "HOME" && (
                       <button
                         onClick={(e) => closeNavWindow(win, e)}
@@ -1208,7 +1307,41 @@ export const App: React.FC = () => {
               })}
             </div>
 
-            <div className="flex items-center gap-2 shrink-0 relative">
+            <div className="flex items-center gap-1.5 shrink-0 relative">
+              <button
+                type="button"
+                onClick={toggleSplitView}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded text-[11px] font-semibold border transition cursor-pointer ${
+                  splitNav !== null
+                    ? "bg-sky-500/20 text-sky-300 border-sky-500/40"
+                    : "bg-slate-900 text-slate-300 hover:bg-slate-800 border-slate-700"
+                }`}
+                title="Toggle Side-by-Side Split View (Alt+S)"
+              >
+                <Columns2 className="w-3 h-3" />
+                <span>{splitNav !== null ? "Split On" : "Split View"}</span>
+              </button>
+              {splitNav !== null && (
+                <>
+                  <button
+                    type="button"
+                    onClick={swapSplitPanes}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-700 cursor-pointer"
+                    title="Swap Left & Right Panes"
+                  >
+                    <ArrowLeftRight className="w-3 h-3" />
+                    Swap
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSplitNav(null)}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] bg-slate-900 hover:bg-rose-950/60 text-slate-300 hover:text-rose-300 border border-slate-700 cursor-pointer"
+                    title="Close Split View"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </>
+              )}
               {settingsMenuOpen && (
                 <div className="absolute right-0 top-7 w-64 rounded-xl bg-slate-900 border border-slate-700 shadow-2xl py-1.5 z-50 text-xs">
                   <button
@@ -1276,166 +1409,254 @@ export const App: React.FC = () => {
               </header>
             )}
 
-        {/* Scrollable Workspace Content */}
-        <div
-          className={`flex-1 overflow-y-auto ${
-            activeNav === "HOME" ||
-            activeNav === "QB_IMPORT" ||
-            activeNav === "BANKING" ||
-            activeNav === "COMPANY_OPS"
-              ? ""
-              : "p-6"
-          }`}
-        >
-          {loading ? (
-            <div className="py-20 text-center text-sm text-slate-400">
-              Loading offline SQLite &amp; DuckDB engines...
-            </div>
-          ) : (
-            <>
-              {activeNav === "HOME" &&
-                (viewMode === "PERSONAL" ? (
-                  <PersonalFinanceView
+        {/* Scrollable Workspace Content (Single or Side-by-Side Split View) */}
+        {(() => {
+          const renderWorkspaceSection = (
+            section: NavSection,
+            isSplitPane: boolean
+          ) => {
+            const onCloseCurrentForm = isSplitPane
+              ? () => setSplitNav(null)
+              : () => setActiveNav("HOME");
+            return (
+              <>
+                {section === "HOME" &&
+                  (viewMode === "PERSONAL" ? (
+                    <PersonalFinanceView
+                      company={company}
+                      accounts={accounts}
+                      entries={entries}
+                      onNavigateTab={handleWorkflowNavigate}
+                      onSwitchToBusiness={() => applyViewMode("BUSINESS")}
+                      onRefresh={refreshAll}
+                    />
+                  ) : (
+                    <HomeWorkflowView
+                      company={company}
+                      accounts={accounts}
+                      onNavigateTab={handleWorkflowNavigate}
+                      onOpenAccountantTool={(tab) => {
+                        setAccountantToolsInitialTab(tab);
+                        setAccountantToolsOpen(true);
+                      }}
+                      onOpenFormsModal={(tab) => {
+                        setFormsModalInitialTab(tab);
+                        setFormsModalOpen(true);
+                      }}
+                      onRefresh={refreshAll}
+                    />
+                  ))}
+
+                {section === "CUSTOMERS_AR" && (
+                  <CustomersArView
                     company={company}
+                    accounts={accounts}
+                    initialSubTab={arSubTab}
+                    onRefreshLedger={refreshAll}
+                    onOpenRegister={handleOpenRegister}
+                    onInspectJournalEntry={handleInspectJournalEntry}
+                    onCloseForm={isSplitPane ? () => setSplitNav(null) : undefined}
+                  />
+                )}
+
+                {section === "VENDORS_AP" && (
+                  <VendorsApView
+                    company={company}
+                    accounts={accounts}
+                    initialSubTab={apSubTab}
+                    onRefreshLedger={refreshAll}
+                    onOpenRegister={handleOpenRegister}
+                    onInspectJournalEntry={handleInspectJournalEntry}
+                    onCloseForm={isSplitPane ? () => setSplitNav(null) : undefined}
+                  />
+                )}
+
+                {section === "BANKING" && (
+                  <BankingView
+                    accounts={accounts}
+                    initialSubTab={bankingSubTab}
+                    onDataChanged={refreshAll}
+                    onOpenRegisterAccount={handleOpenRegister}
+                  />
+                )}
+
+                {section === "COMPANY_OPS" && (
+                  <OperationsView
+                    accounts={accounts}
+                    initialSubTab={opsSubTab}
+                    onDataChanged={refreshAll}
+                    onInspectJournalEntry={handleInspectJournalEntry}
+                  />
+                )}
+
+                {section === "ITEMS_LIST" && (
+                  <ItemsCenterView
+                    accounts={accounts}
+                    onDataChanged={refreshAll}
+                  />
+                )}
+
+                {section === "CHART_OF_ACCOUNTS" && (
+                  <ChartOfAccountsView
+                    accounts={accounts}
+                    onCreateAccount={handleCreateAccount}
+                    onUpdateAccount={handleUpdateAccount}
+                    onOpenRegister={handleOpenRegister}
+                  />
+                )}
+
+                {section === "JOURNAL_ENTRIES" && (
+                  <JournalEntriesView
                     accounts={accounts}
                     entries={entries}
-                    onNavigateTab={handleWorkflowNavigate}
-                    onSwitchToBusiness={() => applyViewMode("BUSINESS")}
-                    onRefresh={refreshAll}
+                    nextEntryNumber={nextJeNumber}
+                    selectedEntryId={selectedJournalEntryId}
+                    onCreateEntry={handleCreateJournalEntry}
+                    onPostDraft={handlePostDraft}
+                    onReverseEntry={handleReverseEntry}
+                    onVoidEntry={handleVoidEntry}
+                    onOpenRegister={handleOpenRegister}
+                    onCloseForm={onCloseCurrentForm}
                   />
-                ) : (
-                  <HomeWorkflowView
-                    company={company}
+                )}
+
+                {section === "ACCOUNT_REGISTER" && (
+                  <AccountRegisterView
                     accounts={accounts}
-                    onNavigateTab={handleWorkflowNavigate}
-                    onOpenAccountantTool={(tab) => {
-                      setAccountantToolsInitialTab(tab);
-                      setAccountantToolsOpen(true);
-                    }}
-                    onOpenFormsModal={(tab) => {
-                      setFormsModalInitialTab(tab);
-                      setFormsModalOpen(true);
-                    }}
-                    onRefresh={refreshAll}
+                    selectedAccountId={selectedRegisterAccountId}
+                    onSelectAccount={setSelectedRegisterAccountId}
+                    onInspectJournalEntry={handleInspectJournalEntry}
+                    onDataChanged={refreshAll}
                   />
-                ))}
+                )}
 
-              {activeNav === "CUSTOMERS_AR" && (
-                <CustomersArView
-                  accounts={accounts}
-                  initialSubTab={arSubTab}
-                  onRefreshLedger={refreshAll}
-                  onOpenRegister={handleOpenRegister}
-                  onInspectJournalEntry={handleInspectJournalEntry}
-                />
-              )}
+                {section === "REPORTS" && (
+                  <ReportsView
+                    initialSubTab={reportSubTab}
+                    onOpenRegister={handleOpenRegister}
+                    onInspectJournalEntry={handleInspectJournalEntry}
+                  />
+                )}
 
-              {activeNav === "VENDORS_AP" && (
-                <VendorsApView
-                  accounts={accounts}
-                  initialSubTab={apSubTab}
-                  onRefreshLedger={refreshAll}
-                  onOpenRegister={handleOpenRegister}
-                  onInspectJournalEntry={handleInspectJournalEntry}
-                />
-              )}
+                {section === "DASHBOARDS" && (
+                  <DashboardBuilderView
+                    accounts={accounts}
+                    entries={entries}
+                    viewMode={viewMode}
+                    onNavigateTab={handleWorkflowNavigate}
+                  />
+                )}
 
-              {activeNav === "BANKING" && (
-                <BankingView
-                  accounts={accounts}
-                  initialSubTab={bankingSubTab}
-                  onDataChanged={refreshAll}
-                  onOpenRegisterAccount={handleOpenRegister}
-                />
-              )}
+                {section === "PLANNING" && (
+                  <PlanningAndToolsView
+                    accounts={accounts}
+                    entries={entries}
+                    initialSubTab={planningSubTab}
+                    onNavigateTab={handleWorkflowNavigate}
+                    onLockApp={() => void handleLockApp()}
+                    onRefreshLedger={refreshAll}
+                  />
+                )}
 
-              {activeNav === "COMPANY_OPS" && (
-                <OperationsView
-                  accounts={accounts}
-                  initialSubTab={opsSubTab}
-                  onDataChanged={refreshAll}
-                  onInspectJournalEntry={handleInspectJournalEntry}
-                />
-              )}
+                {section === "QB_IMPORT" && (
+                  <QuickBooksImportView
+                    currentCompanyName={company?.name || "ledger_company"}
+                    onImportCommitted={refreshAll}
+                    onNavigateTab={(t) => handleWorkflowNavigate(t)}
+                  />
+                )}
+              </>
+            );
+          };
 
-              {activeNav === "ITEMS_LIST" && (
-                <ItemsCenterView
-                  accounts={accounts}
-                  onDataChanged={refreshAll}
-                />
-              )}
+          const padForSection = (section: NavSection) =>
+            section === "HOME" ||
+            section === "QB_IMPORT" ||
+            section === "BANKING" ||
+            section === "COMPANY_OPS"
+              ? ""
+              : "p-6";
 
-              {activeNav === "CHART_OF_ACCOUNTS" && (
-                <ChartOfAccountsView
-                  accounts={accounts}
-                  onCreateAccount={handleCreateAccount}
-                  onUpdateAccount={handleUpdateAccount}
-                  onOpenRegister={handleOpenRegister}
-                />
-              )}
+          const splitOptions = (
+            viewMode === "PERSONAL"
+              ? personalAllowedWindows
+              : (Object.keys(NAV_METADATA) as NavSection[])
+          ).filter((s) => s !== "QB_IMPORT");
 
-              {activeNav === "JOURNAL_ENTRIES" && (
-                <JournalEntriesView
-                  accounts={accounts}
-                  entries={entries}
-                  nextEntryNumber={nextJeNumber}
-                  selectedEntryId={selectedJournalEntryId}
-                  onCreateEntry={handleCreateJournalEntry}
-                  onPostDraft={handlePostDraft}
-                  onReverseEntry={handleReverseEntry}
-                  onVoidEntry={handleVoidEntry}
-                  onOpenRegister={handleOpenRegister}
-                />
-              )}
+          if (loading) {
+            return (
+              <div className="flex-1 py-20 text-center text-sm text-slate-400">
+                Loading offline SQLite &amp; DuckDB engines...
+              </div>
+            );
+          }
 
-              {activeNav === "ACCOUNT_REGISTER" && (
-                <AccountRegisterView
-                  accounts={accounts}
-                  selectedAccountId={selectedRegisterAccountId}
-                  onSelectAccount={setSelectedRegisterAccountId}
-                  onInspectJournalEntry={handleInspectJournalEntry}
-                  onDataChanged={refreshAll}
-                />
-              )}
+          if (splitNav !== null) {
+            return (
+              <div className="flex-1 min-h-0 grid grid-cols-1 xl:grid-cols-2 divide-y xl:divide-y-0 xl:divide-x divide-slate-800 overflow-hidden">
+                {/* Primary Left Pane */}
+                <div className="h-full min-w-0 overflow-y-auto">
+                  <div className={padForSection(activeNav)}>
+                    {renderWorkspaceSection(activeNav, false)}
+                  </div>
+                </div>
 
-              {activeNav === "REPORTS" && (
-                <ReportsView
-                  initialSubTab={reportSubTab}
-                  onOpenRegister={handleOpenRegister}
-                  onInspectJournalEntry={handleInspectJournalEntry}
-                />
-              )}
+                {/* Companion Right Split Pane */}
+                <div className="h-full min-w-0 flex flex-col overflow-hidden bg-slate-950/40">
+                  <div className="px-4 py-2 bg-slate-900/90 border-b border-slate-800 flex items-center justify-between gap-2 shrink-0">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Columns2 className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-sky-400 shrink-0">
+                        Split Pane
+                      </span>
+                      <select
+                        value={splitNav}
+                        onChange={(e) =>
+                          setSplitNav(e.target.value as NavSection)
+                        }
+                        className="px-2 py-1 rounded bg-slate-950 border border-slate-700 text-xs font-semibold text-slate-100 focus:outline-none focus:border-sky-500"
+                      >
+                        {splitOptions.map((opt) => (
+                          <option key={opt} value={opt}>
+                            {getWindowShortLabel(opt)}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={swapSplitPanes}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[11px] font-medium text-slate-200 cursor-pointer"
+                        title="Swap Panes"
+                      >
+                        <ArrowLeftRight className="w-3 h-3" />
+                        Swap
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSplitNav(null)}
+                        className="p-1 rounded bg-slate-800 hover:bg-rose-950/70 text-slate-300 hover:text-rose-300 cursor-pointer"
+                        title="Close Split View"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                  <div className={`flex-1 overflow-y-auto ${padForSection(splitNav)}`}>
+                    {renderWorkspaceSection(splitNav, true)}
+                  </div>
+                </div>
+              </div>
+            );
+          }
 
-              {activeNav === "DASHBOARDS" && (
-                <DashboardBuilderView
-                  accounts={accounts}
-                  entries={entries}
-                  viewMode={viewMode}
-                  onNavigateTab={handleWorkflowNavigate}
-                />
-              )}
-
-              {activeNav === "PLANNING" && (
-                <PlanningAndToolsView
-                  accounts={accounts}
-                  entries={entries}
-                  initialSubTab={planningSubTab}
-                  onNavigateTab={handleWorkflowNavigate}
-                  onLockApp={() => void handleLockApp()}
-                  onRefreshLedger={refreshAll}
-                />
-              )}
-
-              {activeNav === "QB_IMPORT" && (
-                <QuickBooksImportView
-                  currentCompanyName={company?.name || "ledger_company"}
-                  onImportCommitted={refreshAll}
-                  onNavigateTab={(t) => handleWorkflowNavigate(t)}
-                />
-              )}
-            </>
-          )}
-        </div>
+          return (
+            <div className={`flex-1 overflow-y-auto ${padForSection(activeNav)}`}>
+              {renderWorkspaceSection(activeNav, false)}
+            </div>
+          );
+        })()}
         </main>
       </div>
 
@@ -1485,6 +1706,21 @@ export const App: React.FC = () => {
         onCreateBackup={handleCreateQuickBackup}
         onLockApp={handleLockApp}
         onRefresh={refreshAll}
+      />
+
+      <QuickCreateMenu
+        isOpen={quickCreateOpen}
+        onClose={() => setQuickCreateOpen(false)}
+        viewMode={viewMode}
+        onNavigate={handleWorkflowNavigate}
+        onOpenAccountantTool={(tab) => {
+          setAccountantToolsInitialTab(tab);
+          setAccountantToolsOpen(true);
+        }}
+        onOpenFormsModal={(tab) => {
+          setFormsModalInitialTab(tab);
+          setFormsModalOpen(true);
+        }}
       />
 
       <AppLockOverlay

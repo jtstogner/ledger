@@ -107,3 +107,88 @@ export function evalQuickBooksMath(raw: string): string | null {
   }
 }
 
+const ONES = [
+  "",
+  "One",
+  "Two",
+  "Three",
+  "Four",
+  "Five",
+  "Six",
+  "Seven",
+  "Eight",
+  "Nine",
+  "Ten",
+  "Eleven",
+  "Twelve",
+  "Thirteen",
+  "Fourteen",
+  "Fifteen",
+  "Sixteen",
+  "Seventeen",
+  "Eighteen",
+  "Nineteen",
+];
+const TENS = [
+  "",
+  "",
+  "Twenty",
+  "Thirty",
+  "Forty",
+  "Fifty",
+  "Sixty",
+  "Seventy",
+  "Eighty",
+  "Ninety",
+];
+const SCALES = ["", "Thousand", "Million", "Billion", "Trillion"];
+
+function underThousandToWords(n: number): string {
+  const parts: string[] = [];
+  const hundreds = Math.floor(n / 100);
+  const rem = n % 100;
+  if (hundreds > 0) {
+    parts.push(`${ONES[hundreds]} Hundred`);
+  }
+  if (rem >= 20) {
+    const ten = Math.floor(rem / 10);
+    const one = rem % 10;
+    parts.push(one > 0 ? `${TENS[ten]}-${ONES[one]}` : TENS[ten]);
+  } else if (rem > 0) {
+    parts.push(ONES[rem]);
+  }
+  return parts.join(" ");
+}
+
+/**
+ * Formats an integer cent amount into classic check legal line wording,
+ * e.g. 123456 -> "One Thousand Two Hundred Thirty-Four and 56/100***".
+ */
+export function amountCentsToCheckWords(cents: number): string {
+  const safeCents = Math.max(0, Math.round(Number.isFinite(cents) ? cents : 0));
+  const wholeDollars = Math.floor(safeCents / 100);
+  const remCents = safeCents % 100;
+  const centsStr = String(remCents).padStart(2, "0");
+
+  if (wholeDollars === 0) {
+    return `Zero and ${centsStr}/100***`;
+  }
+
+  const groups: string[] = [];
+  let remaining = wholeDollars;
+  let scaleIdx = 0;
+  while (remaining > 0) {
+    const chunk = remaining % 1000;
+    if (chunk > 0) {
+      const words = underThousandToWords(chunk);
+      const scale = SCALES[scaleIdx] ?? "";
+      groups.unshift(scale ? `${words} ${scale}` : words);
+    }
+    remaining = Math.floor(remaining / 1000);
+    scaleIdx++;
+  }
+
+  return `${groups.join(" ")} and ${centsStr}/100***`;
+}
+
+

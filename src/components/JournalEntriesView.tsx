@@ -41,6 +41,7 @@ interface Props {
   onReverseEntry: (entryId: string, reversalDate: string) => Promise<void>;
   onVoidEntry: (entryId: string, reason: string) => Promise<void>;
   onOpenRegister: (accountId: string) => void;
+  onCloseForm?: () => void;
 }
 
 export const JournalEntriesView: React.FC<Props> = ({
@@ -53,6 +54,7 @@ export const JournalEntriesView: React.FC<Props> = ({
   onReverseEntry,
   onVoidEntry,
   onOpenRegister,
+  onCloseForm,
 }) => {
   const activeAccounts = useMemo(
     () => accounts.filter((a) => a.account.is_active),
@@ -158,7 +160,10 @@ export const JournalEntriesView: React.FC<Props> = ({
     }
   };
 
-  const handleSave = async (postImmediately: boolean) => {
+  const handleSave = async (
+    postImmediately: boolean,
+    afterSave: "NEW" | "CLOSE" = "NEW"
+  ) => {
     setErrorMsg(null);
     setSuccessMsg(null);
 
@@ -212,6 +217,9 @@ export const JournalEntriesView: React.FC<Props> = ({
           ? `Posted Journal Entry ${entryNumber} successfully.`
           : `Saved Draft Journal Entry ${entryNumber}.`
       );
+      if (afterSave === "CLOSE") {
+        onCloseForm?.();
+      }
     } catch (err: any) {
       setErrorMsg(
         typeof err === "string"
@@ -265,7 +273,20 @@ export const JournalEntriesView: React.FC<Props> = ({
   return (
     <div className="space-y-6">
       {/* Make General Journal Entries Card */}
-      <div className="bg-slate-900/90 border border-slate-800 rounded-xl overflow-hidden shadow-lg">
+      <div
+        onKeyDown={(e) => {
+          if (
+            (e.ctrlKey || e.metaKey) &&
+            e.key === "Enter" &&
+            totals.isBalanced &&
+            !submitting
+          ) {
+            e.preventDefault();
+            void handleSave(true, e.shiftKey ? "CLOSE" : "NEW");
+          }
+        }}
+        className="bg-slate-900/90 border border-slate-800 rounded-xl overflow-hidden shadow-lg"
+      >
         <div className="px-5 py-4 bg-slate-950/70 border-b border-slate-800 flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-2.5">
             <div className="p-2 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-400">
@@ -429,6 +450,17 @@ export const JournalEntriesView: React.FC<Props> = ({
                             debitStr: e.target.value ? "" : line.debitStr,
                           })
                         }
+                        onKeyDown={(e) => {
+                          if (
+                            idx === lines.length - 1 &&
+                            e.key === "Tab" &&
+                            !e.shiftKey &&
+                            (parseDollarsToCents(line.debitStr) > 0 ||
+                              parseDollarsToCents(line.creditStr) > 0)
+                          ) {
+                            addLine();
+                          }
+                        }}
                         placeholder="0.00"
                         className="w-full px-2.5 py-1.5 bg-slate-950 border border-slate-800 rounded-lg text-right font-mono text-xs text-sky-300 placeholder-slate-600 focus:outline-none focus:border-emerald-500 tabular-nums"
                       />
@@ -489,11 +521,11 @@ export const JournalEntriesView: React.FC<Props> = ({
             </table>
           </div>
 
-          <div className="flex items-center justify-end gap-3 pt-1">
+          <div className="flex flex-wrap items-center justify-end gap-2.5 pt-1">
             <button
               type="button"
               disabled={submitting || !totals.isBalanced}
-              onClick={() => handleSave(false)}
+              onClick={() => void handleSave(false, "NEW")}
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-40"
             >
               <FileText className="w-4 h-4" />
@@ -502,11 +534,21 @@ export const JournalEntriesView: React.FC<Props> = ({
             <button
               type="button"
               disabled={submitting || !totals.isBalanced}
-              onClick={() => handleSave(true)}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-40"
+              onClick={() => void handleSave(true, "CLOSE")}
+              title="Ctrl+Shift+Enter"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-40"
+            >
+              Save &amp; Close
+            </button>
+            <button
+              type="button"
+              disabled={submitting || !totals.isBalanced}
+              onClick={() => void handleSave(true, "NEW")}
+              title="Ctrl+Enter"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold transition-colors cursor-pointer disabled:opacity-40"
             >
               <Send className="w-4 h-4" />
-              {submitting ? "Posting..." : "Save & Post Journal Entry"}
+              {submitting ? "Posting..." : "Save & New"}
             </button>
           </div>
         </div>

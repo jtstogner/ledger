@@ -20,6 +20,7 @@ import {
   Moon,
   Package,
   PieChart,
+  Plus,
   Receipt,
   Scale,
   ScrollText,
@@ -88,6 +89,9 @@ export interface QuickBooksMenuActionProps {
   viewMode: WorkspaceViewMode;
   onSetViewMode: (mode: WorkspaceViewMode) => void;
   onOpenCommandPalette?: () => void;
+  onOpenQuickCreate?: () => void;
+  isSplitView?: boolean;
+  onToggleSplitView?: () => void;
   onLockApp?: () => void;
   onOpenSettingsTab: (tab: SettingsTab) => void;
   onOpenAccountantTool?: (tab: AccountantToolTab) => void;
@@ -125,6 +129,9 @@ export const QuickBooksMenuBar: React.FC<QuickBooksMenuActionProps> = ({
   viewMode,
   onSetViewMode,
   onOpenCommandPalette,
+  onOpenQuickCreate,
+  isSplitView = false,
+  onToggleSplitView,
   onLockApp,
   onOpenSettingsTab,
   onOpenAccountantTool,
@@ -638,6 +645,12 @@ export const QuickBooksMenuBar: React.FC<QuickBooksMenuActionProps> = ({
       label: "Window",
       items: [
         {
+          label: "Side-by-Side Split View",
+          shortcut: "Alt+S",
+          checked: isSplitView,
+          onClick: () => onToggleSplitView?.(),
+        },
+        {
           label: "Close All Open Windows (Keep Home)",
           onClick: onCloseAllWindows,
         },
@@ -967,8 +980,18 @@ export const QuickBooksMenuBar: React.FC<QuickBooksMenuActionProps> = ({
           })}
         </div>
 
-        {/* Right Side: Cmd Palette, Business/Personal Switcher, Switch Company, Lock, Settings & Theme */}
+        {/* Right Side: + New, Cmd Palette, Business/Personal Switcher, Switch Company, Lock, Settings & Theme */}
         <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => onOpenQuickCreate?.()}
+            className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-500 hover:bg-emerald-400 text-[10px] font-bold text-slate-950 cursor-pointer shadow-xs"
+            title="Quick Create Transaction (+ New · Alt+N)"
+          >
+            <Plus className="w-3 h-3" />
+            <span>New</span>
+          </button>
+
           <button
             type="button"
             onClick={() => onOpenCommandPalette?.()}
@@ -1147,6 +1170,14 @@ export const QuickBooksMenuBar: React.FC<QuickBooksMenuActionProps> = ({
                 [
                   "Ctrl + O",
                   "Open / Import QuickBooks File (.QBB / .QBW / .IIF / .QBO)",
+                ],
+                ["Alt + N", "+ New Quick-Create Transaction Menu"],
+                ["Alt + S", "Toggle Side-by-Side Split View"],
+                ["Ctrl + K", "Command Palette & Quick Log"],
+                ["Ctrl + Enter", "Save & New inside Invoice / Bill / Check / JE"],
+                [
+                  "Ctrl + Shift + Enter",
+                  "Save & Close inside Invoice / Bill / Check / JE",
                 ],
               ].map(([key, desc]) => (
                 <div

@@ -29,6 +29,7 @@ import {
   AccountWithBalance,
   AccountingClass,
   CatalogItem,
+  CompanyMetadata,
   Customer,
   DirectDisbursement,
   NewDirectDisbursementLineInput,
@@ -43,6 +44,7 @@ import {
   parseDollarsToCents,
   todayIsoDate,
 } from "../types/ledger";
+import { amountCentsToCheckWords } from "../lib/qbShortcuts";
 import { ledgerApi } from "../lib/api";
 import { AccountSelect, ThemedSelect } from "./ThemedSelect";
 import {
@@ -63,18 +65,22 @@ export type ApSubTab =
 
 interface Props {
   initialSubTab?: ApSubTab;
+  company?: CompanyMetadata | null;
   accounts: AccountWithBalance[];
   onRefreshLedger: () => Promise<void>;
   onInspectJournalEntry: (entryId: string) => void;
   onOpenRegister: (accountId: string) => void;
+  onCloseForm?: () => void;
 }
 
 export const VendorsApView: React.FC<Props> = ({
   initialSubTab = "CENTER",
+  company = null,
   accounts,
   onRefreshLedger,
   onInspectJournalEntry,
   onOpenRegister,
+  onCloseForm,
 }) => {
   const [subTab, setSubTab] = useState<ApSubTab>(initialSubTab);
   const [vendors, setVendors] = useState<Vendor[]>([]);
@@ -684,8 +690,29 @@ export const VendorsApView: React.FC<Props> = ({
     }
   };
 
-  const handleCreateBill = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const resetBillForm = () => {
+    setBillHistoryCursor(-1);
+    setBillDate(todayIsoDate());
+    setBillDueDate(todayIsoDate());
+    setBillRefNumber("");
+    setBillMemo("");
+    const selectedV = vendors.find((v) => v.id === billVendorId);
+    setBillLines([
+      {
+        expenseAccountId:
+          selectedV?.default_expense_account_id ||
+          expenseAndAssetAccounts[0]?.account.id ||
+          "",
+        description: "",
+        amountStr: "",
+        customerId: "",
+        isBillable: false,
+        className: "",
+      },
+    ]);
+  };
+
+  const submitBill = async (afterSave: "NEW" | "CLOSE") => {
     try {
       setError(null);
       const validLines: NewVendorBillLineInput[] = billLines
@@ -721,27 +748,24 @@ export const VendorsApView: React.FC<Props> = ({
       setBanner(
         `Posted Vendor Bill ${created.bill_number} (${created.vendor_name}) for ${formatCents(created.total_cents)}.`
       );
-      setBillRefNumber("");
-      setBillMemo("");
-      const selectedV = vendors.find((v) => v.id === billVendorId);
-      setBillLines([
-        {
-          expenseAccountId:
-            selectedV?.default_expense_account_id ||
-            expenseAndAssetAccounts[0]?.account.id ||
-            "",
-          description: "",
-          amountStr: "",
-          customerId: "",
-          isBillable: false,
-          className: "",
-        },
-      ]);
+      resetBillForm();
       await loadApData();
       await onRefreshLedger();
+      if (afterSave === "CLOSE") {
+        if (onCloseForm) {
+          onCloseForm();
+        } else {
+          setSubTab("CENTER");
+        }
+      }
     } catch (err) {
       setError(String(err));
     }
+  };
+
+  const handleCreateBill = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await submitBill("NEW");
   };
 
   const toggleSelectBillForPayment = (bill: VendorBill) => {
@@ -793,8 +817,23 @@ export const VendorsApView: React.FC<Props> = ({
     }
   };
 
-  const handleCreateDisbursement = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const resetDisbursementForm = () => {
+    setDisbMemo("");
+    setDisbPayeeName("");
+    setDisbVendorId("");
+    setDisbLines([
+      {
+        expenseAccountId: expenseAndAssetAccounts[0]?.account.id || "",
+        description: "",
+        amountStr: "",
+        customerId: "",
+        isBillable: false,
+        className: "",
+      },
+    ]);
+  };
+
+  const submitDisbursement = async (afterSave: "NEW" | "CLOSE") => {
     try {
       setError(null);
       const validLines: NewDirectDisbursementLineInput[] = disbLines
@@ -843,22 +882,24 @@ export const VendorsApView: React.FC<Props> = ({
       setBanner(
         `Posted ${created.disbursement_type === "CREDIT_CARD" ? "Credit Card Charge" : "Check"} ${created.doc_number} to ${created.payee_name} for ${formatCents(created.total_cents)}${disbType === "CHECK" && disbToBePrinted ? " (queued to print)" : ""}.`
       );
-      setDisbMemo("");
-      setDisbLines([
-        {
-          expenseAccountId: expenseAndAssetAccounts[0]?.account.id || "",
-          description: "",
-          amountStr: "",
-          customerId: "",
-          isBillable: false,
-          className: "",
-        },
-      ]);
+      resetDisbursementForm();
       await loadApData();
       await onRefreshLedger();
+      if (afterSave === "CLOSE") {
+        if (onCloseForm) {
+          onCloseForm();
+        } else {
+          setSubTab("CENTER");
+        }
+      }
     } catch (err) {
       setError(String(err));
     }
+  };
+
+  const handleCreateDisbursement = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await submitDisbursement("NEW");
   };
 
   const poTotalCents = useMemo(
@@ -2550,6 +2591,12 @@ export const VendorsApView: React.FC<Props> = ({
         <div className="space-y-6">
           <form
             onSubmit={handleCreateBill}
+            onKeyDown={(e) => {
+              if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+                e.preventDefault();
+                void submitBill(e.shiftKey ? "CLOSE" : "NEW");
+              }
+            }}
             className="bg-slate-900/70 border border-slate-800 rounded-xl p-5 space-y-5"
           >
             {/* QuickBooks Classic Paper-Form Top Ribbon */}
@@ -2846,6 +2893,27 @@ export const VendorsApView: React.FC<Props> = ({
                               )
                             )
                           }
+                          onKeyDown={(e) => {
+                            if (
+                              idx === billLines.length - 1 &&
+                              e.key === "Tab" &&
+                              !e.shiftKey &&
+                              parseDollarsToCents(line.amountStr) > 0
+                            ) {
+                              setBillLines((prev) => [
+                                ...prev,
+                                {
+                                  expenseAccountId:
+                                    expenseAndAssetAccounts[0]?.account.id || "",
+                                  description: "",
+                                  amountStr: "",
+                                  customerId: "",
+                                  isBillable: false,
+                                  className: "",
+                                },
+                              ]);
+                            }
+                          }}
                           placeholder="0.00"
                           className="w-full px-2.5 py-1.5 rounded bg-slate-950 border border-slate-800 text-xs font-mono text-right text-slate-100"
                         />
@@ -2913,35 +2981,55 @@ export const VendorsApView: React.FC<Props> = ({
                   ))}
                 </tbody>
               </table>
-              <div className="p-3 bg-slate-950/50 border-t border-slate-800 flex items-center justify-between">
-                <button
-                  type="button"
-                  onClick={() =>
-                    setBillLines((prev) => [
-                      ...prev,
-                      {
-                        expenseAccountId:
-                          expenseAndAssetAccounts[0]?.account.id || "",
-                        description: "",
-                        amountStr: "",
-                        customerId: "",
-                        isBillable: false,
-                        className: "",
-                      },
-                    ])
-                  }
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200"
-                >
-                  <Plus className="w-3.5 h-3.5 text-emerald-400" />
-                  Add Expense Line
-                </button>
+              <div className="p-3 bg-slate-950/50 border-t border-slate-800 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setBillLines((prev) => [
+                        ...prev,
+                        {
+                          expenseAccountId:
+                            expenseAndAssetAccounts[0]?.account.id || "",
+                          description: "",
+                          amountStr: "",
+                          customerId: "",
+                          isBillable: false,
+                          className: "",
+                        },
+                      ])
+                    }
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5 text-emerald-400" />
+                    Add Expense Line
+                  </button>
+                  <button
+                    type="button"
+                    onClick={resetBillForm}
+                    className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-300 cursor-pointer"
+                  >
+                    Clear
+                  </button>
+                </div>
 
-                <button
-                  type="submit"
-                  className="px-5 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs shadow-lg shadow-emerald-500/10"
-                >
-                  Save & Post Bill ({formatCents(billTotalCents)})
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void submitBill("CLOSE")}
+                    className="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 font-semibold text-xs cursor-pointer"
+                    title="Ctrl+Shift+Enter"
+                  >
+                    Save &amp; Close
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-5 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs shadow-lg shadow-emerald-500/10 cursor-pointer"
+                    title="Ctrl+Enter"
+                  >
+                    Save &amp; New ({formatCents(billTotalCents)})
+                  </button>
+                </div>
               </div>
             </div>
           </form>
@@ -3837,15 +3925,26 @@ export const VendorsApView: React.FC<Props> = ({
         </div>
       )}
 
-      {/* SUB-TAB 4: WRITE CHECKS & ENTER CREDIT CARD CHARGES */}
-      {subTab === "CHECKS_CC" && (
+      {/* SUB-TAB 4: WRITE CHECKS (PAPER CHECK FACE) & ENTER CREDIT CARD CHARGES */}
+      {subTab === "CHECKS_CC" && (() => {
+        const selectedDisbAcct = accounts.find(
+          (a) => a.account.id === disbPaymentAccountId
+        );
+        return (
         <div className="space-y-6">
           <form
             onSubmit={handleCreateDisbursement}
+            onKeyDown={(e) => {
+              if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+                e.preventDefault();
+                void submitDisbursement(e.shiftKey ? "CLOSE" : "NEW");
+              }
+            }}
             className="bg-slate-900/70 border border-slate-800 rounded-xl p-5 space-y-5"
           >
+            {/* Mode Toggle & Payment Account Bar */}
             <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-4">
-              <div className="flex items-center gap-3">
+              <div className="flex items-center gap-2.5">
                 <button
                   type="button"
                   onClick={() => {
@@ -3854,7 +3953,7 @@ export const VendorsApView: React.FC<Props> = ({
                       setDisbPaymentAccountId(bankAccounts[0].account.id);
                     }
                   }}
-                  className={`flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-bold transition-all ${
+                  className={`flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
                     disbType === "CHECK"
                       ? "bg-emerald-500 text-slate-950"
                       : "bg-slate-800 text-slate-300 hover:bg-slate-700"
@@ -3871,7 +3970,7 @@ export const VendorsApView: React.FC<Props> = ({
                       setDisbPaymentAccountId(creditCardAccounts[0].account.id);
                     }
                   }}
-                  className={`flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-bold transition-all ${
+                  className={`flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
                     disbType === "CREDIT_CARD"
                       ? "bg-emerald-500 text-slate-950"
                       : "bg-slate-800 text-slate-300 hover:bg-slate-700"
@@ -3882,134 +3981,297 @@ export const VendorsApView: React.FC<Props> = ({
                 </button>
               </div>
 
-              <div className="text-right">
-                <div className="text-[10px] uppercase tracking-wider text-slate-400">
-                  {disbType === "CREDIT_CARD"
-                    ? "Credit Card Charge Amount"
-                    : "Check Amount"}
+              <div className="flex flex-wrap items-center gap-4">
+                <div className="w-64">
+                  <AccountSelect
+                    accounts={
+                      disbType === "CREDIT_CARD"
+                        ? creditCardAccounts
+                        : bankAccounts
+                    }
+                    value={disbPaymentAccountId}
+                    onChange={setDisbPaymentAccountId}
+                    placeholder={
+                      disbType === "CREDIT_CARD"
+                        ? "Credit Card Account *"
+                        : "Bank Account *"
+                    }
+                  />
                 </div>
-                <div className="text-xl font-mono font-bold text-emerald-400">
-                  {formatCents(disbTotalCents)}
-                </div>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-5 gap-4">
-              <div className="md:col-span-2">
-                <label className="block text-[11px] font-medium text-slate-300 mb-1">
-                  {disbType === "CREDIT_CARD"
-                    ? "Credit Card Account *"
-                    : "Bank Account *"}
-                </label>
-                <AccountSelect
-                  accounts={
-                    disbType === "CREDIT_CARD"
-                      ? creditCardAccounts
-                      : bankAccounts
-                  }
-                  value={disbPaymentAccountId}
-                  onChange={setDisbPaymentAccountId}
-                />
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-medium text-slate-300 mb-1">
-                  {disbType === "CREDIT_CARD" ? "Ref / Receipt #" : "Check No."}
-                </label>
-                <input
-                  type="text"
-                  value={disbRefNumber}
-                  onChange={(e) => setDisbRefNumber(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs font-mono text-emerald-400"
-                />
-                {disbType === "CHECK" && (
-                  <label className="mt-1.5 inline-flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={disbToBePrinted}
-                      onChange={(e) => setDisbToBePrinted(e.target.checked)}
-                      className="rounded border-slate-700 bg-slate-950 text-emerald-500"
-                    />
-                    To Be Printed (Queue)
-                  </label>
+                {selectedDisbAcct && (
+                  <div className="text-right">
+                    <div className="text-[10px] uppercase tracking-wider text-slate-400">
+                      Ending Balance
+                    </div>
+                    <div className="text-sm font-mono font-bold text-sky-400 tabular-nums">
+                      {formatCents(selectedDisbAcct.balance_cents)}
+                    </div>
+                  </div>
                 )}
               </div>
-
-              <div>
-                <label className="block text-[11px] font-medium text-slate-300 mb-1">
-                  Date *
-                </label>
-                <input
-                  type="date"
-                  value={disbDate}
-                  onChange={(e) => setDisbDate(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs font-mono text-slate-200"
-                />
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-medium text-slate-300 mb-1">
-                  Select Vendor (Optional)
-                </label>
-                <ThemedSelect
-                  value={disbVendorId}
-                  onChange={(val) => {
-                    setDisbVendorId(val);
-                    const v = vendors.find((x) => x.id === val);
-                    if (v) {
-                      setDisbPayeeName(v.name);
-                      if (v.default_expense_account_id) {
-                        setDisbLines((prev) =>
-                          prev.map((l, i) =>
-                            i === 0
-                              ? {
-                                  ...l,
-                                  expenseAccountId:
-                                    v.default_expense_account_id!,
-                                }
-                              : l
-                          )
-                        );
-                      }
-                    }
-                  }}
-                  options={[
-                    { value: "", label: "— Custom Payee —" },
-                    ...vendorOptions,
-                  ]}
-                />
-              </div>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-[11px] font-medium text-slate-300 mb-1">
-                  {disbType === "CREDIT_CARD"
-                    ? "Purchased From *"
-                    : "Pay to the Order of *"}
-                </label>
-                <input
-                  type="text"
-                  value={disbPayeeName}
-                  onChange={(e) => setDisbPayeeName(e.target.value)}
-                  placeholder="Payee or merchant name..."
-                  className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-100"
-                />
-              </div>
+            {disbType === "CHECK" ? (
+              /* AUTHENTIC PAPER CHECK METAPHOR */
+              <div className="qb-check-face rounded-xl p-5 space-y-4">
+                {/* Check Top Row: Drawer Company & Bank | Check No. & Date */}
+                <div className="flex flex-wrap items-start justify-between gap-4">
+                  <div>
+                    <div className="text-sm font-extrabold tracking-wide uppercase">
+                      {company?.name || "Ledger Desktop Company"}
+                    </div>
+                    <div className="text-[11px] opacity-75">
+                      {selectedDisbAcct
+                        ? `${selectedDisbAcct.account.code} · ${selectedDisbAcct.account.name}`
+                        : "Operating Checking Account"}
+                    </div>
+                  </div>
 
-              <div>
-                <label className="block text-[11px] font-medium text-slate-300 mb-1">
-                  Memo
-                </label>
-                <input
-                  type="text"
-                  value={disbMemo}
-                  onChange={(e) => setDisbMemo(e.target.value)}
-                  placeholder="Memo printed on check stub / statement..."
-                  className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-200"
-                />
+                  <div className="flex flex-wrap items-end gap-4">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="text-[11px] font-bold tracking-wider uppercase opacity-75">
+                          NO.
+                        </span>
+                        <input
+                          type="text"
+                          value={disbRefNumber}
+                          onChange={(e) => setDisbRefNumber(e.target.value)}
+                          className="qb-check-underline w-28 font-mono text-sm font-bold text-right py-0.5"
+                        />
+                      </div>
+                      <label className="mt-1.5 inline-flex items-center gap-1.5 text-[11px] opacity-85 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={disbToBePrinted}
+                          onChange={(e) => setDisbToBePrinted(e.target.checked)}
+                          className="rounded border-slate-500 text-emerald-500"
+                        />
+                        To Be Printed (Queue)
+                      </label>
+                    </div>
+
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="text-[11px] font-bold tracking-wider uppercase opacity-75">
+                          DATE
+                        </span>
+                        <input
+                          type="date"
+                          value={disbDate}
+                          onChange={(e) => setDisbDate(e.target.value)}
+                          className="qb-check-underline font-mono text-xs py-0.5"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Middle Row: PAY TO THE ORDER OF + Vendor Picker + Boxed $ Amount */}
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-end pt-1">
+                  <div className="lg:col-span-9 flex flex-wrap items-end gap-3">
+                    <span className="text-[10px] font-bold uppercase tracking-wider leading-tight w-24 shrink-0 opacity-80">
+                      Pay to the
+                      <br />
+                      Order of
+                    </span>
+                    <div className="w-52 shrink-0">
+                      <ThemedSelect
+                        value={disbVendorId}
+                        onChange={(val) => {
+                          setDisbVendorId(val);
+                          const v = vendors.find((x) => x.id === val);
+                          if (v) {
+                            setDisbPayeeName(v.name);
+                            if (v.default_expense_account_id) {
+                              setDisbLines((prev) =>
+                                prev.map((l, i) =>
+                                  i === 0
+                                    ? {
+                                        ...l,
+                                        expenseAccountId:
+                                          v.default_expense_account_id!,
+                                      }
+                                    : l
+                                )
+                              );
+                            }
+                          }
+                        }}
+                        options={[
+                          { value: "", label: "— Select Vendor —" },
+                          ...vendorOptions,
+                        ]}
+                      />
+                    </div>
+                    <input
+                      type="text"
+                      value={disbPayeeName}
+                      onChange={(e) => setDisbPayeeName(e.target.value)}
+                      placeholder="Payee name printed on check..."
+                      className="qb-check-underline flex-1 min-w-[200px] text-sm font-semibold py-1"
+                    />
+                  </div>
+
+                  <div className="lg:col-span-3 flex items-center justify-end gap-2">
+                    <span className="text-base font-bold opacity-80">$</span>
+                    <div className="flex-1 min-w-[140px] px-3 py-1.5 rounded bg-white/80 dark:bg-slate-950/80 border border-slate-500/50 text-right font-mono text-base font-extrabold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                      {(disbTotalCents / 100).toFixed(2)}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Written Legal Amount Line */}
+                <div className="flex items-end gap-3 pt-1">
+                  <div className="flex-1 qb-check-underline py-1 text-xs font-semibold italic tracking-wide min-h-[26px]">
+                    {amountCentsToCheckWords(disbTotalCents)}
+                  </div>
+                  <span className="text-[10px] font-bold uppercase tracking-widest opacity-75 shrink-0">
+                    DOLLARS
+                  </span>
+                </div>
+
+                {/* Bottom Row: MEMO Underline + Signature Line aligned just above MICR */}
+                <div className="grid grid-cols-1 md:grid-cols-12 gap-6 items-start pt-5">
+                  <div className="md:col-span-7 flex items-end gap-2">
+                    <span className="text-[10px] font-bold uppercase tracking-wider opacity-75 pb-1 shrink-0">
+                      MEMO
+                    </span>
+                    <input
+                      type="text"
+                      value={disbMemo}
+                      onChange={(e) => setDisbMemo(e.target.value)}
+                      placeholder="Memo printed on check stub..."
+                      className="qb-check-underline flex-1 text-xs h-7 py-1"
+                    />
+                  </div>
+                  <div className="md:col-span-5 text-center">
+                    <div className="border-b border-slate-500/60 h-7 flex items-end justify-center pb-1 text-xs italic opacity-75">
+                      {company?.name || "Authorized Signature"}
+                    </div>
+                    <div className="text-[9px] uppercase tracking-widest opacity-60 mt-1">
+                      Authorized Signature
+                    </div>
+                  </div>
+                </div>
+
+                {/* Decorative MICR Line */}
+                <div className="mt-1 pt-1.5 border-t border-emerald-500/20 flex items-center justify-between text-[11px] font-mono tracking-[0.22em] opacity-55 select-none">
+                  <span>
+                    ⑆{String(disbRefNumber || "1001").replace(/[^0-9]/g, "").padStart(6, "0")}⑆{" "}
+                    ⑈021000021⑈ 0000104829⑆
+                  </span>
+                  <span className="tracking-normal font-sans text-[10px]">
+                    Press Tab in last Amount to add split line
+                  </span>
+                </div>
               </div>
-            </div>
+            ) : (
+              /* CREDIT CARD CHARGE SLIP */
+              <div className="qb-invoice-box rounded-xl p-4 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-4">
+                  <div>
+                    <div className="text-xs font-bold uppercase tracking-wider text-purple-400">
+                      Credit Card Charge / Receipt
+                    </div>
+                    <div className="text-[11px] text-slate-400">
+                      Debits Expense/Asset splits and credits{" "}
+                      {selectedDisbAcct?.account.name || "Credit Card Liability"}
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    <div className="text-[10px] uppercase tracking-wider text-slate-400">
+                      Charge Total
+                    </div>
+                    <div className="text-xl font-mono font-bold text-emerald-400 tabular-nums">
+                      {formatCents(disbTotalCents)}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-300 mb-1">
+                      Select Vendor (Optional)
+                    </label>
+                    <ThemedSelect
+                      value={disbVendorId}
+                      onChange={(val) => {
+                        setDisbVendorId(val);
+                        const v = vendors.find((x) => x.id === val);
+                        if (v) {
+                          setDisbPayeeName(v.name);
+                          if (v.default_expense_account_id) {
+                            setDisbLines((prev) =>
+                              prev.map((l, i) =>
+                                i === 0
+                                  ? {
+                                      ...l,
+                                      expenseAccountId:
+                                        v.default_expense_account_id!,
+                                    }
+                                  : l
+                              )
+                            );
+                          }
+                        }
+                      }}
+                      options={[
+                        { value: "", label: "— Custom Merchant —" },
+                        ...vendorOptions,
+                      ]}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-300 mb-1">
+                      Purchased From *
+                    </label>
+                    <input
+                      type="text"
+                      value={disbPayeeName}
+                      onChange={(e) => setDisbPayeeName(e.target.value)}
+                      placeholder="Merchant name..."
+                      className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-100"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-300 mb-1">
+                      Ref / Receipt #
+                    </label>
+                    <input
+                      type="text"
+                      value={disbRefNumber}
+                      onChange={(e) => setDisbRefNumber(e.target.value)}
+                      className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs font-mono text-emerald-400"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-300 mb-1">
+                      Date *
+                    </label>
+                    <input
+                      type="date"
+                      value={disbDate}
+                      onChange={(e) => setDisbDate(e.target.value)}
+                      className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs font-mono text-slate-200"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-300 mb-1">
+                    Memo
+                  </label>
+                  <input
+                    type="text"
+                    value={disbMemo}
+                    onChange={(e) => setDisbMemo(e.target.value)}
+                    placeholder="Memo printed on statement..."
+                    className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-200"
+                  />
+                </div>
+              </div>
+            )}
 
             {/* Expense Split Table */}
             <div className="border border-slate-800 rounded-xl overflow-visible">
@@ -4075,6 +4337,27 @@ export const VendorsApView: React.FC<Props> = ({
                               )
                             )
                           }
+                          onKeyDown={(e) => {
+                            if (
+                              idx === disbLines.length - 1 &&
+                              e.key === "Tab" &&
+                              !e.shiftKey &&
+                              parseDollarsToCents(line.amountStr) > 0
+                            ) {
+                              setDisbLines((prev) => [
+                                ...prev,
+                                {
+                                  expenseAccountId:
+                                    expenseAndAssetAccounts[0]?.account.id || "",
+                                  description: "",
+                                  amountStr: "",
+                                  customerId: "",
+                                  isBillable: false,
+                                  className: "",
+                                },
+                              ]);
+                            }
+                          }}
                           placeholder="0.00"
                           className="w-full px-2.5 py-1.5 rounded bg-slate-950 border border-slate-800 text-xs font-mono text-right text-slate-100"
                         />
@@ -4140,37 +4423,57 @@ export const VendorsApView: React.FC<Props> = ({
                   ))}
                 </tbody>
               </table>
-              <div className="p-3 bg-slate-950/50 border-t border-slate-800 flex items-center justify-between">
-                <button
-                  type="button"
-                  onClick={() =>
-                    setDisbLines((prev) => [
-                      ...prev,
-                      {
-                        expenseAccountId:
-                          expenseAndAssetAccounts[0]?.account.id || "",
-                        description: "",
-                        amountStr: "",
-                        customerId: "",
-                        isBillable: false,
-                        className: "",
-                      },
-                    ])
-                  }
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200"
-                >
-                  <Plus className="w-3.5 h-3.5 text-emerald-400" />
-                  Add Split Line
-                </button>
+              <div className="p-3 bg-slate-950/50 border-t border-slate-800 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setDisbLines((prev) => [
+                        ...prev,
+                        {
+                          expenseAccountId:
+                            expenseAndAssetAccounts[0]?.account.id || "",
+                          description: "",
+                          amountStr: "",
+                          customerId: "",
+                          isBillable: false,
+                          className: "",
+                        },
+                      ])
+                    }
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5 text-emerald-400" />
+                    Add Split Line
+                  </button>
+                  <button
+                    type="button"
+                    onClick={resetDisbursementForm}
+                    className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-300 cursor-pointer"
+                  >
+                    Clear
+                  </button>
+                </div>
 
-                <button
-                  type="submit"
-                  className="px-5 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs shadow-lg shadow-emerald-500/10"
-                >
-                  {disbType === "CREDIT_CARD"
-                    ? `Record Credit Card Charge (${formatCents(disbTotalCents)})`
-                    : `Save & Post Check (${formatCents(disbTotalCents)})`}
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void submitDisbursement("CLOSE")}
+                    className="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 font-semibold text-xs cursor-pointer"
+                    title="Ctrl+Shift+Enter"
+                  >
+                    Save &amp; Close
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-5 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs shadow-lg shadow-emerald-500/10 cursor-pointer"
+                    title="Ctrl+Enter"
+                  >
+                    {disbType === "CREDIT_CARD"
+                      ? `Save & New Charge (${formatCents(disbTotalCents)})`
+                      : `Save & New Check (${formatCents(disbTotalCents)})`}
+                  </button>
+                </div>
               </div>
             </div>
           </form>
@@ -4303,7 +4606,8 @@ export const VendorsApView: React.FC<Props> = ({
             </div>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       <PrintableDocumentModal
         doc={printableDoc}

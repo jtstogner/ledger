@@ -27,6 +27,7 @@ import {
   AccountingClass,
   BankDeposit,
   CatalogItem,
+  CompanyMetadata,
   CreditMemo,
   Customer,
   CustomerPayment,
@@ -61,18 +62,22 @@ export type ArSubTab =
 
 interface Props {
   initialSubTab?: ArSubTab;
+  company?: CompanyMetadata | null;
   accounts: AccountWithBalance[];
   onRefreshLedger: () => Promise<void>;
   onInspectJournalEntry: (entryId: string) => void;
   onOpenRegister: (accountId: string) => void;
+  onCloseForm?: () => void;
 }
 
 export const CustomersArView: React.FC<Props> = ({
   initialSubTab = "CENTER",
+  company = null,
   accounts,
   onRefreshLedger,
   onInspectJournalEntry,
   onOpenRegister,
+  onCloseForm,
 }) => {
   const [subTab, setSubTab] = useState<ArSubTab>(initialSubTab);
   const [customers, setCustomers] = useState<Customer[]>([]);
@@ -460,8 +465,33 @@ export const CustomersArView: React.FC<Props> = ({
     };
   }, [invLines, invTaxRatePct]);
 
-  const handleCreateInvoice = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const resetInvoiceForm = useCallback(
+    (numOverride?: string) => {
+      setBrowsedInvoiceIdx(-1);
+      setInvNumber(numOverride ?? nextInvNum);
+      setInvDate(todayIsoDate());
+      setInvDueDate(todayIsoDate());
+      setInvMemo("");
+      setInvMessage(
+        "Thank you for your business! Please remit via ACH or check."
+      );
+      setInvLines([
+        {
+          itemId: "",
+          itemName: "",
+          description: "",
+          qtyStr: "1",
+          rateStr: "0.00",
+          incomeAccountId: "",
+          className: "",
+          isTaxable: false,
+        },
+      ]);
+    },
+    [nextInvNum]
+  );
+
+  const submitInvoice = async (afterSave: "NEW" | "CLOSE") => {
     setError(null);
     setBanner(null);
     try {
@@ -507,10 +537,22 @@ export const CustomersArView: React.FC<Props> = ({
           created.customer_name
         } (${formatCents(created.total_cents)}) — A/R & Revenue Journal Entry recorded.`
       );
-      setInvMemo("");
+      resetInvoiceForm();
+      if (afterSave === "CLOSE") {
+        if (onCloseForm) {
+          onCloseForm();
+        } else {
+          setSubTab("CENTER");
+        }
+      }
     } catch (err: unknown) {
       setError(String(err));
     }
+  };
+
+  const handleCreateInvoice = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await submitInvoice("NEW");
   };
 
   const handleReceivePayment = async (e: React.FormEvent) => {
@@ -1617,29 +1659,28 @@ export const CustomersArView: React.FC<Props> = ({
         </div>
       )}
 
-      {/* TAB 2: CREATE INVOICES */}
-      {subTab === "INVOICES" && (
+      {/* TAB 2: CREATE INVOICES (PAPER DOCUMENT METAPHOR) */}
+      {subTab === "INVOICES" && (() => {
+        const selectedInvCustomer = customers.find((c) => c.id === invCustomerId);
+        return (
         <div className="space-y-6">
           <form
             onSubmit={handleCreateInvoice}
-            className="bg-slate-900/90 border border-slate-800 rounded-xl p-6 space-y-5"
+            onKeyDown={(e) => {
+              if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+                e.preventDefault();
+                void submitInvoice(e.shiftKey ? "CLOSE" : "NEW");
+              }
+            }}
+            className="qb-invoice-sheet rounded-xl overflow-hidden"
           >
-            <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-4">
-              <div>
-                <h2 className="text-base font-bold text-white">
-                  Create Invoice (QuickBooks Desktop Form)
-                </h2>
-                <p className="text-xs text-slate-400">
-                  Automatically posts Debit to 1100 · Accounts Receivable (A/R)
-                  and Credit to each line&apos;s Revenue account
-                </p>
-              </div>
-              {/* QuickBooks Classic Paper-Form Top Ribbon */}
+            {/* QuickBooks Classic Paper-Form Top Ribbon */}
+            <div className="px-5 py-2.5 bg-slate-950/90 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   onClick={() => browseInvoiceByStep(1)}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200 border border-slate-700 cursor-pointer"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200 border border-slate-700 cursor-pointer"
                   title="Browse Previous Invoice"
                 >
                   <ChevronLeft className="w-3.5 h-3.5" />
@@ -1648,7 +1689,7 @@ export const CustomersArView: React.FC<Props> = ({
                 <button
                   type="button"
                   onClick={() => browseInvoiceByStep(-1)}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200 border border-slate-700 cursor-pointer"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200 border border-slate-700 cursor-pointer"
                   title="Browse Next Invoice"
                 >
                   Next
@@ -1656,14 +1697,8 @@ export const CustomersArView: React.FC<Props> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    setBrowsedInvoiceIdx(-1);
-                    setInvNumber(nextInvNum);
-                    setInvDate(todayIsoDate());
-                    setInvDueDate(todayIsoDate());
-                    setInvMemo("");
-                  }}
-                  className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-emerald-300 border border-slate-700 cursor-pointer"
+                  onClick={() => resetInvoiceForm()}
+                  className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-emerald-300 border border-slate-700 cursor-pointer"
                 >
                   New Blank
                 </button>
@@ -1673,95 +1708,160 @@ export const CustomersArView: React.FC<Props> = ({
                     onClick={() =>
                       handlePrintInvoice(invoices[browsedInvoiceIdx])
                     }
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white cursor-pointer"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white cursor-pointer"
                   >
                     <Printer className="w-3.5 h-3.5" />
                     Print
                   </button>
                 )}
               </div>
-              <div className="text-right">
-                <div className="text-[10px] uppercase tracking-wider text-slate-400">
-                  Invoice Total
-                </div>
-                <div className="text-xl font-mono font-bold text-emerald-400">
-                  {formatCents(invoiceTotals.totalCents)}
-                </div>
+
+              <div className="flex items-center gap-3 text-[11px] text-slate-400">
+                <span className="px-2 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/25 text-emerald-400 font-semibold">
+                  Paper Form
+                </span>
+                <span>
+                  Posts Debit <span className="font-mono">A/R (1100)</span> · Credit Revenue
+                </span>
               </div>
             </div>
 
-            {/* Header Fields */}
-            <div className="grid grid-cols-1 md:grid-cols-5 gap-4">
-              <div className="md:col-span-2">
-                <label className="block text-xs text-slate-400 mb-1">
-                  Customer:Job
-                </label>
-                <ThemedSelect
-                  value={invCustomerId}
-                  onChange={(val) => setInvCustomerId(val)}
-                  options={customers.map((c) => ({
-                    value: c.id,
-                    label: c.name,
-                    sublabel: c.terms,
-                  }))}
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs text-slate-400 mb-1">
-                  Invoice #
-                </label>
-                <input
-                  type="text"
-                  value={invNumber}
-                  onChange={(e) => setInvNumber(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs font-mono text-emerald-400"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs text-slate-400 mb-1">
-                  Terms
-                </label>
-                <ThemedSelect
-                  value={invTerms}
-                  onChange={(val) => updateTermsAndDueDate(invDate, val)}
-                  options={[
-                    { value: "Due on Receipt", label: "Due on Receipt" },
-                    { value: "Net 15", label: "Net 15" },
-                    { value: "Net 30", label: "Net 30" },
-                    { value: "Net 60", label: "Net 60" },
-                  ]}
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <label className="block text-xs text-slate-400 mb-1">
-                    Invoice Date
-                  </label>
-                  <input
-                    type="date"
-                    value={invDate}
-                    onChange={(e) =>
-                      updateTermsAndDueDate(e.target.value, invTerms)
-                    }
-                    className="w-full px-2.5 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-100"
-                  />
+            <div className="p-6 space-y-5">
+              {/* Paper Masthead + 2x2 Metadata Box */}
+              <div className="flex flex-wrap items-start justify-between gap-6 pb-4 border-b border-slate-800/70">
+                <div className="space-y-1">
+                  <div className="text-lg font-extrabold tracking-tight text-slate-100">
+                    {company?.name || "Active Company"}
+                  </div>
+                  {company?.legal_name && company.legal_name !== company.name && (
+                    <div className="text-xs text-slate-400">
+                      {company.legal_name}
+                    </div>
+                  )}
+                  <div className="pt-2">
+                    <span className="text-2xl font-black tracking-[0.18em] uppercase text-emerald-500">
+                      INVOICE
+                    </span>
+                  </div>
                 </div>
-                <div>
-                  <label className="block text-xs text-slate-400 mb-1">
-                    Due Date
-                  </label>
-                  <input
-                    type="date"
-                    value={invDueDate}
-                    onChange={(e) => setInvDueDate(e.target.value)}
-                    className="w-full px-2.5 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-100"
-                  />
+
+                {/* Ruled 2x2 Metadata Grid */}
+                <div className="qb-invoice-box rounded-lg overflow-hidden min-w-[320px]">
+                  <div className="grid grid-cols-2 divide-x divide-y divide-slate-700/60 text-xs">
+                    <div className="p-2.5">
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                        Date
+                      </div>
+                      <input
+                        type="date"
+                        value={invDate}
+                        onChange={(e) =>
+                          updateTermsAndDueDate(e.target.value, invTerms)
+                        }
+                        className="w-full px-2 py-1 rounded bg-slate-950 border border-slate-800 text-xs text-slate-100"
+                      />
+                    </div>
+                    <div className="p-2.5">
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                        Invoice #
+                      </div>
+                      <input
+                        type="text"
+                        value={invNumber}
+                        onChange={(e) => setInvNumber(e.target.value)}
+                        className="w-full px-2 py-1 rounded bg-slate-950 border border-slate-800 text-xs font-mono font-bold text-emerald-400"
+                      />
+                    </div>
+                    <div className="p-2.5">
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                        Terms
+                      </div>
+                      <ThemedSelect
+                        value={invTerms}
+                        onChange={(val) => updateTermsAndDueDate(invDate, val)}
+                        options={[
+                          { value: "Due on Receipt", label: "Due on Receipt" },
+                          { value: "Net 15", label: "Net 15" },
+                          { value: "Net 30", label: "Net 30" },
+                          { value: "Net 60", label: "Net 60" },
+                        ]}
+                      />
+                    </div>
+                    <div className="p-2.5">
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                        Due Date
+                      </div>
+                      <input
+                        type="date"
+                        value={invDueDate}
+                        onChange={(e) => setInvDueDate(e.target.value)}
+                        className="w-full px-2 py-1 rounded bg-slate-950 border border-slate-800 text-xs text-slate-100"
+                      />
+                    </div>
+                  </div>
                 </div>
               </div>
-            </div>
+
+              {/* BILL TO Ruled Box */}
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+                <div className="lg:col-span-7 qb-invoice-box rounded-lg overflow-hidden">
+                  <div className="px-3 py-1.5 bg-slate-800/40 border-b border-slate-700/60 text-[10px] font-bold uppercase tracking-wider text-slate-300">
+                    Bill To (Customer:Job)
+                  </div>
+                  <div className="p-3 space-y-2">
+                    <ThemedSelect
+                      value={invCustomerId}
+                      onChange={(val) => setInvCustomerId(val)}
+                      options={customers.map((c) => ({
+                        value: c.id,
+                        label: c.name,
+                        sublabel: c.terms,
+                      }))}
+                    />
+                    {selectedInvCustomer && (
+                      <div className="text-[11px] text-slate-400 space-y-0.5 pl-0.5">
+                        {selectedInvCustomer.company_name && (
+                          <div className="font-semibold text-slate-200">
+                            {selectedInvCustomer.company_name}
+                          </div>
+                        )}
+                        {selectedInvCustomer.billing_address && (
+                          <div className="whitespace-pre-line">
+                            {selectedInvCustomer.billing_address}
+                          </div>
+                        )}
+                        <div className="flex flex-wrap gap-3 text-[10px] text-slate-400">
+                          {selectedInvCustomer.email && (
+                            <span>{selectedInvCustomer.email}</span>
+                          )}
+                          {selectedInvCustomer.phone && (
+                            <span>{selectedInvCustomer.phone}</span>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="lg:col-span-5 qb-invoice-box rounded-lg p-3.5 flex flex-col justify-between">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    Balance Due
+                  </div>
+                  <div className="text-3xl font-mono font-extrabold text-emerald-400 tabular-nums tracking-tight">
+                    {formatCents(invoiceTotals.totalCents)}
+                  </div>
+                  <div className="text-[11px] text-slate-400 flex items-center justify-between pt-2 border-t border-slate-700/50">
+                    <span>Lines: {invLines.length}</span>
+                    <span>
+                      Press{" "}
+                      <kbd className="px-1 py-0.5 rounded bg-slate-800 text-[10px] font-mono">
+                        Tab
+                      </kbd>{" "}
+                      at end of last Rate to add row
+                    </span>
+                  </div>
+                </div>
+              </div>
 
             {/* Line Items Table */}
             <div className="rounded-xl border border-slate-800 overflow-hidden">
@@ -1867,6 +1967,29 @@ export const CustomersArView: React.FC<Props> = ({
                                 )
                               )
                             }
+                            onKeyDown={(e) => {
+                              if (
+                                idx === invLines.length - 1 &&
+                                e.key === "Tab" &&
+                                !e.shiftKey &&
+                                (line.description.trim() !== "" ||
+                                  parseDollarsToCents(line.rateStr) > 0)
+                              ) {
+                                setInvLines((prev) => [
+                                  ...prev,
+                                  {
+                                    itemId: "",
+                                    itemName: "",
+                                    description: "",
+                                    qtyStr: "1",
+                                    rateStr: "0.00",
+                                    incomeAccountId: "",
+                                    className: "",
+                                    isTaxable: false,
+                                  },
+                                ]);
+                              }
+                            }}
                             className="w-full px-2 py-1.5 rounded bg-slate-950 border border-slate-800 text-xs text-right font-mono text-slate-100"
                           />
                         </td>
@@ -1930,7 +2053,7 @@ export const CustomersArView: React.FC<Props> = ({
                   })}
                 </tbody>
               </table>
-              <div className="p-2.5 bg-slate-950 border-t border-slate-800 flex items-center justify-between">
+              <div className="p-2.5 bg-slate-950 border-t border-slate-800 flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
@@ -1992,44 +2115,97 @@ export const CustomersArView: React.FC<Props> = ({
                     Add Time &amp; Costs
                   </button>
                 </div>
+              </div>
+            </div>
 
-                <div className="flex items-center gap-6 text-xs">
-                  <div className="flex items-center gap-2">
-                    <span className="text-slate-400">Tax Rate (%):</span>
+            {/* Bottom Two-Column Paper Footer + Ruled Totals Box */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+              <div className="lg:col-span-7 space-y-2.5">
+                <div>
+                  <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                    Customer Message (Printed on Invoice)
+                  </label>
+                  <input
+                    type="text"
+                    value={invMessage}
+                    onChange={(e) => setInvMessage(e.target.value)}
+                    placeholder="Thank you for your business!"
+                    className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-200"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                    Internal Memo / Project Reference
+                  </label>
+                  <input
+                    type="text"
+                    value={invMemo}
+                    onChange={(e) => setInvMemo(e.target.value)}
+                    placeholder="Internal Invoice Memo / Project Reference..."
+                    className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-200"
+                  />
+                </div>
+              </div>
+
+              <div className="lg:col-span-5 qb-invoice-box rounded-lg p-3.5 space-y-2 text-xs">
+                <div className="flex items-center justify-between text-slate-300">
+                  <span>Subtotal</span>
+                  <span className="font-mono tabular-nums">
+                    {formatCents(invoiceTotals.subtotalCents)}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2 text-slate-300">
+                  <span className="flex items-center gap-2">
+                    <span>Tax Rate (%)</span>
                     <input
                       type="text"
                       value={invTaxRatePct}
                       onChange={(e) => setInvTaxRatePct(e.target.value)}
-                      className="w-16 px-2 py-1 rounded bg-slate-900 border border-slate-800 text-right font-mono text-xs text-slate-200"
+                      className="w-16 px-2 py-0.5 rounded bg-slate-950 border border-slate-800 text-right font-mono text-xs text-slate-200"
                     />
-                  </div>
-                  <div className="font-mono text-slate-300">
-                    Subtotal: {formatCents(invoiceTotals.subtotalCents)}
-                  </div>
-                  <div className="font-mono text-slate-300">
-                    Tax: {formatCents(invoiceTotals.taxCents)}
-                  </div>
-                  <div className="font-mono font-bold text-emerald-400 text-sm">
-                    Total: {formatCents(invoiceTotals.totalCents)}
-                  </div>
+                  </span>
+                  <span className="font-mono tabular-nums">
+                    {formatCents(invoiceTotals.taxCents)}
+                  </span>
+                </div>
+                <div className="pt-2 border-t-2 border-slate-700 flex items-center justify-between">
+                  <span className="font-bold uppercase tracking-wider text-slate-200">
+                    Balance Due
+                  </span>
+                  <span className="font-mono text-base font-extrabold text-emerald-400 tabular-nums">
+                    {formatCents(invoiceTotals.totalCents)}
+                  </span>
                 </div>
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-4">
-              <input
-                type="text"
-                value={invMemo}
-                onChange={(e) => setInvMemo(e.target.value)}
-                placeholder="Internal Invoice Memo / Project Reference..."
-                className="flex-1 px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-200"
-              />
+            {/* Action Bar: Clear | Save & Close | Save & New */}
+            <div className="pt-3 border-t border-slate-800 flex flex-wrap items-center justify-between gap-3">
               <button
-                type="submit"
-                className="px-5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-xs font-bold text-slate-950 shadow cursor-pointer"
+                type="button"
+                onClick={() => resetInvoiceForm()}
+                className="px-3.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-300 cursor-pointer"
               >
-                Save &amp; Post Invoice ({nextInvNum})
+                Clear Form
               </button>
+              <div className="flex flex-wrap items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => void submitInvoice("CLOSE")}
+                  className="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-100 cursor-pointer"
+                  title="Ctrl+Shift+Enter"
+                >
+                  Save &amp; Close
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-xs font-bold text-slate-950 shadow cursor-pointer"
+                  title="Ctrl+Enter"
+                >
+                  Save &amp; New ({invNumber || nextInvNum})
+                </button>
+              </div>
+            </div>
             </div>
           </form>
 
@@ -2143,7 +2319,8 @@ export const CustomersArView: React.FC<Props> = ({
             </div>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* TAB 3: RECEIVE PAYMENTS */}
       {subTab === "PAYMENTS" && (

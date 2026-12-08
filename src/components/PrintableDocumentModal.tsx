@@ -206,9 +206,13 @@ export const PrintableDocumentModal: React.FC<PrintableDocumentModalProps> = ({
 }) => {
   const [tpl, setTpl] = useState<FormTemplateConfig | null>(null);
   const [packingSlipMode, setPackingSlipMode] = useState(false);
+  const [showWindowAddress, setShowWindowAddress] = useState(false);
+  const [envelopeType, setEnvelopeType] = useState<"NO10" | "NO8_9">("NO10");
+  const [showEnvelopeGuides, setShowEnvelopeGuides] = useState(true);
 
   useEffect(() => {
     setPackingSlipMode(false);
+    setShowWindowAddress(false);
     if (!doc || doc.kind !== "VOUCHER") {
       setTpl(null);
       return;
@@ -258,7 +262,9 @@ export const PrintableDocumentModal: React.FC<PrintableDocumentModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-4xl rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-900 shadow-2xl overflow-hidden my-auto"
+        className={`w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-900 shadow-2xl overflow-hidden my-auto ${
+          doc.kind === "CHECK" ? "max-w-[920px]" : "max-w-4xl"
+        }`}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Top Action Ribbon */}
@@ -295,6 +301,61 @@ export const PrintableDocumentModal: React.FC<PrintableDocumentModalProps> = ({
                 {packingSlipMode ? "Standard View" : "Packing Slip"}
               </button>
             )}
+            {doc.kind === "CHECK" && (
+              <>
+                {doc.payeeAddress && (
+                  <label
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-semibold cursor-pointer select-none ${
+                      showWindowAddress
+                        ? "bg-amber-500 text-slate-950"
+                        : "bg-white/10 hover:bg-white/20 text-white"
+                    }`}
+                    title="Print Payee Name & Mailing Address inside the window envelope zone"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={showWindowAddress}
+                      onChange={(e) => setShowWindowAddress(e.target.checked)}
+                      className="rounded border-slate-400"
+                    />
+                    Window Address
+                  </label>
+                )}
+
+                <select
+                  value={envelopeType}
+                  onChange={(e) =>
+                    setEnvelopeType(e.target.value as "NO10" | "NO8_9")
+                  }
+                  className="px-2 py-1.5 rounded-md bg-white/10 text-white border border-white/20 text-xs font-medium cursor-pointer focus:outline-none"
+                  title="Target Window Envelope Format"
+                >
+                  <option value="NO10" className="text-slate-900">
+                    #10 Window Envelope
+                  </option>
+                  <option value="NO8_9" className="text-slate-900">
+                    #8 / #9 Check Envelope
+                  </option>
+                </select>
+
+                <label
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium cursor-pointer select-none ${
+                    showEnvelopeGuides
+                      ? "bg-sky-500/30 border border-sky-300/40 text-white"
+                      : "bg-white/10 hover:bg-white/20 text-white"
+                  }`}
+                  title="Show fold ticks and window alignment overlay"
+                >
+                  <input
+                    type="checkbox"
+                    checked={showEnvelopeGuides}
+                    onChange={(e) => setShowEnvelopeGuides(e.target.checked)}
+                    className="rounded border-slate-400"
+                  />
+                  Fold &amp; Window Guides
+                </label>
+              </>
+            )}
             <button
               type="button"
               onClick={handleEmailDoc}
@@ -323,8 +384,14 @@ export const PrintableDocumentModal: React.FC<PrintableDocumentModalProps> = ({
         </div>
 
         {/* Printable Paper Sheet */}
-        <div className="p-6 max-h-[84vh] overflow-y-auto bg-slate-200/70 dark:bg-slate-950/80">
-          <div className="mx-auto max-w-3xl bg-white text-slate-900 shadow-lg border border-slate-300 p-8 font-sans">
+        <div className="p-6 max-h-[84vh] overflow-auto bg-slate-200/70 dark:bg-slate-950/80">
+          <div
+            className={`qb-print-sheet mx-auto bg-white text-slate-900 shadow-lg border border-slate-300 font-sans ${
+              doc.kind === "CHECK"
+                ? "qb-check-sheet w-[8.5in] h-[11in] p-0 relative"
+                : "max-w-3xl p-8"
+            }`}
+          >
             {doc.kind === "VOUCHER" && (
               <div>
                 {/* Header */}
@@ -549,12 +616,13 @@ export const PrintableDocumentModal: React.FC<PrintableDocumentModalProps> = ({
             )}
 
             {doc.kind === "CHECK" && (
-              <div className="space-y-6">
-                {/* Part 1: Top Check Face */}
-                <div className="border-2 border-slate-400 bg-[#f8fafc] p-5 rounded-xs relative">
-                  <div className="flex items-start justify-between mb-4">
+              <div className="relative w-[8.5in] h-[11in] bg-white text-slate-900 select-text">
+                {/* Part 1: Standard US Business Check Face (8.5in x 3.5in top section) */}
+                <div className="w-[8.5in] h-[3.5in] bg-[#f8fafc] border-b border-dashed border-slate-400 relative overflow-hidden">
+                  {/* Top Header: Drawer & Check No / Date */}
+                  <div className="absolute top-[0.26in] left-[0.42in] right-[0.42in] flex items-start justify-between">
                     <div>
-                      <div className="font-bold text-sm text-slate-900">
+                      <div className="font-bold text-sm text-slate-900 leading-tight">
                         {companyName}
                       </div>
                       <div className="text-[11px] text-slate-500">
@@ -562,7 +630,7 @@ export const PrintableDocumentModal: React.FC<PrintableDocumentModalProps> = ({
                       </div>
                     </div>
                     <div className="text-right">
-                      <div className="font-mono font-bold text-base text-slate-900">
+                      <div className="font-mono font-bold text-base text-slate-900 leading-tight">
                         No. {doc.checkNumber}
                       </div>
                       <div className="text-xs text-slate-600 mt-1">
@@ -575,24 +643,24 @@ export const PrintableDocumentModal: React.FC<PrintableDocumentModalProps> = ({
                   </div>
 
                   {/* Pay to the Order of + Numeric Box */}
-                  <div className="flex items-center gap-3 my-4">
-                    <div className="text-[11px] font-bold uppercase tracking-wider text-slate-600 w-28 shrink-0">
+                  <div className="absolute top-[0.95in] left-[0.42in] right-[0.42in] flex items-center gap-3">
+                    <div className="text-[11px] font-bold uppercase tracking-wider text-slate-600 w-28 shrink-0 leading-tight">
                       PAY TO THE ORDER OF
                     </div>
-                    <div className="flex-1 border-b border-slate-400 py-1 px-2 font-bold text-sm text-slate-900">
+                    <div className="flex-1 border-b border-slate-400 py-0.5 px-2 font-bold text-sm text-slate-900 truncate">
                       {doc.payeeName}
                     </div>
                     <div className="flex items-center gap-1 shrink-0">
                       <span className="font-bold text-sm">$</span>
-                      <div className="border border-slate-500 bg-white px-3 py-1 font-mono font-bold text-sm min-w-[125px] text-right">
+                      <div className="border border-slate-500 bg-white px-3 py-1 font-mono font-bold text-sm min-w-[128px] text-right">
                         {formatCents(doc.amountCents).replace(/^\$/, "")}
                       </div>
                     </div>
                   </div>
 
                   {/* Amount in Words Line */}
-                  <div className="flex items-center gap-2 my-3">
-                    <div className="flex-1 border-b border-slate-400 py-1 px-2 font-mono text-xs text-slate-800 truncate">
+                  <div className="absolute top-[1.42in] left-[0.42in] right-[0.42in] flex items-center gap-2">
+                    <div className="flex-1 border-b border-slate-400 py-0.5 px-2 font-mono text-xs text-slate-800 truncate">
                       {amountCentsToCheckWords(doc.amountCents)}
                     </div>
                     <span className="text-[11px] font-bold uppercase text-slate-600">
@@ -600,50 +668,100 @@ export const PrintableDocumentModal: React.FC<PrintableDocumentModalProps> = ({
                     </span>
                   </div>
 
-                  {/* Payee Address & Memo / Signature */}
-                  <div className="grid grid-cols-2 gap-6 mt-6 items-end">
-                    <div className="text-xs">
-                      {doc.payeeAddress && (
-                        <div className="text-slate-600 mb-3 pl-4">
-                          {doc.payeeAddress}
-                        </div>
-                      )}
-                      <div className="flex items-center gap-2">
-                        <span className="text-[10px] font-bold uppercase text-slate-500">
-                          MEMO:
-                        </span>
-                        <span className="flex-1 border-b border-slate-400 text-xs pb-0.5">
-                          {doc.memo}
+                  {/* Calibrated Window Envelope Address Zone (2.00" - 2.68" from top; left 0.875" for #10 or 0.75" for #8/#9) */}
+                  <div
+                    className={`absolute top-[1.96in] h-[0.72in] flex flex-col justify-center px-1.5 text-xs leading-snug overflow-hidden ${
+                      envelopeType === "NO10"
+                        ? "left-[0.875in] w-[4.0in]"
+                        : "left-[0.75in] w-[3.5in]"
+                    }`}
+                  >
+                    {showEnvelopeGuides && (
+                      <div className="qb-print-hidden absolute inset-0 border border-dashed border-sky-500/80 bg-sky-500/5 rounded-xs pointer-events-none">
+                        <span className="absolute -top-0.5 right-1 px-1 bg-white/90 text-[9px] font-mono text-sky-700">
+                          {envelopeType === "NO10"
+                            ? '#10 Window (0.88"L · 2.0"T)'
+                            : '#8/#9 Window (0.75"L · 2.0"T)'}
                         </span>
                       </div>
+                    )}
+                    {showWindowAddress && doc.payeeAddress && (
+                      <div className="relative z-10">
+                        <div className="font-semibold text-slate-800 truncate">
+                          {doc.payeeName}
+                        </div>
+                        <div className="text-slate-600 whitespace-pre-line">
+                          {doc.payeeAddress}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Memo & Authorized Signature aligned on the same horizontal plane just above MICR */}
+                  <div className="absolute top-[2.72in] left-[0.42in] right-[0.42in] grid grid-cols-2 gap-6 items-start">
+                    <div className="flex items-end gap-2">
+                      <span className="text-[10px] font-bold uppercase text-slate-500 pb-0.5 shrink-0">
+                        MEMO:
+                      </span>
+                      <span className="flex-1 border-b border-slate-400 text-xs pb-0.5 min-h-[20px] truncate">
+                        {doc.memo}
+                      </span>
                     </div>
                     <div className="text-right">
-                      <div className="border-b border-slate-500 h-7 mb-1" />
-                      <div className="text-[10px] uppercase tracking-wider text-slate-500">
+                      <div className="border-b border-slate-500 min-h-[20px] pb-0.5" />
+                      <div className="text-[10px] uppercase tracking-wider text-slate-500 mt-0.5">
                         AUTHORIZED SIGNATURE
                       </div>
                     </div>
                   </div>
 
-                  {/* Simulated MICR Strip */}
-                  <div className="mt-5 pt-3 border-t border-dashed border-slate-300 text-center font-mono tracking-[0.25em] text-xs text-slate-700">
+                  {/* Simulated MICR Strip inside bottom 0.35" clear band */}
+                  <div className="absolute bottom-[0.10in] left-[0.42in] right-[0.42in] pt-1 border-t border-dashed border-slate-300 text-center font-mono tracking-[0.25em] text-xs text-slate-700">
                     ⑆{doc.checkNumber.replace(/[^0-9]/g, "").padStart(6, "0")}⑆
                     &nbsp;&nbsp;⑈021000021⑈&nbsp;&nbsp;1000489201⑈
                   </div>
                 </div>
 
-                {/* Part 2: Vendor Remittance Stub */}
-                {[
-                  "VENDOR REMITTANCE STUB — DETACH BEFORE DEPOSITING",
-                  "COMPANY FILE VOUCHER COPY — RETAIN FOR AUDIT TRAIL",
-                ].map((stubTitle, idx) => (
-                  <div
-                    key={idx}
-                    className="border border-dashed border-slate-400 p-4 text-xs"
-                  >
+                {/* Perforation Label at 3.5" (and #8/#9 Fold Line) */}
+                {showEnvelopeGuides && (
+                  <div className="absolute top-[3.42in] inset-x-0 flex items-center justify-between px-2 pointer-events-none">
+                    <span className="px-1.5 bg-white text-[9px] font-mono text-slate-500">
+                      ▸ {envelopeType === "NO8_9" ? "FOLD & PERFORATION (3.5\")" : "CHECK PERFORATION (3.5\")"}
+                    </span>
+                    <span className="px-1.5 bg-white text-[9px] font-mono text-slate-500">
+                      (3.5&quot;) ◂
+                    </span>
+                  </div>
+                )}
+
+                {/* #10 Envelope Tri-Fold Line 1 (3.67" from top) & Line 2 (7.33" from top) */}
+                {envelopeType === "NO10" && showEnvelopeGuides && (
+                  <>
+                    <div className="absolute top-[3.67in] inset-x-0 border-t border-dotted border-sky-600/80 flex items-center justify-between px-2 pointer-events-none">
+                      <span className="-mt-2 px-1.5 bg-white text-[9px] font-mono font-semibold text-sky-700">
+                        ▸ #10 FOLD LINE 1 (3.67&quot; — folds check into window)
+                      </span>
+                      <span className="-mt-2 px-1.5 bg-white text-[9px] font-mono font-semibold text-sky-700">
+                        #10 FOLD (3.67&quot;) ◂
+                      </span>
+                    </div>
+                    <div className="absolute top-[7.33in] inset-x-0 border-t border-dotted border-sky-600/80 flex items-center justify-between px-2 pointer-events-none">
+                      <span className="-mt-2 px-1.5 bg-white text-[9px] font-mono font-semibold text-sky-700">
+                        ▸ #10 FOLD LINE 2 (7.33&quot; — bottom tri-fold crease)
+                      </span>
+                      <span className="-mt-2 px-1.5 bg-white text-[9px] font-mono font-semibold text-sky-700">
+                        #10 FOLD (7.33&quot;) ◂
+                      </span>
+                    </div>
+                  </>
+                )}
+
+                {/* Part 2: Vendor Remittance Stub (3.5in -> 7.0in) */}
+                <div className="w-[8.5in] h-[3.5in] px-[0.42in] pt-[0.34in] pb-[0.25in] border-b border-dashed border-slate-400 text-xs flex flex-col justify-between">
+                  <div>
                     <div className="flex items-center justify-between border-b border-slate-300 pb-1.5 mb-2">
                       <span className="font-bold text-[10px] uppercase tracking-wider text-slate-500">
-                        {stubTitle}
+                        VENDOR REMITTANCE STUB — DETACH BEFORE DEPOSITING
                       </span>
                       <span className="font-mono text-[11px]">
                         {companyName} • Check #{doc.checkNumber} • {doc.checkDate} • Payee:{" "}
@@ -685,7 +803,60 @@ export const PrintableDocumentModal: React.FC<PrintableDocumentModalProps> = ({
                       </tfoot>
                     </table>
                   </div>
-                ))}
+                  {showEnvelopeGuides && (
+                    <div className="flex items-center justify-between text-[9px] font-mono text-slate-400">
+                      <span>▸ PERFORATION (7.0&quot;)</span>
+                      <span>(7.0&quot;) ◂</span>
+                    </div>
+                  )}
+                </div>
+
+                {/* Part 3: Company File Voucher Copy (7.0in -> 11.0in) */}
+                <div className="w-[8.5in] h-[4.0in] px-[0.42in] pt-[0.42in] pb-[0.30in] text-xs">
+                  <div className="flex items-center justify-between border-b border-slate-300 pb-1.5 mb-2">
+                    <span className="font-bold text-[10px] uppercase tracking-wider text-slate-500">
+                      COMPANY FILE VOUCHER COPY — RETAIN FOR AUDIT TRAIL
+                    </span>
+                    <span className="font-mono text-[11px]">
+                      {companyName} • Check #{doc.checkNumber} • {doc.checkDate} • Payee:{" "}
+                      <strong>{doc.payeeName}</strong>
+                    </span>
+                  </div>
+                  <table className="w-full text-xs">
+                    <thead>
+                      <tr className="text-left text-[10px] uppercase text-slate-500 border-b border-slate-200">
+                        <th className="py-1">Account / Bill Ref</th>
+                        <th className="py-1">Description / Memo</th>
+                        <th className="py-1 text-right">Amount</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {doc.stubLines.map((sl, sIdx) => (
+                        <tr key={sIdx}>
+                          <td className="py-1 font-mono font-semibold">
+                            {sl.refNumber}
+                          </td>
+                          <td className="py-1 text-slate-600">
+                            {sl.description}
+                          </td>
+                          <td className="py-1 text-right font-mono">
+                            {formatCents(sl.amountCents)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                    <tfoot>
+                      <tr className="border-t border-slate-300 font-bold">
+                        <td colSpan={2} className="py-1.5 text-right pr-3">
+                          Total Check Amount:
+                        </td>
+                        <td className="py-1.5 text-right font-mono">
+                          {formatCents(doc.amountCents)}
+                        </td>
+                      </tr>
+                    </tfoot>
+                  </table>
+                </div>
               </div>
             )}
 
