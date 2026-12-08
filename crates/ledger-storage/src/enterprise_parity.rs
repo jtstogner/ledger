@@ -1060,4 +1060,32 @@ mod tests {
         });
         assert!(zero_err.is_err());
     }
+
+    #[test]
+    fn personal_finance_template_initializes_and_seeds_cleanly() {
+        let mut storage = LedgerStorage::open_in_memory().unwrap();
+        let meta = storage
+            .init_company(InitCompanyInput {
+                name: "My Personal Finances".into(),
+                legal_name: "Personal Household".into(),
+                currency_code: "USD".into(),
+                fiscal_year_start_month: 1,
+                template: ChartTemplate::PersonalFinance,
+                seed_sample_data: true,
+            })
+            .unwrap();
+        assert_eq!(meta.name, "My Personal Finances");
+
+        let accounts = storage.list_accounts_with_balances(false, None).unwrap();
+        assert!(accounts.iter().any(|a| a.account.name == "Personal Checking"));
+        assert!(accounts.iter().any(|a| a.account.name == "Groceries"));
+        assert!(!accounts.iter().any(|a| a.account.name == "Accounts Receivable (A/R)"));
+
+        let as_of = Utc::now().format("%Y-%m-%d").to_string();
+        let tb = storage
+            .get_trial_balance(&as_of, ReportEngine::Sqlite)
+            .unwrap();
+        assert!(tb.is_balanced);
+        assert!(tb.total_debit_cents > 0);
+    }
 }

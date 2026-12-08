@@ -9,6 +9,7 @@ import {
   FileCode2,
   History,
   Landmark,
+  Link2,
   Plus,
   RefreshCw,
   Scale,
@@ -35,8 +36,14 @@ import {
 } from "../types/ledger";
 import { ledgerApi } from "../lib/api";
 import { AccountSelect, ThemedSelect } from "./ThemedSelect";
+import { BankConnectionsPanel } from "./BankConnectionsPanel";
 
-export type BankingSubTab = "RECONCILE" | "BANK_FEEDS" | "RULES" | "TRANSFERS";
+export type BankingSubTab =
+  | "RECONCILE"
+  | "BANK_FEEDS"
+  | "LIVE_SYNC"
+  | "RULES"
+  | "TRANSFERS";
 
 interface Props {
   accounts: AccountWithBalance[];
@@ -669,6 +676,17 @@ export const BankingView: React.FC<Props> = ({
             <span className="px-1.5 py-0.2 rounded-full text-[10px] font-mono bg-slate-900/50 text-emerald-300">
               {feedItems.filter((i) => i.status === "FOR_REVIEW").length}
             </span>
+          </button>
+          <button
+            onClick={() => setSubTab("LIVE_SYNC")}
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+              subTab === "LIVE_SYNC"
+                ? "bg-emerald-500 text-slate-950 shadow-sm"
+                : "text-slate-300 hover:text-white hover:bg-slate-800/60"
+            }`}
+          >
+            <Link2 className="w-3.5 h-3.5" />
+            Live Sync (SimpleFIN / Plaid)
           </button>
           <button
             onClick={() => setSubTab("RULES")}
@@ -1386,6 +1404,25 @@ export const BankingView: React.FC<Props> = ({
               </table>
             </div>
           </div>
+        )}
+
+        {/* ===================================================================
+            SUB-TAB: LIVE BANK SYNC (SIMPLEFIN BRIDGE & PLAID)
+            =================================================================== */}
+        {subTab === "LIVE_SYNC" && (
+          <BankConnectionsPanel
+            accounts={accounts}
+            onSynced={async () => {
+              await loadWorkspaceAndData(selectedAccountId, statementDate);
+              await onDataChanged();
+            }}
+            onGoToBankFeeds={(ledgerAcctId) => {
+              if (ledgerAcctId) {
+                setSelectedAccountId(ledgerAcctId);
+              }
+              setSubTab("BANK_FEEDS");
+            }}
+          />
         )}
 
         {/* ===================================================================

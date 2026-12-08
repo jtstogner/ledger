@@ -919,6 +919,85 @@ CREATE TABLE IF NOT EXISTS company_security (
     closing_password_hash TEXT NOT NULL DEFAULT '',
     updated_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS bank_sync_connections (
+    id TEXT PRIMARY KEY,
+    provider TEXT NOT NULL CHECK (provider IN ('SIMPLEFIN', 'PLAID')),
+    label TEXT NOT NULL,
+    environment TEXT NOT NULL DEFAULT 'production',
+    access_url TEXT NOT NULL DEFAULT '',
+    client_id TEXT NOT NULL DEFAULT '',
+    client_secret TEXT NOT NULL DEFAULT '',
+    access_token TEXT NOT NULL DEFAULT '',
+    sync_cursor TEXT NOT NULL DEFAULT '',
+    last_synced_at TEXT,
+    last_error TEXT,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS bank_sync_account_links (
+    id TEXT PRIMARY KEY,
+    connection_id TEXT NOT NULL REFERENCES bank_sync_connections(id) ON DELETE CASCADE,
+    remote_account_id TEXT NOT NULL,
+    remote_account_name TEXT NOT NULL,
+    remote_institution TEXT NOT NULL DEFAULT '',
+    remote_mask TEXT NOT NULL DEFAULT '',
+    remote_balance_cents INTEGER NOT NULL DEFAULT 0,
+    ledger_account_id TEXT REFERENCES accounts(id) ON DELETE SET NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE(connection_id, remote_account_id)
+);
+
+CREATE TABLE IF NOT EXISTS custom_dashboards (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    view_mode TEXT NOT NULL DEFAULT 'BUSINESS',
+    description TEXT NOT NULL DEFAULT '',
+    is_default INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS dashboard_widgets (
+    id TEXT PRIMARY KEY,
+    dashboard_id TEXT NOT NULL REFERENCES custom_dashboards(id) ON DELETE CASCADE,
+    title TEXT NOT NULL,
+    widget_type TEXT NOT NULL,
+    size TEXT NOT NULL DEFAULT 'SMALL',
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    config_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS financial_goals (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    goal_type TEXT NOT NULL DEFAULT 'SAVINGS' CHECK (goal_type IN ('SAVINGS', 'DEBT')),
+    target_cents INTEGER NOT NULL DEFAULT 0,
+    current_cents INTEGER NOT NULL DEFAULT 0,
+    linked_account_id TEXT REFERENCES accounts(id) ON DELETE SET NULL,
+    monthly_contribution_cents INTEGER NOT NULL DEFAULT 0,
+    interest_rate_bps INTEGER NOT NULL DEFAULT 0,
+    target_date TEXT NOT NULL DEFAULT '',
+    notes TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS transaction_tags (
+    id TEXT PRIMARY KEY,
+    entity_type TEXT NOT NULL,
+    entity_id TEXT NOT NULL,
+    tag TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    UNIQUE(entity_type, entity_id, tag)
+);
+
+CREATE INDEX IF NOT EXISTS idx_transaction_tags_tag ON transaction_tags(tag);
+
+CREATE TABLE IF NOT EXISTS app_lock_config (
+    id TEXT PRIMARY KEY,
+    pin_hash TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL
+);
 "#;
 
 pub const DUCKDB_SCHEMA_DDL: &str = r#"

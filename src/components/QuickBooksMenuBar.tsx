@@ -14,21 +14,27 @@ import {
   Home,
   Keyboard,
   Landmark,
+  LayoutDashboard,
   Lock,
   Monitor,
   Moon,
   Package,
+  PieChart,
   Receipt,
   Scale,
   ScrollText,
+  Search,
   Settings,
   Sun,
+  TrendingUp,
   Upload,
+  User,
   Users,
   Wallet,
   X,
 } from "lucide-react";
 import { NavSection } from "../App";
+import { WorkspaceViewMode } from "../types/ledger";
 import { ArSubTab } from "./CustomersArView";
 import { ApSubTab } from "./VendorsApView";
 import { BankingSubTab } from "./BankingView";
@@ -36,6 +42,7 @@ import { CompanyOpsSubTab } from "./OperationsView";
 import { ReportSubTab } from "./ReportsView";
 import { SettingsTab } from "./CompanySettingsModal";
 import { AccountantToolTab } from "./AccountantToolsModal";
+import { PlanningSubTab } from "./PlanningAndToolsView";
 
 export interface QuickBooksMenuActionProps {
   companyName: string;
@@ -61,6 +68,8 @@ export interface QuickBooksMenuActionProps {
       | "JOURNAL"
       | "REGISTER"
       | "REPORTS"
+      | "DASHBOARDS"
+      | "PLANNING"
       | "QB_IMPORT",
     options?: {
       accountId?: string;
@@ -69,12 +78,17 @@ export interface QuickBooksMenuActionProps {
       apSubTab?: ApSubTab;
       bankingSubTab?: BankingSubTab;
       opsSubTab?: CompanyOpsSubTab;
+      planningSubTab?: PlanningSubTab;
       journalPresetMemo?: string;
       journalPresetSource?: string;
     }
   ) => void;
   onSelectWindow: (win: NavSection) => void;
   onCloseAllWindows: () => void;
+  viewMode: WorkspaceViewMode;
+  onSetViewMode: (mode: WorkspaceViewMode) => void;
+  onOpenCommandPalette?: () => void;
+  onLockApp?: () => void;
   onOpenSettingsTab: (tab: SettingsTab) => void;
   onOpenAccountantTool?: (tab: AccountantToolTab) => void;
   onOpenFormsModal?: (tab: "CHECKS" | "TEMPLATES" | "ATTACHMENTS") => void;
@@ -108,6 +122,10 @@ export const QuickBooksMenuBar: React.FC<QuickBooksMenuActionProps> = ({
   onNavigate,
   onSelectWindow,
   onCloseAllWindows,
+  viewMode,
+  onSetViewMode,
+  onOpenCommandPalette,
+  onLockApp,
   onOpenSettingsTab,
   onOpenAccountantTool,
   onOpenFormsModal,
@@ -540,6 +558,11 @@ export const QuickBooksMenuBar: React.FC<QuickBooksMenuActionProps> = ({
             onNavigate("BANKING", { bankingSubTab: "BANK_FEEDS" }),
         },
         {
+          label: "Connect Live Bank (SimpleFIN / Plaid)...",
+          onClick: () =>
+            onNavigate("BANKING", { bankingSubTab: "LIVE_SYNC" }),
+        },
+        {
           label: "Bank Feed Categorization Rules",
           onClick: () => onNavigate("BANKING", { bankingSubTab: "RULES" }),
         },
@@ -762,7 +785,93 @@ export const QuickBooksMenuBar: React.FC<QuickBooksMenuActionProps> = ({
       active: activeNav === "REPORTS",
       onClick: () => onNavigate("REPORTS", { reportSubTab: "PNL" }),
     },
+    {
+      label: "Dashboards",
+      icon: <LayoutDashboard className="w-4 h-4 text-violet-400" />,
+      active: activeNav === "DASHBOARDS",
+      onClick: () => onNavigate("DASHBOARDS"),
+    },
+    {
+      label: "Forecast & Vault",
+      icon: <TrendingUp className="w-4 h-4 text-emerald-400" />,
+      active: activeNav === "PLANNING",
+      onClick: () => onNavigate("PLANNING", { planningSubTab: "FORECAST" }),
+    },
   ];
+
+  const personalIconBarButtons: typeof iconBarButtons = [
+    {
+      label: "Overview",
+      icon: <Home className="w-4 h-4 text-violet-400" />,
+      active: activeNav === "HOME",
+      onClick: () => onNavigate("HOME"),
+    },
+    {
+      label: "Dashboards",
+      icon: <LayoutDashboard className="w-4 h-4 text-violet-300" />,
+      active: activeNav === "DASHBOARDS",
+      dividerAfter: true,
+      onClick: () => onNavigate("DASHBOARDS"),
+    },
+    {
+      label: "Checkbook",
+      icon: <ScrollText className="w-4 h-4 text-sky-400" />,
+      active: activeNav === "ACCOUNT_REGISTER",
+      onClick: () => onNavigate("REGISTER"),
+    },
+    {
+      label: "My Accounts",
+      icon: <FolderTree className="w-4 h-4 text-emerald-400" />,
+      active: activeNav === "CHART_OF_ACCOUNTS",
+      dividerAfter: true,
+      onClick: () => onNavigate("COA"),
+    },
+    {
+      label: "Bank Sync",
+      icon: <Wallet className="w-4 h-4 text-emerald-400" />,
+      onClick: () => onNavigate("BANKING", { bankingSubTab: "LIVE_SYNC" }),
+    },
+    {
+      label: "Reconcile",
+      icon: <CheckCircle2 className="w-4 h-4 text-indigo-400" />,
+      dividerAfter: true,
+      onClick: () => onNavigate("BANKING", { bankingSubTab: "RECONCILE" }),
+    },
+    {
+      label: "Forecast/Goals",
+      icon: <TrendingUp className="w-4 h-4 text-emerald-400" />,
+      active: activeNav === "PLANNING",
+      onClick: () => onNavigate("PLANNING", { planningSubTab: "FORECAST" }),
+    },
+    {
+      label: "Recurring",
+      icon: <CalendarClock className="w-4 h-4 text-purple-400" />,
+      onClick: () => onNavigate("COMPANY_OPS", { opsSubTab: "MEMORIZED" }),
+    },
+    {
+      label: "Budgets",
+      icon: <PieChart className="w-4 h-4 text-amber-400" />,
+      dividerAfter: true,
+      onClick: () => onNavigate("COMPANY_OPS", { opsSubTab: "BUDGETS" }),
+    },
+    {
+      label: "Reports",
+      icon: <BarChart3 className="w-4 h-4 text-indigo-400" />,
+      active: activeNav === "REPORTS",
+      onClick: () => onNavigate("REPORTS", { reportSubTab: "PNL" }),
+    },
+  ];
+
+  const visibleMenus =
+    viewMode === "PERSONAL"
+      ? menus.filter((m) =>
+          ["FILE", "VIEW", "LISTS", "BANKING", "REPORTS", "WINDOW", "HELP"].includes(
+            m.id
+          )
+        )
+      : menus;
+  const visibleIconButtons =
+    viewMode === "PERSONAL" ? personalIconBarButtons : iconBarButtons;
 
   return (
     <div ref={barRef} className="select-none shrink-0 z-40">
@@ -779,7 +888,7 @@ export const QuickBooksMenuBar: React.FC<QuickBooksMenuActionProps> = ({
             </span>
           </div>
 
-          {menus.map((menu) => {
+          {visibleMenus.map((menu) => {
             const isOpen = openMenu === menu.id;
             return (
               <div key={menu.id} className="relative">
@@ -858,8 +967,57 @@ export const QuickBooksMenuBar: React.FC<QuickBooksMenuActionProps> = ({
           })}
         </div>
 
-        {/* Right Side: Switch Company, Quick Settings & OS Theme Pill */}
+        {/* Right Side: Cmd Palette, Business/Personal Switcher, Switch Company, Lock, Settings & Theme */}
         <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => onOpenCommandPalette?.()}
+            className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-slate-800/90 hover:bg-slate-700 text-[10px] font-mono text-slate-300 cursor-pointer border border-slate-700"
+            title="Command Palette & Quick Log (Ctrl+K)"
+          >
+            <Search className="w-3 h-3 text-sky-400" />
+            <span>Ctrl+K</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onLockApp?.()}
+            className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-800/90 hover:bg-slate-700 text-[10px] font-semibold text-amber-300 cursor-pointer border border-slate-700"
+            title="Lock Application (Ctrl+Shift+L)"
+          >
+            <Lock className="w-2.5 h-2.5" />
+          </button>
+
+          <div
+            className="inline-flex items-center p-0.5 rounded bg-slate-950 border border-slate-800 text-[10px]"
+            title="Switch between Full Business Accounting and Simplified Personal Finance View"
+          >
+            <button
+              type="button"
+              onClick={() => onSetViewMode("BUSINESS")}
+              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded font-semibold cursor-pointer ${
+                viewMode === "BUSINESS"
+                  ? "bg-emerald-500 text-slate-950"
+                  : "text-slate-400 hover:text-slate-200"
+              }`}
+            >
+              <Building2 className="w-2.5 h-2.5" />
+              Business
+            </button>
+            <button
+              type="button"
+              onClick={() => onSetViewMode("PERSONAL")}
+              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded font-semibold cursor-pointer ${
+                viewMode === "PERSONAL"
+                  ? "bg-violet-500 text-white"
+                  : "text-slate-400 hover:text-slate-200"
+              }`}
+            >
+              <User className="w-2.5 h-2.5" />
+              Personal
+            </button>
+          </div>
+
           <button
             onClick={onSwitchCompany}
             className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-500/15 hover:bg-emerald-500/25 text-[11px] font-semibold text-emerald-300 cursor-pointer border border-emerald-500/30"
@@ -929,7 +1087,7 @@ export const QuickBooksMenuBar: React.FC<QuickBooksMenuActionProps> = ({
       {/* 2. Classic QuickBooks Desktop Top Icon Bar */}
       {showTopIconBar && (
         <div className="px-2 py-1 bg-slate-900/90 border-b border-slate-800 flex items-center gap-0.5 overflow-x-auto">
-          {iconBarButtons.map((btn, idx) => (
+          {visibleIconButtons.map((btn, idx) => (
             <React.Fragment key={idx}>
               <button
                 type="button"

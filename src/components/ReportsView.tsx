@@ -36,6 +36,7 @@ import {
   formatSubtypeLabel,
 } from "../types/ledger";
 import { ledgerApi } from "../lib/api";
+import { exportToExcel } from "../lib/exportUtils";
 import {
   ExtendedReportTab,
   ExtendedReportsPanel,
@@ -439,6 +440,110 @@ export const ReportsView: React.FC<Props> = ({
     }
   };
 
+  const handleExportExcel = () => {
+    if (reportTab === "PNL" && activePnl) {
+      const headers = ["Section", "Code", "Account Name", "Amount", "% of Income"];
+      const rows: (string | number)[][] = [
+        ...activePnl.income_rows.map((r) => [
+          "Income",
+          r.account_code,
+          r.account_name,
+          Number((r.amount_cents / 100).toFixed(2)),
+          `${(r.pct_of_income_bps / 100).toFixed(2)}%`,
+        ]),
+        ...activePnl.expense_rows.map((r) => [
+          "Expense",
+          r.account_code,
+          r.account_name,
+          Number((r.amount_cents / 100).toFixed(2)),
+          `${(r.pct_of_income_bps / 100).toFixed(2)}%`,
+        ]),
+        [
+          "NET INCOME",
+          "",
+          "",
+          Number((activePnl.net_income_cents / 100).toFixed(2)),
+          "",
+        ],
+      ];
+      exportToExcel(
+        `profit-and-loss-${basis.toLowerCase()}-${startDate}-to-${endDate}.xls`,
+        "ProfitAndLoss",
+        headers,
+        rows
+      );
+    } else if (reportTab === "BS" && activeBs) {
+      const headers = ["Section", "Code", "Account Name", "Balance"];
+      const rows: (string | number)[][] = [
+        ...activeBs.current_asset_rows.map((r) => ["Current Asset", r.account_code, r.account_name, Number((r.amount_cents / 100).toFixed(2))]),
+        ...activeBs.fixed_asset_rows.map((r) => ["Fixed Asset", r.account_code, r.account_name, Number((r.amount_cents / 100).toFixed(2))]),
+        ...activeBs.current_liability_rows.map((r) => ["Current Liability", r.account_code, r.account_name, Number((r.amount_cents / 100).toFixed(2))]),
+        ...activeBs.long_term_liability_rows.map((r) => ["Long-Term Liability", r.account_code, r.account_name, Number((r.amount_cents / 100).toFixed(2))]),
+        ...activeBs.equity_rows.map((r) => ["Equity", r.account_code, r.account_name, Number((r.amount_cents / 100).toFixed(2))]),
+      ];
+      exportToExcel(`balance-sheet-${asOfDate}.xls`, "BalanceSheet", headers, rows);
+    } else if (reportTab === "TB" && activeTb) {
+      const headers = ["Code", "Account Name", "Type", "Subtype", "Debit", "Credit"];
+      const rows = activeTb.rows.map((r) => [
+        r.account_code,
+        r.account_name,
+        r.account_type,
+        r.account_subtype,
+        Number((r.debit_balance_cents / 100).toFixed(2)),
+        Number((r.credit_balance_cents / 100).toFixed(2)),
+      ]);
+      exportToExcel(`trial-balance-${asOfDate}.xls`, "TrialBalance", headers, rows);
+    } else if (reportTab === "CF" && activeCf) {
+      const headers = ["Activity", "Item", "Amount"];
+      const rows: (string | number)[][] = [
+        ["Summary", "Net Income", Number((activeCf.net_income_cents / 100).toFixed(2))],
+        ...activeCf.operating_adjustments.map((i) => [
+          "Operating",
+          i.account_name,
+          Number((i.amount_cents / 100).toFixed(2)),
+        ]),
+        ...activeCf.investing_activities.map((i) => [
+          "Investing",
+          i.account_name,
+          Number((i.amount_cents / 100).toFixed(2)),
+        ]),
+        ...activeCf.financing_activities.map((i) => [
+          "Financing",
+          i.account_name,
+          Number((i.amount_cents / 100).toFixed(2)),
+        ]),
+        ["Summary", "Ending Cash", Number((activeCf.ending_cash_cents / 100).toFixed(2))],
+      ];
+      exportToExcel(`cash-flow-${startDate}-to-${endDate}.xls`, "CashFlow", headers, rows);
+    } else if (reportTab === "AR_AGING" && activeAr) {
+      const headers = ["Customer", "Current", "1-30", "31-60", "61-90", "90+", "Total"];
+      const rows = activeAr.customer_rows.map((r) => [
+        r.customer_name,
+        Number((r.current_cents / 100).toFixed(2)),
+        Number((r.days_1_30_cents / 100).toFixed(2)),
+        Number((r.days_31_60_cents / 100).toFixed(2)),
+        Number((r.days_61_90_cents / 100).toFixed(2)),
+        Number((r.over_90_cents / 100).toFixed(2)),
+        Number((r.total_balance_cents / 100).toFixed(2)),
+      ]);
+      exportToExcel(`ar-aging-${asOfDate}.xls`, "ARAging", headers, rows);
+    } else if (reportTab === "AP_AGING" && activeAp) {
+      const headers = ["Vendor", "Current", "1-30", "31-60", "61-90", "90+", "Total"];
+      const rows = activeAp.vendor_rows.map((r) => [
+        r.vendor_name,
+        Number((r.current_cents / 100).toFixed(2)),
+        Number((r.days_1_30_cents / 100).toFixed(2)),
+        Number((r.days_31_60_cents / 100).toFixed(2)),
+        Number((r.days_61_90_cents / 100).toFixed(2)),
+        Number((r.over_90_cents / 100).toFixed(2)),
+        Number((r.total_balance_cents / 100).toFixed(2)),
+      ]);
+      exportToExcel(`ap-aging-${asOfDate}.xls`, "APAging", headers, rows);
+    } else {
+      exportCsv();
+    }
+  };
+
   const usesDateRange =
     reportTab === "PNL" ||
     reportTab === "PNL_CLASS" ||
@@ -731,6 +836,13 @@ export const ReportsView: React.FC<Props> = ({
             >
               <Download className="w-3.5 h-3.5 text-emerald-400" />
               CSV
+            </button>
+            <button
+              onClick={handleExportExcel}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-sky-300 cursor-pointer"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5 text-sky-400" />
+              Excel
             </button>
           </div>
         </div>

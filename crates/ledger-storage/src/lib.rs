@@ -1,8 +1,11 @@
 pub mod accountant_repo;
+pub mod analytics_suite;
 pub mod ap_repo;
 pub mod ar_repo;
+pub mod bank_sync;
 pub mod banking_repo;
 pub mod commercial_repo;
+pub mod dashboard_repo;
 pub mod enterprise_parity;
 pub mod enterprise_repo;
 pub mod entities_repo;
@@ -382,12 +385,209 @@ impl LedgerStorage {
                 .map_err(|e| LedgerError::Storage(e.to_string()))?;
         }
 
-        if input.seed_sample_data && input.template != ChartTemplate::Blank {
-            self.seed_sample_transactions()?;
+        if input.seed_sample_data {
+            match input.template {
+                ChartTemplate::PersonalFinance => self.seed_personal_sample_transactions()?,
+                ChartTemplate::Blank => {}
+                _ => self.seed_sample_transactions()?,
+            }
         }
 
         self.get_company_metadata()?
             .ok_or_else(|| LedgerError::NotFound("Company metadata missing after init".to_string()))
+    }
+
+    /// Seeds realistic personal finance transactions for the current month using PersonalFinance COA.
+    pub fn seed_personal_sample_transactions(&mut self) -> LedgerResult<()> {
+        let code_map = self.get_account_code_to_id_map()?;
+        let get_id = |code: &str| -> LedgerResult<String> {
+            code_map.get(code).cloned().ok_or_else(|| {
+                LedgerError::NotFound(format!("Required personal account code '{}' not found", code))
+            })
+        };
+
+        let ym = Utc::now().format("%Y-%m").to_string();
+        let d = |day: &str| format!("{ym}-{day}");
+
+        let personal_entries = vec![
+            NewJournalEntryInput {
+                entry_number: Some("PF-0001".to_string()),
+                entry_date: d("01"),
+                memo: "Starting balances — Checking, Savings, Investments & Card".to_string(),
+                post_immediately: true,
+                source_type: Some("OPENING_BALANCE".to_string()),
+                lines: vec![
+                    NewJournalLineInput {
+                        account_id: get_id("1000")?,
+                        description: "Personal Checking starting balance".to_string(),
+                        debit_cents: 640_000,
+                        credit_cents: 0,
+                    },
+                    NewJournalLineInput {
+                        account_id: get_id("1050")?,
+                        description: "High-Yield Savings starting balance".to_string(),
+                        debit_cents: 1_850_000,
+                        credit_cents: 0,
+                    },
+                    NewJournalLineInput {
+                        account_id: get_id("1400")?,
+                        description: "Brokerage portfolio starting balance".to_string(),
+                        debit_cents: 3_200_000,
+                        credit_cents: 0,
+                    },
+                    NewJournalLineInput {
+                        account_id: get_id("2100")?,
+                        description: "Everyday Credit Card carried balance".to_string(),
+                        debit_cents: 0,
+                        credit_cents: 85_000,
+                    },
+                    NewJournalLineInput {
+                        account_id: get_id("3000")?,
+                        description: "Opening Net Worth offset".to_string(),
+                        debit_cents: 0,
+                        credit_cents: 5_605_000,
+                    },
+                ],
+            },
+            NewJournalEntryInput {
+                entry_number: Some("PF-0002".to_string()),
+                entry_date: d("01"),
+                memo: "Direct Deposit — Bi-weekly Paycheck".to_string(),
+                post_immediately: true,
+                source_type: Some("PERSONAL_INCOME".to_string()),
+                lines: vec![
+                    NewJournalLineInput {
+                        account_id: get_id("1000")?,
+                        description: "Paycheck direct deposit to Personal Checking".to_string(),
+                        debit_cents: 345_000,
+                        credit_cents: 0,
+                    },
+                    NewJournalLineInput {
+                        account_id: get_id("4000")?,
+                        description: "Net salary income".to_string(),
+                        debit_cents: 0,
+                        credit_cents: 345_000,
+                    },
+                ],
+            },
+            NewJournalEntryInput {
+                entry_number: Some("PF-0003".to_string()),
+                entry_date: d("02"),
+                memo: "Monthly Apartment Rent".to_string(),
+                post_immediately: true,
+                source_type: Some("PERSONAL_EXPENSE".to_string()),
+                lines: vec![
+                    NewJournalLineInput {
+                        account_id: get_id("6000")?,
+                        description: "Monthly rent payment".to_string(),
+                        debit_cents: 185_000,
+                        credit_cents: 0,
+                    },
+                    NewJournalLineInput {
+                        account_id: get_id("1000")?,
+                        description: "Paid from Personal Checking".to_string(),
+                        debit_cents: 0,
+                        credit_cents: 185_000,
+                    },
+                ],
+            },
+            NewJournalEntryInput {
+                entry_number: Some("PF-0004".to_string()),
+                entry_date: d("03"),
+                memo: "Trader Joe's & Weekly Groceries".to_string(),
+                post_immediately: true,
+                source_type: Some("PERSONAL_EXPENSE".to_string()),
+                lines: vec![
+                    NewJournalLineInput {
+                        account_id: get_id("6100")?,
+                        description: "Weekly household groceries".to_string(),
+                        debit_cents: 42_000,
+                        credit_cents: 0,
+                    },
+                    NewJournalLineInput {
+                        account_id: get_id("2100")?,
+                        description: "Charged to Everyday Credit Card".to_string(),
+                        debit_cents: 0,
+                        credit_cents: 42_000,
+                    },
+                ],
+            },
+            NewJournalEntryInput {
+                entry_number: Some("PF-0005".to_string()),
+                entry_date: d("04"),
+                memo: "Electric & Fiber Internet Auto-Pay".to_string(),
+                post_immediately: true,
+                source_type: Some("PERSONAL_EXPENSE".to_string()),
+                lines: vec![
+                    NewJournalLineInput {
+                        account_id: get_id("6300")?,
+                        description: "Home electric & fiber internet".to_string(),
+                        debit_cents: 19_500,
+                        credit_cents: 0,
+                    },
+                    NewJournalLineInput {
+                        account_id: get_id("1000")?,
+                        description: "Auto-paid from Personal Checking".to_string(),
+                        debit_cents: 0,
+                        credit_cents: 19_500,
+                    },
+                ],
+            },
+            NewJournalEntryInput {
+                entry_number: Some("PF-0006".to_string()),
+                entry_date: d("05"),
+                memo: "Coffee Shops, Dining Out & Streaming Bundle".to_string(),
+                post_immediately: true,
+                source_type: Some("PERSONAL_EXPENSE".to_string()),
+                lines: vec![
+                    NewJournalLineInput {
+                        account_id: get_id("6200")?,
+                        description: "Restaurants & coffee".to_string(),
+                        debit_cents: 11_000,
+                        credit_cents: 0,
+                    },
+                    NewJournalLineInput {
+                        account_id: get_id("6600")?,
+                        description: "Music & streaming subscriptions".to_string(),
+                        debit_cents: 4_500,
+                        credit_cents: 0,
+                    },
+                    NewJournalLineInput {
+                        account_id: get_id("2100")?,
+                        description: "Charged to Everyday Credit Card".to_string(),
+                        debit_cents: 0,
+                        credit_cents: 15_500,
+                    },
+                ],
+            },
+            NewJournalEntryInput {
+                entry_number: Some("PF-0007".to_string()),
+                entry_date: d("06"),
+                memo: "Monthly Auto-Transfer to High-Yield Savings".to_string(),
+                post_immediately: true,
+                source_type: Some("TRANSFER".to_string()),
+                lines: vec![
+                    NewJournalLineInput {
+                        account_id: get_id("1050")?,
+                        description: "Transfer into High-Yield Savings".to_string(),
+                        debit_cents: 60_000,
+                        credit_cents: 0,
+                    },
+                    NewJournalLineInput {
+                        account_id: get_id("1000")?,
+                        description: "Transfer from Personal Checking".to_string(),
+                        debit_cents: 0,
+                        credit_cents: 60_000,
+                    },
+                ],
+            },
+        ];
+
+        for entry in personal_entries {
+            self.create_journal_entry(entry)?;
+        }
+
+        Ok(())
     }
 
     /// Seeds realistic SMB double-entry transactions for exploring the Chart of Accounts, Register, and Reports.

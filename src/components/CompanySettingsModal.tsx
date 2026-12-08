@@ -285,6 +285,11 @@ export const CompanySettingsModal: React.FC<Props> = ({
                       badge: "34 Accounts",
                     },
                     {
+                      value: "PersonalFinance",
+                      label: "Personal Finance (Checking, Cards, Living Categories)",
+                      badge: "23 Accounts",
+                    },
+                    {
                       value: "Blank",
                       label: "Blank (System Equity Only)",
                       badge: "2 Accounts",

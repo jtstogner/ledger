@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 pub enum ChartTemplate {
     ServiceBusiness,
     RetailBusiness,
+    PersonalFinance,
     Blank,
 }
 
@@ -40,6 +41,182 @@ pub fn get_seed_accounts(template: ChartTemplate) -> Vec<SeedAccountSpec> {
     ];
 
     if template == ChartTemplate::Blank {
+        return base;
+    }
+
+    if template == ChartTemplate::PersonalFinance {
+        let personal = vec![
+            SeedAccountSpec {
+                code: "1000",
+                name: "Personal Checking",
+                subtype: AccountSubtype::Bank,
+                parent_code: None,
+                description: "Primary everyday household checking account",
+                is_system: false,
+            },
+            SeedAccountSpec {
+                code: "1050",
+                name: "High-Yield Savings",
+                subtype: AccountSubtype::Bank,
+                parent_code: None,
+                description: "Emergency fund and personal savings",
+                is_system: false,
+            },
+            SeedAccountSpec {
+                code: "1080",
+                name: "Cash Wallet",
+                subtype: AccountSubtype::Bank,
+                parent_code: None,
+                description: "Physical cash on hand",
+                is_system: false,
+            },
+            SeedAccountSpec {
+                code: "1400",
+                name: "Brokerage & Investments",
+                subtype: AccountSubtype::OtherAsset,
+                parent_code: None,
+                description: "Taxable brokerage stocks, ETFs, and mutual funds",
+                is_system: false,
+            },
+            SeedAccountSpec {
+                code: "1450",
+                name: "Retirement (401k / IRA)",
+                subtype: AccountSubtype::OtherAsset,
+                parent_code: None,
+                description: "Tax-advantaged retirement accounts",
+                is_system: false,
+            },
+            SeedAccountSpec {
+                code: "1500",
+                name: "Home & Vehicles",
+                subtype: AccountSubtype::FixedAsset,
+                parent_code: None,
+                description: "Real estate and personal vehicles",
+                is_system: false,
+            },
+            SeedAccountSpec {
+                code: "2100",
+                name: "Everyday Credit Card",
+                subtype: AccountSubtype::CreditCard,
+                parent_code: None,
+                description: "Primary personal rewards credit card",
+                is_system: false,
+            },
+            SeedAccountSpec {
+                code: "2700",
+                name: "Mortgage & Auto Loans",
+                subtype: AccountSubtype::LongTermLiability,
+                parent_code: None,
+                description: "Home mortgage, auto loans, and student loans",
+                is_system: false,
+            },
+            SeedAccountSpec {
+                code: "4000",
+                name: "Salary & Paychecks",
+                subtype: AccountSubtype::Income,
+                parent_code: None,
+                description: "Net take-home pay and regular wages",
+                is_system: false,
+            },
+            SeedAccountSpec {
+                code: "4100",
+                name: "Side Income & Freelance",
+                subtype: AccountSubtype::Income,
+                parent_code: None,
+                description: "Consulting, gig work, and rebates",
+                is_system: false,
+            },
+            SeedAccountSpec {
+                code: "4200",
+                name: "Interest & Dividends",
+                subtype: AccountSubtype::OtherIncome,
+                parent_code: None,
+                description: "Bank interest, dividends, and cashback rewards",
+                is_system: false,
+            },
+            SeedAccountSpec {
+                code: "6000",
+                name: "Housing & Rent",
+                subtype: AccountSubtype::Expense,
+                parent_code: None,
+                description: "Monthly rent or mortgage housing costs",
+                is_system: false,
+            },
+            SeedAccountSpec {
+                code: "6100",
+                name: "Groceries",
+                subtype: AccountSubtype::Expense,
+                parent_code: None,
+                description: "Supermarket and household food purchases",
+                is_system: false,
+            },
+            SeedAccountSpec {
+                code: "6200",
+                name: "Dining & Coffee",
+                subtype: AccountSubtype::Expense,
+                parent_code: None,
+                description: "Restaurants, cafes, and takeout",
+                is_system: false,
+            },
+            SeedAccountSpec {
+                code: "6300",
+                name: "Utilities & Internet",
+                subtype: AccountSubtype::Expense,
+                parent_code: None,
+                description: "Electricity, water, gas, phone, and internet",
+                is_system: false,
+            },
+            SeedAccountSpec {
+                code: "6400",
+                name: "Transportation & Fuel",
+                subtype: AccountSubtype::Expense,
+                parent_code: None,
+                description: "Gas, transit, parking, and vehicle upkeep",
+                is_system: false,
+            },
+            SeedAccountSpec {
+                code: "6500",
+                name: "Healthcare & Medical",
+                subtype: AccountSubtype::Expense,
+                parent_code: None,
+                description: "Doctors, pharmacy, dental, and vision",
+                is_system: false,
+            },
+            SeedAccountSpec {
+                code: "6600",
+                name: "Subscriptions & Streaming",
+                subtype: AccountSubtype::Expense,
+                parent_code: None,
+                description: "Streaming media, music, cloud, and memberships",
+                is_system: false,
+            },
+            SeedAccountSpec {
+                code: "6700",
+                name: "Shopping & Personal",
+                subtype: AccountSubtype::Expense,
+                parent_code: None,
+                description: "Clothing, electronics, and household supplies",
+                is_system: false,
+            },
+            SeedAccountSpec {
+                code: "6800",
+                name: "Travel & Entertainment",
+                subtype: AccountSubtype::Expense,
+                parent_code: None,
+                description: "Flights, hotels, concerts, and hobbies",
+                is_system: false,
+            },
+            SeedAccountSpec {
+                code: "6900",
+                name: "Insurance & Taxes",
+                subtype: AccountSubtype::Expense,
+                parent_code: None,
+                description: "Auto, renters/home insurance, and personal taxes",
+                is_system: false,
+            },
+        ];
+        base.extend(personal);
+        base.sort_by(|a, b| a.code.cmp(b.code));
         return base;
     }
 
@@ -330,5 +507,24 @@ pub fn get_seed_accounts(template: ChartTemplate) -> Vec<SeedAccountSpec> {
     base.extend(smb);
     base.sort_by(|a, b| a.code.cmp(b.code));
     base
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    #[test]
+    fn personal_finance_template_has_unique_codes_and_expected_accounts() {
+        let specs = get_seed_accounts(ChartTemplate::PersonalFinance);
+        let mut codes = HashSet::new();
+        for s in &specs {
+            assert!(codes.insert(s.code), "Duplicate account code {}", s.code);
+        }
+        assert!(codes.contains("1000"));
+        assert!(codes.contains("2100"));
+        assert!(codes.contains("4000"));
+        assert!(codes.contains("6100"));
+    }
 }
 

@@ -1150,4 +1150,184 @@ export const ledgerApi = {
   ): Promise<import("../types/ledger").FxRevaluationResult> {
     return invoke("post_fx_revaluation", { input });
   },
+
+  listBankSyncConnections(): Promise<
+    import("../types/ledger").BankSyncConnectionSummary[]
+  > {
+    return invoke("list_bank_sync_connections");
+  },
+
+  connectSimpleFin(
+    input: import("../types/ledger").ConnectSimpleFinInput
+  ): Promise<import("../types/ledger").BankSyncConnectionSummary> {
+    return invoke("connect_simplefin", { input });
+  },
+
+  connectPlaid(
+    input: import("../types/ledger").ConnectPlaidInput
+  ): Promise<import("../types/ledger").BankSyncConnectionSummary> {
+    return invoke("connect_plaid", { input });
+  },
+
+  mapBankSyncAccount(
+    linkId: string,
+    ledgerAccountId: string | null
+  ): Promise<import("../types/ledger").BankSyncAccountLink> {
+    return invoke("map_bank_sync_account", { linkId, ledgerAccountId });
+  },
+
+  syncBankConnection(
+    connectionId: string,
+    daysBack: number
+  ): Promise<import("../types/ledger").BankSyncRunResult> {
+    return invoke("sync_bank_connection", { connectionId, daysBack });
+  },
+
+  deleteBankSyncConnection(connectionId: string): Promise<void> {
+    return invoke("delete_bank_sync_connection", { connectionId });
+  },
+
+  listDashboards(): Promise<import("../types/ledger").CustomDashboard[]> {
+    return invoke("list_dashboards");
+  },
+
+  createDashboard(
+    input: import("../types/ledger").NewDashboardInput
+  ): Promise<import("../types/ledger").CustomDashboard> {
+    return invoke("create_dashboard", { input });
+  },
+
+  deleteDashboard(dashboardId: string): Promise<void> {
+    return invoke("delete_dashboard", { dashboardId });
+  },
+
+  upsertDashboardWidget(
+    input: import("../types/ledger").UpsertWidgetInput
+  ): Promise<import("../types/ledger").DashboardWidget> {
+    return invoke("upsert_dashboard_widget", { input });
+  },
+
+  deleteDashboardWidget(widgetId: string): Promise<void> {
+    return invoke("delete_dashboard_widget", { widgetId });
+  },
+
+  reorderDashboardWidgets(
+    dashboardId: string,
+    orderedIds: string[]
+  ): Promise<void> {
+    return invoke("reorder_dashboard_widgets", { dashboardId, orderedIds });
+  },
+
+  runReadonlyWidgetSql(
+    sql: string
+  ): Promise<import("../types/ledger").WidgetQueryResult> {
+    return invoke("run_readonly_widget_sql", { sql });
+  },
+
+  getDashboardMonthlyTrend(
+    months: number
+  ): Promise<import("../types/ledger").MonthlyTrendPoint[]> {
+    return invoke("get_dashboard_monthly_trend", { months });
+  },
+
+  getCashFlowForecast(
+    days: number
+  ): Promise<import("../types/ledger").CashFlowForecastReport> {
+    return invoke("get_cash_flow_forecast", { days });
+  },
+
+  listFinancialGoals(): Promise<import("../types/ledger").FinancialGoal[]> {
+    return invoke("list_financial_goals");
+  },
+
+  upsertFinancialGoal(
+    input: import("../types/ledger").UpsertFinancialGoalInput
+  ): Promise<import("../types/ledger").FinancialGoal> {
+    return invoke("upsert_financial_goal", { input });
+  },
+
+  deleteFinancialGoal(id: string): Promise<void> {
+    return invoke("delete_financial_goal", { id });
+  },
+
+  calculateDebtPayoffPlan(
+    extraMonthlyCents: number,
+    strategy: string
+  ): Promise<import("../types/ledger").DebtPayoffSimulation> {
+    return invoke("calculate_debt_payoff_plan", {
+      extraMonthlyCents,
+      strategy,
+    });
+  },
+
+  getSmartAlerts(): Promise<import("../types/ledger").SmartAlert[]> {
+    return invoke("get_smart_alerts");
+  },
+
+  listAllTags(): Promise<import("../types/ledger").TagUsageSummary[]> {
+    return invoke("list_all_tags");
+  },
+
+  addTransactionTag(
+    entityType: string,
+    entityId: string,
+    tag: string
+  ): Promise<import("../types/ledger").TransactionTag> {
+    return invoke("add_transaction_tag", { entityType, entityId, tag });
+  },
+
+  removeTransactionTag(tagId: string): Promise<void> {
+    return invoke("remove_transaction_tag", { tagId });
+  },
+
+  listEntityTags(
+    entityType: string,
+    entityId: string
+  ): Promise<import("../types/ledger").TransactionTag[]> {
+    return invoke("list_entity_tags", { entityType, entityId });
+  },
+
+  searchTransactionsByTag(
+    tag: string
+  ): Promise<import("../types/ledger").TaggedEntrySummary[]> {
+    return invoke("search_transactions_by_tag", { tag });
+  },
+
+  listAllAttachments(): Promise<
+    import("../types/ledger").DocumentAttachment[]
+  > {
+    return invoke("list_all_attachments");
+  },
+
+  getAttachmentBase64(
+    id: string
+  ): Promise<import("../types/ledger").DocumentAttachment> {
+    return invoke("get_attachment_base64", { id });
+  },
+
+  setAppLockPin(pin: string): Promise<void> {
+    return invoke("set_app_lock_pin", { pin });
+  },
+
+  hasAppLockPin(): Promise<boolean> {
+    return invoke("has_app_lock_pin");
+  },
+
+  verifyAppLockPin(pin: string): Promise<boolean> {
+    return invoke("verify_app_lock_pin", { pin });
+  },
+
+  createLocalBackup(
+    label?: string | null
+  ): Promise<import("../types/ledger").LocalBackupEntry> {
+    return invoke("create_local_backup", { label: label ?? null });
+  },
+
+  listLocalBackups(): Promise<import("../types/ledger").LocalBackupEntry[]> {
+    return invoke("list_local_backups");
+  },
+
+  restoreLocalBackup(backupPath: string): Promise<CompanyStatusResponse> {
+    return invoke("restore_local_backup", { backupPath });
+  },
 };

@@ -23,6 +23,7 @@ import {
   ChartTemplate,
   CompanyFileEntry,
   InitCompanyInput,
+  WorkspaceViewMode,
 } from "../types/ledger";
 import { ledgerApi } from "../lib/api";
 import { ThemedSelect } from "./ThemedSelect";
@@ -31,7 +32,7 @@ interface CompanySplashScreenProps {
   themeMode: "system" | "light" | "dark";
   resolvedTheme: "light" | "dark";
   onSetThemeMode: (mode: "system" | "light" | "dark") => void;
-  onCompanyOpened: () => Promise<void>;
+  onCompanyOpened: (preferredMode?: WorkspaceViewMode) => Promise<void>;
   onOpenQbImportAfterSelect: () => Promise<void>;
 }
 
@@ -147,7 +148,9 @@ export const CompanySplashScreen: React.FC<CompanySplashScreenProps> = ({
         input,
         newFileSlug.trim() || undefined
       );
-      await onCompanyOpened();
+      await onCompanyOpened(
+        newTemplate === "PersonalFinance" ? "PERSONAL" : "BUSINESS"
+      );
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : String(err));
       setBusy(false);
@@ -195,19 +198,24 @@ export const CompanySplashScreen: React.FC<CompanySplashScreenProps> = ({
     setBusy(true);
     setError(null);
     try {
+      const isPersonal = template === "PersonalFinance";
       const isRetail = template === "RetailBusiness";
       const existing = companies.find((c) =>
-        isRetail
+        isPersonal
+          ? c.company.name.toLowerCase().includes("personal finances")
+          : isRetail
           ? c.company.name.toLowerCase().includes("summit outdoor")
           : c.company.name.toLowerCase().includes("northstar")
       );
       if (existing) {
         await ledgerApi.switchCompanyFile(existing.db_path);
-        await onCompanyOpened();
+        await onCompanyOpened(isPersonal ? "PERSONAL" : "BUSINESS");
         return;
       }
 
-      const name = isRetail
+      const name = isPersonal
+        ? "My Personal Finances (Sample Individual)"
+        : isRetail
         ? "Summit Outdoor Gear Inc. (Sample Retail)"
         : "Northstar Engineering LLC (Sample Service)";
       await ledgerApi.createNewCompanyFile({
@@ -218,7 +226,7 @@ export const CompanySplashScreen: React.FC<CompanySplashScreenProps> = ({
         template,
         seed_sample_data: true,
       });
-      await onCompanyOpened();
+      await onCompanyOpened(isPersonal ? "PERSONAL" : "BUSINESS");
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : String(err));
       setBusy(false);
@@ -590,7 +598,7 @@ export const CompanySplashScreen: React.FC<CompanySplashScreenProps> = ({
                     <Sparkles className="w-3.5 h-3.5 text-amber-400" />
                     Open a Sample Company File
                   </div>
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className="grid grid-cols-3 gap-2">
                     <button
                       type="button"
                       disabled={busy}
@@ -619,6 +627,21 @@ export const CompanySplashScreen: React.FC<CompanySplashScreenProps> = ({
                       </div>
                       <div className="text-[10px] text-slate-400 truncate">
                         Summit Outdoor Gear
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() =>
+                        void handleOpenSampleCompany("PersonalFinance")
+                      }
+                      className="p-2 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-left text-[11px] text-slate-300 cursor-pointer transition"
+                    >
+                      <div className="font-semibold text-violet-300">
+                        Personal Sample
+                      </div>
+                      <div className="text-[10px] text-slate-400 truncate">
+                        Individual / Household
                       </div>
                     </button>
                   </div>
@@ -691,6 +714,11 @@ export const CompanySplashScreen: React.FC<CompanySplashScreenProps> = ({
                         value: "RetailBusiness",
                         label:
                           "Retail / Wholesale / Inventory Business (COGS & Inventory COA)",
+                      },
+                      {
+                        value: "PersonalFinance",
+                        label:
+                          "Personal Finance (Checking, Savings, Credit Cards, Household Budget)",
                       },
                       {
                         value: "Blank",

@@ -33,7 +33,13 @@ export type ReportEngine = "Sqlite" | "DuckDb";
 
 export type AccountingBasis = "Accrual" | "Cash";
 
-export type ChartTemplate = "ServiceBusiness" | "RetailBusiness" | "Blank";
+export type ChartTemplate =
+  | "ServiceBusiness"
+  | "RetailBusiness"
+  | "PersonalFinance"
+  | "Blank";
+
+export type WorkspaceViewMode = "BUSINESS" | "PERSONAL";
 
 export interface CompanyMetadata {
   id: string;
@@ -2569,6 +2575,222 @@ export interface FxRevaluationResult {
   gain_loss_cents: number;
   original_usd_cents: number;
   revalued_usd_cents: number;
+}
+
+export interface BankSyncAccountLink {
+  id: string;
+  connection_id: string;
+  remote_account_id: string;
+  remote_account_name: string;
+  remote_institution: string;
+  remote_mask: string;
+  remote_balance_cents: number;
+  ledger_account_id: string | null;
+  ledger_account_name: string | null;
+  updated_at: string;
+}
+
+export interface BankSyncConnectionSummary {
+  id: string;
+  provider: "SIMPLEFIN" | "PLAID";
+  label: string;
+  environment: string;
+  masked_credential: string;
+  last_synced_at: string | null;
+  last_error: string | null;
+  created_at: string;
+  links: BankSyncAccountLink[];
+}
+
+export interface ConnectSimpleFinInput {
+  label: string;
+  setup_token: string;
+}
+
+export interface ConnectPlaidInput {
+  label: string;
+  environment: string;
+  client_id: string;
+  client_secret: string;
+  access_token?: string | null;
+  public_token?: string | null;
+}
+
+export interface BankSyncRunResult {
+  connection_id: string;
+  provider: string;
+  accounts_discovered: number;
+  accounts_linked: number;
+  transactions_fetched: number;
+  transactions_inserted: number;
+  warnings: string[];
+  synced_at: string;
+}
+
+export interface DashboardWidget {
+  id: string;
+  dashboard_id: string;
+  title: string;
+  widget_type: string;
+  size: "SMALL" | "WIDE" | "FULL" | string;
+  sort_order: number;
+  config_json: string;
+  created_at: string;
+}
+
+export interface CustomDashboard {
+  id: string;
+  name: string;
+  view_mode: WorkspaceViewMode;
+  description: string;
+  is_default: boolean;
+  created_at: string;
+  widgets: DashboardWidget[];
+}
+
+export interface NewDashboardInput {
+  name: string;
+  view_mode: WorkspaceViewMode;
+  description: string;
+}
+
+export interface UpsertWidgetInput {
+  id?: string | null;
+  dashboard_id: string;
+  title: string;
+  widget_type: string;
+  size: string;
+  sort_order: number;
+  config_json: string;
+}
+
+export interface WidgetQueryResult {
+  columns: string[];
+  rows: string[][];
+  row_count: number;
+  elapsed_us: number;
+}
+
+export interface MonthlyTrendPoint {
+  month: string;
+  income_cents: number;
+  expense_cents: number;
+  net_cents: number;
+}
+
+export interface CashFlowEvent {
+  date: string;
+  label: string;
+  source_type: string;
+  amount_cents: number;
+}
+
+export interface CashFlowForecastPoint {
+  date: string;
+  balance_cents: number;
+  inflow_cents: number;
+  outflow_cents: number;
+  event_count: number;
+}
+
+export interface CashFlowForecastReport {
+  horizon_days: number;
+  starting_cash_cents: number;
+  ending_cash_cents: number;
+  lowest_balance_cents: number;
+  lowest_balance_date: string;
+  total_inflows_cents: number;
+  total_outflows_cents: number;
+  cash_dip_warning: boolean;
+  points: CashFlowForecastPoint[];
+  events: CashFlowEvent[];
+}
+
+export interface FinancialGoal {
+  id: string;
+  name: string;
+  goal_type: "SAVINGS" | "DEBT" | string;
+  target_cents: number;
+  current_cents: number;
+  linked_account_id: string | null;
+  linked_account_name: string | null;
+  monthly_contribution_cents: number;
+  interest_rate_bps: number;
+  target_date: string;
+  notes: string;
+  created_at: string;
+}
+
+export interface UpsertFinancialGoalInput {
+  id?: string | null;
+  name: string;
+  goal_type: string;
+  target_cents: number;
+  current_cents: number;
+  linked_account_id?: string | null;
+  monthly_contribution_cents: number;
+  interest_rate_bps: number;
+  target_date: string;
+  notes: string;
+}
+
+export interface DebtAccountPlanItem {
+  name: string;
+  balance_cents: number;
+  apr_bps: number;
+  min_payment_cents: number;
+  payoff_month: number;
+  interest_paid_cents: number;
+}
+
+export interface DebtPayoffSimulation {
+  strategy: "SNOWBALL" | "AVALANCHE" | string;
+  extra_monthly_cents: number;
+  total_debt_cents: number;
+  months_to_debt_free: number;
+  total_interest_cents: number;
+  alternate_strategy_interest_cents: number;
+  interest_saved_cents: number;
+  items: DebtAccountPlanItem[];
+}
+
+export interface SmartAlert {
+  id: string;
+  severity: "INFO" | "WARNING" | "ALERT" | string;
+  category: string;
+  title: string;
+  detail: string;
+  action_tab: string;
+}
+
+export interface TransactionTag {
+  id: string;
+  entity_type: string;
+  entity_id: string;
+  tag: string;
+  created_at: string;
+}
+
+export interface TagUsageSummary {
+  tag: string;
+  count: number;
+}
+
+export interface TaggedEntrySummary {
+  entity_type: string;
+  entity_id: string;
+  entry_number: string;
+  entry_date: string;
+  memo: string;
+  amount_cents: number;
+  tags: string[];
+}
+
+export interface LocalBackupEntry {
+  file_name: string;
+  path: string;
+  size_bytes: number;
+  created_at: string;
 }
 
 /**

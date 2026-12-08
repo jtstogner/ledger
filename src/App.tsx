@@ -8,6 +8,7 @@ import {
   Home,
   Landmark,
   Layers,
+  LayoutDashboard,
   Lock,
   Monitor,
   Moon,
@@ -16,7 +17,9 @@ import {
   Search,
   Settings,
   ShieldCheck,
+  Sparkles,
   Sun,
+  TrendingUp,
   Upload,
   Users,
   Wallet,
@@ -32,6 +35,7 @@ import {
   NewAccountInput,
   NewJournalEntryInput,
   UpdateAccountInput,
+  WorkspaceViewMode,
   todayIsoDate,
 } from "./types/ledger";
 import { ledgerApi } from "./lib/api";
@@ -41,6 +45,14 @@ import {
   evalQuickBooksMath,
 } from "./lib/qbShortcuts";
 import { HomeWorkflowView } from "./components/HomeWorkflowView";
+import { PersonalFinanceView } from "./components/PersonalFinanceView";
+import { DashboardBuilderView } from "./components/DashboardBuilderView";
+import {
+  PlanningAndToolsView,
+  PlanningSubTab,
+} from "./components/PlanningAndToolsView";
+import { CommandPaletteModal } from "./components/CommandPaletteModal";
+import { AppLockOverlay } from "./components/AppLockOverlay";
 import { ChartOfAccountsView } from "./components/ChartOfAccountsView";
 import { ArSubTab, CustomersArView } from "./components/CustomersArView";
 import { ApSubTab, VendorsApView } from "./components/VendorsApView";
@@ -75,6 +87,8 @@ export type NavSection =
   | "JOURNAL_ENTRIES"
   | "ACCOUNT_REGISTER"
   | "REPORTS"
+  | "DASHBOARDS"
+  | "PLANNING"
   | "QB_IMPORT";
 
 const NAV_METADATA: Record<
@@ -122,6 +136,14 @@ const NAV_METADATA: Record<
     title: "Financial Statements & Reports (SQLite + DuckDB)",
     shortLabel: "Reports & Financials",
   },
+  DASHBOARDS: {
+    title: "Custom Dashboards & Widget Builder",
+    shortLabel: "Dashboards",
+  },
+  PLANNING: {
+    title: "Forecasting, Goals, Smart Alerts, Tags, Receipt Vault & Backups",
+    shortLabel: "Forecast & Vault",
+  },
   QB_IMPORT: {
     title: "QuickBooks File Import, Staging & Migration Wizard",
     shortLabel: "QuickBooks Import / Export",
@@ -146,6 +168,8 @@ export const App: React.FC = () => {
     useState<BankingSubTab>("RECONCILE");
   const [opsSubTab, setOpsSubTab] = useState<CompanyOpsSubTab>("INVENTORY");
   const [reportSubTab, setReportSubTab] = useState<ReportSubTab>("PNL");
+  const [planningSubTab, setPlanningSubTab] =
+    useState<PlanningSubTab>("FORECAST");
   const [company, setCompany] = useState<CompanyMetadata | null>(null);
   const [dbPath, setDbPath] = useState<string>("");
   const [accounts, setAccounts] = useState<AccountWithBalance[]>([]);
@@ -175,7 +199,31 @@ export const App: React.FC = () => {
   const [sidebarBalanceSearch, setSidebarBalanceSearch] = useState("");
   const [splashOpen, setSplashOpen] = useState(true);
   const [globalFindOpen, setGlobalFindOpen] = useState(false);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [appLocked, setAppLocked] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [viewMode, setViewMode] = useState<WorkspaceViewMode>("BUSINESS");
+
+  const applyViewMode = useCallback(
+    (nextMode: WorkspaceViewMode, pathKey?: string) => {
+      setViewMode(nextMode);
+      const targetPath = pathKey ?? dbPath;
+      if (targetPath) {
+        localStorage.setItem(`ledger.viewMode::${targetPath}`, nextMode);
+      }
+      if (nextMode === "PERSONAL") {
+        setActiveNav((curr) =>
+          curr === "CUSTOMERS_AR" ||
+          curr === "VENDORS_AP" ||
+          curr === "ITEMS_LIST" ||
+          curr === "JOURNAL_ENTRIES"
+            ? "HOME"
+            : curr
+        );
+      }
+    },
+    [dbPath]
+  );
 
   const openSettingsTab = useCallback((tab: SettingsTab) => {
     setSettingsInitialTab(tab);
@@ -219,6 +267,46 @@ export const App: React.FC = () => {
       const defaultBank = accs.find((a) => a.account.code === "1000");
       return defaultBank?.account.id ?? accs[0]?.account.id ?? "";
     });
+    const savedMode = localStorage.getItem(
+      `ledger.viewMode::${status.db_path}`
+    );
+    if (savedMode === "PERSONAL" || savedMode === "BUSINESS") {
+      setViewMode(savedMode);
+    } else {
+      const looksPersonal =
+        accs.some(
+          (a) =>
+            a.account.name === "Personal Checking" ||
+            a.account.name === "Groceries"
+        ) &&
+        !accs.some((a) => a.account.name === "Accounts Receivable (A/R)");
+      setViewMode(looksPersonal ? "PERSONAL" : "BUSINESS");
+    }
+  }, []);
+
+  const checkStartupAppLock = useCallback(async () => {
+    try {
+      const locked = await ledgerApi.hasAppLockPin();
+      if (locked) {
+        setAppLocked(true);
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const handleLockApp = useCallback(async () => {
+    const hasPin = await ledgerApi.hasAppLockPin();
+    if (hasPin) {
+      setAppLocked(true);
+    } else {
+      setPlanningSubTab("BACKUPS_LOCK");
+      openNavWindow("PLANNING");
+    }
+  }, [openNavWindow]);
+
+  const handleCreateQuickBackup = useCallback(async () => {
+    await ledgerApi.createLocalBackup("palette_snapshot");
   }, []);
 
   useEffect(() => {
@@ -248,6 +336,8 @@ export const App: React.FC = () => {
         | "JOURNAL"
         | "REGISTER"
         | "REPORTS"
+        | "DASHBOARDS"
+        | "PLANNING"
         | "QB_IMPORT",
       options?: {
         accountId?: string;
@@ -256,6 +346,7 @@ export const App: React.FC = () => {
         apSubTab?: ApSubTab;
         bankingSubTab?: BankingSubTab;
         opsSubTab?: CompanyOpsSubTab;
+        planningSubTab?: PlanningSubTab;
         journalPresetMemo?: string;
         journalPresetSource?: string;
       }
@@ -278,6 +369,9 @@ export const App: React.FC = () => {
       if (options?.opsSubTab) {
         setOpsSubTab(options.opsSubTab);
       }
+      if (options?.planningSubTab) {
+        setPlanningSubTab(options.planningSubTab);
+      }
       if (tab === "QB_IMPORT") {
         openSettingsTab("QB_IMPORT_EXPORT");
         return;
@@ -293,6 +387,8 @@ export const App: React.FC = () => {
         JOURNAL: "JOURNAL_ENTRIES",
         REGISTER: "ACCOUNT_REGISTER",
         REPORTS: "REPORTS",
+        DASHBOARDS: "DASHBOARDS",
+        PLANNING: "PLANNING",
       };
       openNavWindow(map[tab]);
     },
@@ -355,6 +451,19 @@ export const App: React.FC = () => {
         (target.tagName === "INPUT" ||
           target.tagName === "TEXTAREA" ||
           target.isContentEditable);
+      if (e.ctrlKey || e.metaKey) {
+        const key = e.key.toLowerCase();
+        if (key === "k") {
+          e.preventDefault();
+          setCommandPaletteOpen((prev) => !prev);
+          return;
+        }
+        if (e.shiftKey && key === "l") {
+          e.preventDefault();
+          void handleLockApp();
+          return;
+        }
+      }
       if (isEditable) return;
 
       if (e.ctrlKey || e.metaKey) {
@@ -451,15 +560,58 @@ export const App: React.FC = () => {
         a.account.account_subtype === "Inventory")
   );
 
+  const personalAllowedWindows: NavSection[] = [
+    "HOME",
+    "BANKING",
+    "COMPANY_OPS",
+    "CHART_OF_ACCOUNTS",
+    "ACCOUNT_REGISTER",
+    "REPORTS",
+    "DASHBOARDS",
+    "PLANNING",
+    "QB_IMPORT",
+  ];
+  const visibleOpenWindows =
+    viewMode === "PERSONAL"
+      ? openWindows.filter((w) => personalAllowedWindows.includes(w))
+      : openWindows;
+
+  const getWindowShortLabel = (win: NavSection): string => {
+    if (viewMode === "PERSONAL") {
+      switch (win) {
+        case "HOME":
+          return "Personal Overview";
+        case "BANKING":
+          return "Bank Sync & Reconcile";
+        case "COMPANY_OPS":
+          return "Recurring & Budgets";
+        case "CHART_OF_ACCOUNTS":
+          return "My Accounts";
+        case "ACCOUNT_REGISTER":
+          return "Checkbook";
+        case "REPORTS":
+          return "Net Worth & Spending";
+        default:
+          return NAV_METADATA[win].shortLabel;
+      }
+    }
+    return NAV_METADATA[win].shortLabel;
+  };
+
   if (splashOpen) {
     return (
       <CompanySplashScreen
         themeMode={mode}
         resolvedTheme={resolvedTheme}
         onSetThemeMode={setMode}
-        onCompanyOpened={async () => {
+        onCompanyOpened={async (preferredMode) => {
           setLoading(true);
           await refreshAll();
+          if (preferredMode) {
+            const st = await ledgerApi.getCompanyStatus();
+            applyViewMode(preferredMode, st.db_path);
+          }
+          await checkStartupAppLock();
           setActiveNav("HOME");
           setLoading(false);
           setSplashOpen(false);
@@ -497,6 +649,10 @@ export const App: React.FC = () => {
           setOpenWindows(["HOME"]);
           setActiveNav("HOME");
         }}
+        viewMode={viewMode}
+        onSetViewMode={(m) => applyViewMode(m)}
+        onOpenCommandPalette={() => setCommandPaletteOpen(true)}
+        onLockApp={() => void handleLockApp()}
         onOpenSettingsTab={openSettingsTab}
         onOpenAccountantTool={(tab) => {
           setAccountantToolsInitialTab(tab);
@@ -548,7 +704,7 @@ export const App: React.FC = () => {
                         : "text-slate-400 hover:text-slate-200"
                     }`}
                   >
-                    Windows ({openWindows.length})
+                    Windows ({visibleOpenWindows.length})
                   </button>
                 </div>
               </div>
@@ -583,7 +739,7 @@ export const App: React.FC = () => {
               {leftBarTab === "SHORTCUTS" && (
                 <div className="flex-1 overflow-y-auto px-2.5 py-2.5 space-y-1">
                   <div className="px-2 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                    My Shortcuts
+                    {viewMode === "PERSONAL" ? "Personal Finance" : "My Shortcuts"}
                   </div>
 
                   <button
@@ -596,55 +752,59 @@ export const App: React.FC = () => {
                   >
                     <span className="flex items-center gap-2">
                       <Home className="w-3.5 h-3.5" />
-                      Home Page
+                      {viewMode === "PERSONAL" ? "Personal Overview" : "Home Page"}
                     </span>
                   </button>
 
-                  <button
-                    onClick={() => openNavWindow("CUSTOMERS_AR")}
-                    className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-                      activeNav === "CUSTOMERS_AR"
-                        ? "bg-emerald-500 text-slate-950 shadow-sm"
-                        : "text-slate-300 hover:bg-slate-800/80"
-                    }`}
-                  >
-                    <span className="flex items-center gap-2">
-                      <Users className="w-3.5 h-3.5" />
-                      Customer Center
-                    </span>
-                    <span
-                      className={`text-[9px] font-mono px-1.5 py-0.5 rounded ${
-                        activeNav === "CUSTOMERS_AR"
-                          ? "bg-slate-950/20 text-slate-950"
-                          : "bg-emerald-500/15 text-emerald-400"
-                      }`}
-                    >
-                      Ctrl+J
-                    </span>
-                  </button>
+                  {viewMode === "BUSINESS" ? (
+                    <>
+                      <button
+                        onClick={() => openNavWindow("CUSTOMERS_AR")}
+                        className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                          activeNav === "CUSTOMERS_AR"
+                            ? "bg-emerald-500 text-slate-950 shadow-sm"
+                            : "text-slate-300 hover:bg-slate-800/80"
+                        }`}
+                      >
+                        <span className="flex items-center gap-2">
+                          <Users className="w-3.5 h-3.5" />
+                          Customer Center
+                        </span>
+                        <span
+                          className={`text-[9px] font-mono px-1.5 py-0.5 rounded ${
+                            activeNav === "CUSTOMERS_AR"
+                              ? "bg-slate-950/20 text-slate-950"
+                              : "bg-emerald-500/15 text-emerald-400"
+                          }`}
+                        >
+                          Ctrl+J
+                        </span>
+                      </button>
 
-                  <button
-                    onClick={() => openNavWindow("VENDORS_AP")}
-                    className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-                      activeNav === "VENDORS_AP"
-                        ? "bg-emerald-500 text-slate-950 shadow-sm"
-                        : "text-slate-300 hover:bg-slate-800/80"
-                    }`}
-                  >
-                    <span className="flex items-center gap-2">
-                      <Building2 className="w-3.5 h-3.5" />
-                      Vendor Center
-                    </span>
-                    <span
-                      className={`text-[9px] font-mono px-1.5 py-0.5 rounded ${
-                        activeNav === "VENDORS_AP"
-                          ? "bg-slate-950/20 text-slate-950"
-                          : "bg-amber-500/15 text-amber-400"
-                      }`}
-                    >
-                      A/P
-                    </span>
-                  </button>
+                      <button
+                        onClick={() => openNavWindow("VENDORS_AP")}
+                        className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                          activeNav === "VENDORS_AP"
+                            ? "bg-emerald-500 text-slate-950 shadow-sm"
+                            : "text-slate-300 hover:bg-slate-800/80"
+                        }`}
+                      >
+                        <span className="flex items-center gap-2">
+                          <Building2 className="w-3.5 h-3.5" />
+                          Vendor Center
+                        </span>
+                        <span
+                          className={`text-[9px] font-mono px-1.5 py-0.5 rounded ${
+                            activeNav === "VENDORS_AP"
+                              ? "bg-slate-950/20 text-slate-950"
+                              : "bg-amber-500/15 text-amber-400"
+                          }`}
+                        >
+                          A/P
+                        </span>
+                      </button>
+                    </>
+                  ) : null}
 
                   <button
                     onClick={() => openNavWindow("BANKING")}
@@ -656,7 +816,9 @@ export const App: React.FC = () => {
                   >
                     <span className="flex items-center gap-2">
                       <Landmark className="w-3.5 h-3.5" />
-                      Banking &amp; Reconcile
+                      {viewMode === "PERSONAL"
+                        ? "Bank Sync & Reconcile"
+                        : "Banking & Reconcile"}
                     </span>
                     <span
                       className={`text-[9px] font-mono px-1.5 py-0.5 rounded ${
@@ -670,7 +832,12 @@ export const App: React.FC = () => {
                   </button>
 
                   <button
-                    onClick={() => openNavWindow("COMPANY_OPS")}
+                    onClick={() => {
+                      if (viewMode === "PERSONAL") {
+                        setOpsSubTab("MEMORIZED");
+                      }
+                      openNavWindow("COMPANY_OPS");
+                    }}
                     className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
                       activeNav === "COMPANY_OPS"
                         ? "bg-emerald-500 text-slate-950 shadow-sm"
@@ -679,7 +846,9 @@ export const App: React.FC = () => {
                   >
                     <span className="flex items-center gap-2">
                       <Package className="w-3.5 h-3.5" />
-                      Inventory, Tax &amp; Closing
+                      {viewMode === "PERSONAL"
+                        ? "Recurring Bills & Budgets"
+                        : "Inventory, Tax & Closing"}
                     </span>
                     <span
                       className={`text-[9px] font-mono px-1.5 py-0.5 rounded ${
@@ -692,25 +861,29 @@ export const App: React.FC = () => {
                     </span>
                   </button>
 
-                  <button
-                    onClick={() => setFormsModalOpen(true)}
-                    className="w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs font-semibold text-slate-300 hover:bg-slate-800/80 transition-colors cursor-pointer"
-                  >
-                    <span className="flex items-center gap-2">
-                      <Layers className="w-3.5 h-3.5 text-sky-400" />
-                      Print Checks &amp; Forms
-                    </span>
-                  </button>
+                  {viewMode === "BUSINESS" && (
+                    <>
+                      <button
+                        onClick={() => setFormsModalOpen(true)}
+                        className="w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs font-semibold text-slate-300 hover:bg-slate-800/80 transition-colors cursor-pointer"
+                      >
+                        <span className="flex items-center gap-2">
+                          <Layers className="w-3.5 h-3.5 text-sky-400" />
+                          Print Checks &amp; Forms
+                        </span>
+                      </button>
 
-                  <button
-                    onClick={() => setAccountantToolsOpen(true)}
-                    className="w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs font-semibold text-slate-300 hover:bg-slate-800/80 transition-colors cursor-pointer"
-                  >
-                    <span className="flex items-center gap-2">
-                      <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
-                      Accountant Tools
-                    </span>
-                  </button>
+                      <button
+                        onClick={() => setAccountantToolsOpen(true)}
+                        className="w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs font-semibold text-slate-300 hover:bg-slate-800/80 transition-colors cursor-pointer"
+                      >
+                        <span className="flex items-center gap-2">
+                          <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
+                          Accountant Tools
+                        </span>
+                      </button>
+                    </>
+                  )}
 
                   <button
                     onClick={() => openNavWindow("CHART_OF_ACCOUNTS")}
@@ -722,7 +895,9 @@ export const App: React.FC = () => {
                   >
                     <span className="flex items-center gap-2">
                       <FolderTree className="w-3.5 h-3.5" />
-                      Chart of Accounts
+                      {viewMode === "PERSONAL"
+                        ? "Accounts & Categories"
+                        : "Chart of Accounts"}
                     </span>
                     <span
                       className={`text-[9px] font-mono px-1.5 py-0.5 rounded ${
@@ -745,7 +920,9 @@ export const App: React.FC = () => {
                   >
                     <span className="flex items-center gap-2">
                       <BookOpen className="w-3.5 h-3.5" />
-                      Account Register
+                      {viewMode === "PERSONAL"
+                        ? "Checkbook Register"
+                        : "Account Register"}
                     </span>
                     <span
                       className={`text-[9px] font-mono px-1.5 py-0.5 rounded ${
@@ -758,28 +935,30 @@ export const App: React.FC = () => {
                     </span>
                   </button>
 
-                  <button
-                    onClick={() => openNavWindow("JOURNAL_ENTRIES")}
-                    className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-                      activeNav === "JOURNAL_ENTRIES"
-                        ? "bg-emerald-500 text-slate-950 shadow-sm"
-                        : "text-slate-300 hover:bg-slate-800/80"
-                    }`}
-                  >
-                    <span className="flex items-center gap-2">
-                      <Scale className="w-3.5 h-3.5" />
-                      General Journal
-                    </span>
-                    <span
-                      className={`text-[9px] font-mono px-1.5 py-0.5 rounded ${
+                  {viewMode === "BUSINESS" && (
+                    <button
+                      onClick={() => openNavWindow("JOURNAL_ENTRIES")}
+                      className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
                         activeNav === "JOURNAL_ENTRIES"
-                          ? "bg-slate-950/20 text-slate-950"
-                          : "bg-slate-800 text-slate-400"
+                          ? "bg-emerald-500 text-slate-950 shadow-sm"
+                          : "text-slate-300 hover:bg-slate-800/80"
                       }`}
                     >
-                      Ctrl+G
-                    </span>
-                  </button>
+                      <span className="flex items-center gap-2">
+                        <Scale className="w-3.5 h-3.5" />
+                        General Journal
+                      </span>
+                      <span
+                        className={`text-[9px] font-mono px-1.5 py-0.5 rounded ${
+                          activeNav === "JOURNAL_ENTRIES"
+                            ? "bg-slate-950/20 text-slate-950"
+                            : "bg-slate-800 text-slate-400"
+                        }`}
+                      >
+                        Ctrl+G
+                      </span>
+                    </button>
+                  )}
 
                   <button
                     onClick={() => openNavWindow("REPORTS")}
@@ -791,7 +970,37 @@ export const App: React.FC = () => {
                   >
                     <span className="flex items-center gap-2">
                       <BarChart3 className="w-3.5 h-3.5" />
-                      Report Center
+                      {viewMode === "PERSONAL"
+                        ? "Net Worth & Spending"
+                        : "Report Center"}
+                    </span>
+                  </button>
+
+                  <button
+                    onClick={() => openNavWindow("DASHBOARDS")}
+                    className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                      activeNav === "DASHBOARDS"
+                        ? "bg-emerald-500 text-slate-950 shadow-sm"
+                        : "text-slate-300 hover:bg-slate-800/80"
+                    }`}
+                  >
+                    <span className="flex items-center gap-2">
+                      <LayoutDashboard className="w-3.5 h-3.5 text-violet-400" />
+                      Dashboards &amp; Widgets
+                    </span>
+                  </button>
+
+                  <button
+                    onClick={() => openNavWindow("PLANNING")}
+                    className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                      activeNav === "PLANNING"
+                        ? "bg-emerald-500 text-slate-950 shadow-sm"
+                        : "text-slate-300 hover:bg-slate-800/80"
+                    }`}
+                  >
+                    <span className="flex items-center gap-2">
+                      <Sparkles className="w-3.5 h-3.5 text-emerald-400" />
+                      Forecast, Goals &amp; Vault
                     </span>
                   </button>
 
@@ -899,7 +1108,7 @@ export const App: React.FC = () => {
                     </span>
                     <Layers className="w-3.5 h-3.5 text-sky-400" />
                   </div>
-                  {openWindows.map((win) => {
+                  {visibleOpenWindows.map((win) => {
                     const active = activeNav === win;
                     return (
                       <div
@@ -912,7 +1121,7 @@ export const App: React.FC = () => {
                         }`}
                       >
                         <span className="truncate">
-                          {NAV_METADATA[win].shortLabel}
+                          {getWindowShortLabel(win)}
                         </span>
                         {win !== "HOME" && (
                           <button
@@ -972,7 +1181,7 @@ export const App: React.FC = () => {
               <span className="text-[10px] font-mono uppercase tracking-wider text-slate-500 mr-1">
                 Open Windows:
               </span>
-              {openWindows.map((win) => {
+              {visibleOpenWindows.map((win) => {
                 const active = activeNav === win;
                 return (
                   <div
@@ -984,7 +1193,7 @@ export const App: React.FC = () => {
                         : "bg-slate-900 text-slate-400 hover:text-slate-200 border border-slate-800"
                     }`}
                   >
-                    <span>{NAV_METADATA[win].shortLabel}</span>
+                    <span>{getWindowShortLabel(win)}</span>
                     {win !== "HOME" && (
                       <button
                         onClick={(e) => closeNavWindow(win, e)}
@@ -1037,12 +1246,21 @@ export const App: React.FC = () => {
                 </div>
 
                 <div className="flex items-center gap-2">
-                  <button
-                    onClick={() => openNavWindow("JOURNAL_ENTRIES")}
-                    className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200 cursor-pointer"
-                  >
-                    + Make Journal Entry (Ctrl+G)
-                  </button>
+                  {viewMode === "BUSINESS" ? (
+                    <button
+                      onClick={() => openNavWindow("JOURNAL_ENTRIES")}
+                      className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200 cursor-pointer"
+                    >
+                      + Make Journal Entry (Ctrl+G)
+                    </button>
+                  ) : (
+                    <button
+                      onClick={() => openNavWindow("HOME")}
+                      className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200 cursor-pointer"
+                    >
+                      ← Back to Personal Overview
+                    </button>
+                  )}
                   <button
                     onClick={() => {
                       setReportSubTab("PNL");
@@ -1050,7 +1268,9 @@ export const App: React.FC = () => {
                     }}
                     className="px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/30 hover:bg-emerald-500/25 text-xs font-semibold text-emerald-300 cursor-pointer"
                   >
-                    Profit &amp; Loss / Balance Sheet
+                    {viewMode === "PERSONAL"
+                      ? "Spending & Net Worth"
+                      : "Profit & Loss / Balance Sheet"}
                   </button>
                 </div>
               </header>
@@ -1073,22 +1293,32 @@ export const App: React.FC = () => {
             </div>
           ) : (
             <>
-              {activeNav === "HOME" && (
-                <HomeWorkflowView
-                  company={company}
-                  accounts={accounts}
-                  onNavigateTab={handleWorkflowNavigate}
-                  onOpenAccountantTool={(tab) => {
-                    setAccountantToolsInitialTab(tab);
-                    setAccountantToolsOpen(true);
-                  }}
-                  onOpenFormsModal={(tab) => {
-                    setFormsModalInitialTab(tab);
-                    setFormsModalOpen(true);
-                  }}
-                  onRefresh={refreshAll}
-                />
-              )}
+              {activeNav === "HOME" &&
+                (viewMode === "PERSONAL" ? (
+                  <PersonalFinanceView
+                    company={company}
+                    accounts={accounts}
+                    entries={entries}
+                    onNavigateTab={handleWorkflowNavigate}
+                    onSwitchToBusiness={() => applyViewMode("BUSINESS")}
+                    onRefresh={refreshAll}
+                  />
+                ) : (
+                  <HomeWorkflowView
+                    company={company}
+                    accounts={accounts}
+                    onNavigateTab={handleWorkflowNavigate}
+                    onOpenAccountantTool={(tab) => {
+                      setAccountantToolsInitialTab(tab);
+                      setAccountantToolsOpen(true);
+                    }}
+                    onOpenFormsModal={(tab) => {
+                      setFormsModalInitialTab(tab);
+                      setFormsModalOpen(true);
+                    }}
+                    onRefresh={refreshAll}
+                  />
+                ))}
 
               {activeNav === "CUSTOMERS_AR" && (
                 <CustomersArView
@@ -1176,6 +1406,26 @@ export const App: React.FC = () => {
                 />
               )}
 
+              {activeNav === "DASHBOARDS" && (
+                <DashboardBuilderView
+                  accounts={accounts}
+                  entries={entries}
+                  viewMode={viewMode}
+                  onNavigateTab={handleWorkflowNavigate}
+                />
+              )}
+
+              {activeNav === "PLANNING" && (
+                <PlanningAndToolsView
+                  accounts={accounts}
+                  entries={entries}
+                  initialSubTab={planningSubTab}
+                  onNavigateTab={handleWorkflowNavigate}
+                  onLockApp={() => void handleLockApp()}
+                  onRefreshLedger={refreshAll}
+                />
+              )}
+
               {activeNav === "QB_IMPORT" && (
                 <QuickBooksImportView
                   currentCompanyName={company?.name || "ledger_company"}
@@ -1223,6 +1473,24 @@ export const App: React.FC = () => {
         accounts={accounts}
         entries={entries}
         onRefreshLedger={refreshAll}
+      />
+
+      <CommandPaletteModal
+        isOpen={commandPaletteOpen}
+        onClose={() => setCommandPaletteOpen(false)}
+        accounts={accounts}
+        viewMode={viewMode}
+        onNavigate={handleWorkflowNavigate}
+        onSetViewMode={(m) => applyViewMode(m)}
+        onCreateBackup={handleCreateQuickBackup}
+        onLockApp={handleLockApp}
+        onRefresh={refreshAll}
+      />
+
+      <AppLockOverlay
+        isLocked={appLocked}
+        companyName={company?.name ?? "Ledger Desktop"}
+        onUnlocked={() => setAppLocked(false)}
       />
     </div>
   );
