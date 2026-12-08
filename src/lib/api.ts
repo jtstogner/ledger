@@ -1144,4 +1144,10 @@ export const ledgerApi = {
   > {
     return invoke("get_fx_revaluation_preview");
   },
+
+  postFxRevaluation(
+    input: import("../types/ledger").PostFxRevaluationInput
+  ): Promise<import("../types/ledger").FxRevaluationResult> {
+    return invoke("post_fx_revaluation", { input });
+  },
 };

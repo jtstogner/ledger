@@ -55,7 +55,10 @@ import { CompanySplashScreen } from "./components/CompanySplashScreen";
 import { ItemsCenterView } from "./components/ItemsCenterView";
 import { GlobalFindModal } from "./components/GlobalFindModal";
 import { CheckPrintAndFormsModal } from "./components/CheckPrintAndFormsModal";
-import { AccountantToolsModal } from "./components/AccountantToolsModal";
+import {
+  AccountantToolsModal,
+  AccountantToolTab,
+} from "./components/AccountantToolsModal";
 import {
   CompanySettingsModal,
   SettingsTab,
@@ -155,7 +158,12 @@ export const App: React.FC = () => {
   >(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [formsModalOpen, setFormsModalOpen] = useState(false);
+  const [formsModalInitialTab, setFormsModalInitialTab] = useState<
+    "CHECKS" | "TEMPLATES" | "ATTACHMENTS"
+  >("CHECKS");
   const [accountantToolsOpen, setAccountantToolsOpen] = useState(false);
+  const [accountantToolsInitialTab, setAccountantToolsInitialTab] =
+    useState<AccountantToolTab>("RECLASSIFY");
   const [settingsInitialTab, setSettingsInitialTab] =
     useState<SettingsTab>("SETTINGS");
   const [settingsMenuOpen, setSettingsMenuOpen] = useState(false);
@@ -490,6 +498,14 @@ export const App: React.FC = () => {
           setActiveNav("HOME");
         }}
         onOpenSettingsTab={openSettingsTab}
+        onOpenAccountantTool={(tab) => {
+          setAccountantToolsInitialTab(tab);
+          setAccountantToolsOpen(true);
+        }}
+        onOpenFormsModal={(tab) => {
+          setFormsModalInitialTab(tab);
+          setFormsModalOpen(true);
+        }}
         onOpenGlobalFind={() => setGlobalFindOpen(true)}
         onSeedSampleData={handleSeedSamples}
         onSwitchCompany={() => setSplashOpen(true)}
@@ -1062,6 +1078,14 @@ export const App: React.FC = () => {
                   company={company}
                   accounts={accounts}
                   onNavigateTab={handleWorkflowNavigate}
+                  onOpenAccountantTool={(tab) => {
+                    setAccountantToolsInitialTab(tab);
+                    setAccountantToolsOpen(true);
+                  }}
+                  onOpenFormsModal={(tab) => {
+                    setFormsModalInitialTab(tab);
+                    setFormsModalOpen(true);
+                  }}
                   onRefresh={refreshAll}
                 />
               )}
@@ -1189,11 +1213,13 @@ export const App: React.FC = () => {
       <CheckPrintAndFormsModal
         isOpen={formsModalOpen}
         onClose={() => setFormsModalOpen(false)}
+        initialTab={formsModalInitialTab}
       />
 
       <AccountantToolsModal
         isOpen={accountantToolsOpen}
         onClose={() => setAccountantToolsOpen(false)}
+        initialTab={accountantToolsInitialTab}
         accounts={accounts}
         entries={entries}
         onRefreshLedger={refreshAll}

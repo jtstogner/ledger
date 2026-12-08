@@ -6,10 +6,12 @@ import {
   Globe2,
   KeyRound,
   PackageCheck,
+  Printer,
   RotateCcw,
   Upload,
 } from "lucide-react";
 import {
+  AccountWithBalance,
   CatalogItem,
   Customer,
   FxRevaluationPreview,
@@ -19,10 +21,16 @@ import {
   PayrollTaxFormsPreview,
   SalesOrder,
   Vendor,
+  Vendor1099Report,
   formatCents,
+  parseDollarsToCents,
   todayIsoDate,
 } from "../types/ledger";
 import { ledgerApi } from "../lib/api";
+import {
+  PrintableDocPayload,
+  PrintableDocumentModal,
+} from "./PrintableDocumentModal";
 
 interface ClosingProps {
   entries: JournalEntry[];
@@ -606,37 +614,107 @@ export const LotsAndDropShipPanel: React.FC<{
   );
 };
 
-export const PayrollTaxAndFxPanel: React.FC = () => {
+export const PayrollTaxAndFxPanel: React.FC<{
+  accounts: AccountWithBalance[];
+  onRefreshLedger: () => Promise<void>;
+  onStatus: (msg: string) => void;
+}> = ({ accounts, onRefreshLedger, onStatus }) => {
   const [year, setYear] = useState(new Date().getFullYear());
   const [quarter, setQuarter] = useState(1);
   const [taxPreview, setTaxPreview] = useState<PayrollTaxFormsPreview | null>(
     null
   );
+  const [report1099, setReport1099] = useState<Vendor1099Report | null>(null);
   const [fxPreview, setFxPreview] = useState<FxRevaluationPreview | null>(null);
+  const [printTaxDoc, setPrintTaxDoc] = useState<PrintableDocPayload | null>(
+    null
+  );
+
+  // Interactive FX Revaluation form state
+  const [fxCurrency, setFxCurrency] = useState("EUR");
+  const [fxDate, setFxDate] = useState(todayIsoDate);
+  const [fxForeignAmountStr, setFxForeignAmountStr] = useState("1000.00");
+  const [fxOriginalRateStr, setFxOriginalRateStr] = useState("1.0500");
+  const [fxCurrentRateStr, setFxCurrentRateStr] = useState("1.0800");
+  const [fxAccountId, setFxAccountId] = useState(
+    accounts[0]?.account.id ?? ""
+  );
+  const [gainLossAccountId, setGainLossAccountId] = useState(
+    accounts[accounts.length - 1]?.account.id ?? ""
+  );
+  const [fxMemo, setFxMemo] = useState("");
+
+  useEffect(() => {
+    if (!fxAccountId && accounts.length > 0) {
+      setFxAccountId(accounts[0].account.id);
+    }
+    if (!gainLossAccountId && accounts.length > 0) {
+      setGainLossAccountId(accounts[accounts.length - 1].account.id);
+    }
+  }, [accounts, fxAccountId, gainLossAccountId]);
 
   useEffect(() => {
     ledgerApi
       .getPayrollTaxFormsPreview(year, quarter)
       .then(setTaxPreview)
       .catch(() => {});
+    ledgerApi
+      .getVendor1099Report(year)
+      .then(setReport1099)
+      .catch(() => {});
   }, [year, quarter]);
 
   useEffect(() => {
     ledgerApi
       .getFxRevaluationPreview()
-      .then(setFxPreview)
+      .then((res) => {
+        setFxPreview(res);
+        if (res.rates.length > 0) {
+          const nonBase =
+            res.rates.find((r) => r.currency_code !== res.base_currency) ??
+            res.rates[0];
+          setFxCurrency(nonBase.currency_code);
+          setFxCurrentRateStr((nonBase.rate_to_usd_micros / 1_000_000).toFixed(4));
+        }
+      })
       .catch(() => {});
   }, []);
+
+  const handlePostFxRevaluation = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      const foreignAmountCents = parseDollarsToCents(fxForeignAmountStr || "0");
+      const origMicros = Math.round((Number(fxOriginalRateStr) || 0) * 1_000_000);
+      const currMicros = Math.round((Number(fxCurrentRateStr) || 0) * 1_000_000);
+      const res = await ledgerApi.postFxRevaluation({
+        revaluation_date: fxDate,
+        currency_code: fxCurrency,
+        foreign_amount_cents: foreignAmountCents,
+        original_rate_micros: origMicros,
+        current_rate_micros: currMicros,
+        fx_account_id: fxAccountId,
+        gain_loss_account_id: gainLossAccountId,
+        memo: fxMemo,
+      });
+      setFxMemo("");
+      onStatus(
+        `Posted FX Revaluation ${res.journal_entry.entry_number} (${res.gain_loss_cents >= 0 ? "Gain" : "Loss"} ${formatCents(Math.abs(res.gain_loss_cents))}).`
+      );
+      await onRefreshLedger();
+    } catch (err) {
+      onStatus(`Error: ${String(err)}`);
+    }
+  };
 
   return (
     <div className="space-y-4">
       <div className="p-3 rounded-lg border border-slate-800 bg-slate-950/60 space-y-3">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="text-xs font-bold text-slate-200 flex items-center gap-1.5">
             <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-400" />
-            Payroll Tax Forms Preview (Form 941 Quarterly & W-2 Annual)
+            Payroll &amp; Contractor Tax Forms (Form 941, W-2 &amp; 1099-NEC)
           </span>
-          <div className="flex gap-2">
+          <div className="flex items-center gap-2">
             <input
               type="number"
               value={year}
@@ -653,6 +731,33 @@ export const PayrollTaxAndFxPanel: React.FC = () => {
               <option value={3}>Q3</option>
               <option value={4}>Q4</option>
             </select>
+            {taxPreview && (
+              <button
+                type="button"
+                onClick={() =>
+                  setPrintTaxDoc({
+                    kind: "TAX_941",
+                    year: taxPreview.year,
+                    quarter: taxPreview.quarter,
+                    paycheckCount: taxPreview.form_941.paycheck_count,
+                    totalWagesCents: taxPreview.form_941.total_wages_cents,
+                    fedTaxWithheldCents:
+                      taxPreview.form_941.federal_income_tax_withheld_cents,
+                    taxableSsWagesCents:
+                      taxPreview.form_941.taxable_ss_wages_cents,
+                    ssTaxCents: taxPreview.form_941.ss_tax_cents,
+                    taxableMedicareWagesCents:
+                      taxPreview.form_941.taxable_medicare_wages_cents,
+                    medicareTaxCents: taxPreview.form_941.medicare_tax_cents,
+                    totalTaxesCents:
+                      taxPreview.form_941.total_taxes_before_adjustments_cents,
+                  })
+                }
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white cursor-pointer"
+              >
+                <Printer className="w-3 h-3" /> Print Form 941
+              </button>
+            )}
           </div>
         </div>
         {taxPreview && (
@@ -699,6 +804,7 @@ export const PayrollTaxAndFxPanel: React.FC = () => {
                 <th className="py-1.5 px-2 text-right">Box 2 Fed</th>
                 <th className="py-1.5 px-2 text-right">Box 4 SS</th>
                 <th className="py-1.5 px-2 text-right">Box 6 Med</th>
+                <th className="py-1.5 px-2 text-right">Print</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/60">
@@ -717,6 +823,79 @@ export const PayrollTaxAndFxPanel: React.FC = () => {
                   <td className="py-1.5 px-2 text-right font-mono">
                     {formatCents(w.box6_medicare_tax_cents)}
                   </td>
+                  <td className="py-1.5 px-2 text-right">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPrintTaxDoc({
+                          kind: "TAX_W2",
+                          year,
+                          employeeName: w.employee_name,
+                          box1WagesCents: w.box1_wages_cents,
+                          box2FedTaxCents: w.box2_fed_tax_cents,
+                          box3SsWagesCents: w.box3_ss_wages_cents,
+                          box4SsTaxCents: w.box4_ss_tax_cents,
+                          box5MedicareWagesCents: w.box5_medicare_wages_cents,
+                          box6MedicareTaxCents: w.box6_medicare_tax_cents,
+                          box17StateTaxCents: w.box17_state_tax_cents,
+                        })
+                      }
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] cursor-pointer"
+                    >
+                      <Printer className="w-3 h-3" /> W-2
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+
+        {report1099 && report1099.rows.length > 0 && (
+          <table className="w-full text-xs border border-slate-800 rounded">
+            <thead className="bg-slate-950 text-slate-400 text-[10px] uppercase">
+              <tr>
+                <th className="py-1.5 px-2 text-left">1099-NEC Contractor ({year})</th>
+                <th className="py-1.5 px-2 text-left">TIN</th>
+                <th className="py-1.5 px-2 text-right">Total Paid</th>
+                <th className="py-1.5 px-2 text-right">Print</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-800/60">
+              {report1099.rows.map((r) => (
+                <tr key={r.vendor_id}>
+                  <td className="py-1.5 px-2">
+                    {r.vendor_name}
+                    {r.meets_threshold && (
+                      <span className="ml-1.5 px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[9px] font-bold">
+                        ≥ $600
+                      </span>
+                    )}
+                  </td>
+                  <td className="py-1.5 px-2 font-mono text-slate-400">
+                    {r.tax_id || "Pending W-9"}
+                  </td>
+                  <td className="py-1.5 px-2 text-right font-mono">
+                    {formatCents(r.total_1099_payments_cents)}
+                  </td>
+                  <td className="py-1.5 px-2 text-right">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPrintTaxDoc({
+                          kind: "TAX_1099",
+                          taxYear: year,
+                          vendorName: r.vendor_name,
+                          vendorCompany: r.company_name,
+                          vendorTin: r.tax_id,
+                          nonemployeeCompCents: r.total_1099_payments_cents,
+                        })
+                      }
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] cursor-pointer"
+                    >
+                      <Printer className="w-3 h-3" /> 1099-NEC
+                    </button>
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -725,11 +904,11 @@ export const PayrollTaxAndFxPanel: React.FC = () => {
       </div>
 
       {fxPreview && (
-        <div className="p-3 rounded-lg border border-slate-800 bg-slate-950/60 space-y-2">
+        <div className="p-3 rounded-lg border border-slate-800 bg-slate-950/60 space-y-3">
           <div className="flex items-center justify-between">
             <span className="text-xs font-bold text-slate-200 flex items-center gap-1.5">
               <Globe2 className="w-3.5 h-3.5 text-sky-400" />
-              Multi-Currency FX Revaluation Preview (Base:{" "}
+              Multi-Currency FX Revaluation &amp; Gain/Loss Posting (Base:{" "}
               {fxPreview.base_currency})
             </span>
             <span className="text-xs font-mono text-emerald-400">
@@ -764,8 +943,109 @@ export const PayrollTaxAndFxPanel: React.FC = () => {
               ))}
             </tbody>
           </table>
+
+          <form
+            onSubmit={handlePostFxRevaluation}
+            className="grid grid-cols-2 md:grid-cols-4 gap-2 pt-2 border-t border-slate-800/80"
+          >
+            <div>
+              <label className="block text-[10px] text-slate-400 mb-0.5">
+                Currency
+              </label>
+              <input
+                value={fxCurrency}
+                onChange={(e) => setFxCurrency(e.target.value.toUpperCase())}
+                placeholder="EUR / CAD"
+                className="w-full bg-slate-950 border border-slate-800 rounded px-2 py-1 text-xs font-mono text-slate-100"
+              />
+            </div>
+            <div>
+              <label className="block text-[10px] text-slate-400 mb-0.5">
+                Revaluation Date
+              </label>
+              <input
+                type="date"
+                value={fxDate}
+                onChange={(e) => setFxDate(e.target.value)}
+                className="w-full bg-slate-950 border border-slate-800 rounded px-2 py-1 text-xs font-mono text-slate-100"
+              />
+            </div>
+            <div>
+              <label className="block text-[10px] text-slate-400 mb-0.5">
+                Foreign Balance
+              </label>
+              <input
+                value={fxForeignAmountStr}
+                onChange={(e) => setFxForeignAmountStr(e.target.value)}
+                placeholder="1000.00"
+                className="w-full bg-slate-950 border border-slate-800 rounded px-2 py-1 text-xs font-mono text-slate-100"
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-1">
+              <div>
+                <label className="block text-[10px] text-slate-400 mb-0.5">
+                  Orig Rate
+                </label>
+                <input
+                  value={fxOriginalRateStr}
+                  onChange={(e) => setFxOriginalRateStr(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-800 rounded px-2 py-1 text-xs font-mono text-slate-100"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] text-slate-400 mb-0.5">
+                  Curr Rate
+                </label>
+                <input
+                  value={fxCurrentRateStr}
+                  onChange={(e) => setFxCurrentRateStr(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-800 rounded px-2 py-1 text-xs font-mono text-slate-100"
+                />
+              </div>
+            </div>
+
+            <select
+              value={fxAccountId}
+              onChange={(e) => setFxAccountId(e.target.value)}
+              className="bg-slate-950 border border-slate-800 rounded px-2 py-1 text-xs text-slate-100"
+            >
+              {accounts.map((a) => (
+                <option key={a.account.id} value={a.account.id}>
+                  FX Acct: {a.account.code} · {a.account.name}
+                </option>
+              ))}
+            </select>
+            <select
+              value={gainLossAccountId}
+              onChange={(e) => setGainLossAccountId(e.target.value)}
+              className="bg-slate-950 border border-slate-800 rounded px-2 py-1 text-xs text-slate-100"
+            >
+              {accounts.map((a) => (
+                <option key={a.account.id} value={a.account.id}>
+                  Gain/Loss: {a.account.code} · {a.account.name}
+                </option>
+              ))}
+            </select>
+            <input
+              value={fxMemo}
+              onChange={(e) => setFxMemo(e.target.value)}
+              placeholder="Memo (optional)"
+              className="bg-slate-950 border border-slate-800 rounded px-2 py-1 text-xs text-slate-100"
+            />
+            <button
+              type="submit"
+              className="px-3 py-1 rounded bg-sky-600 hover:bg-sky-500 text-xs font-semibold text-white cursor-pointer"
+            >
+              Post FX Revaluation JE
+            </button>
+          </form>
         </div>
       )}
+
+      <PrintableDocumentModal
+        doc={printTaxDoc}
+        onClose={() => setPrintTaxDoc(null)}
+      />
     </div>
   );
 };

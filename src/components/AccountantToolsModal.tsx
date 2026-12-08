@@ -26,9 +26,20 @@ import {
 } from "../types/ledger";
 import { ledgerApi } from "../lib/api";
 
+export type AccountantToolTab =
+  | "RECLASSIFY"
+  | "CLOSING_COPY"
+  | "MILEAGE"
+  | "LOTS_DROPSHIP"
+  | "PAYROLL_FX"
+  | "UOM"
+  | "USERS"
+  | "INTEGRITY";
+
 interface Props {
   isOpen: boolean;
   onClose: () => void;
+  initialTab?: AccountantToolTab;
   accounts: AccountWithBalance[];
   entries: JournalEntry[];
   onRefreshLedger: () => Promise<void>;
@@ -37,20 +48,12 @@ interface Props {
 export const AccountantToolsModal: React.FC<Props> = ({
   isOpen,
   onClose,
+  initialTab,
   accounts,
   entries,
   onRefreshLedger,
 }) => {
-  const [tab, setTab] = useState<
-    | "RECLASSIFY"
-    | "CLOSING_COPY"
-    | "MILEAGE"
-    | "LOTS_DROPSHIP"
-    | "PAYROLL_FX"
-    | "UOM"
-    | "USERS"
-    | "INTEGRITY"
-  >("RECLASSIFY");
+  const [tab, setTab] = useState<AccountantToolTab>(initialTab ?? "RECLASSIFY");
   const [selectedLineIds, setSelectedLineIds] = useState<string[]>([]);
   const [targetAccountId, setTargetAccountId] = useState(
     accounts[0]?.account.id ?? ""
@@ -72,13 +75,16 @@ export const AccountantToolsModal: React.FC<Props> = ({
 
   useEffect(() => {
     if (!isOpen) return;
+    if (initialTab) {
+      setTab(initialTab);
+    }
     if (!targetAccountId && accounts.length > 0) {
       setTargetAccountId(accounts[0].account.id);
     }
     ledgerApi.listUomSets().then(setUoms);
     ledgerApi.listAppUsers().then(setUsers);
     ledgerApi.verifyDatabaseIntegrity().then(setIntegrity);
-  }, [isOpen, accounts]);
+  }, [isOpen, initialTab, accounts]);
 
   if (!isOpen) return null;
 
@@ -388,7 +394,13 @@ export const AccountantToolsModal: React.FC<Props> = ({
             <LotsAndDropShipPanel onStatus={setStatusMsg} />
           )}
 
-          {tab === "PAYROLL_FX" && <PayrollTaxAndFxPanel />}
+          {tab === "PAYROLL_FX" && (
+            <PayrollTaxAndFxPanel
+              accounts={accounts}
+              onRefreshLedger={onRefreshLedger}
+              onStatus={setStatusMsg}
+            />
+          )}
 
           {tab === "INTEGRITY" && integrity && (
             <div className="p-5 rounded-xl bg-slate-950 border border-slate-800 space-y-3">

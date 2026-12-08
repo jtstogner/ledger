@@ -71,6 +71,40 @@ export type PrintableDocPayload =
         creditCents: number;
         balanceDueCents: number;
       }[];
+    }
+  | {
+      kind: "TAX_941";
+      year: number;
+      quarter: number;
+      paycheckCount: number;
+      totalWagesCents: number;
+      fedTaxWithheldCents: number;
+      taxableSsWagesCents: number;
+      ssTaxCents: number;
+      taxableMedicareWagesCents: number;
+      medicareTaxCents: number;
+      totalTaxesCents: number;
+    }
+  | {
+      kind: "TAX_W2";
+      year: number;
+      employeeName: string;
+      box1WagesCents: number;
+      box2FedTaxCents: number;
+      box3SsWagesCents: number;
+      box4SsTaxCents: number;
+      box5MedicareWagesCents: number;
+      box6MedicareTaxCents: number;
+      box17StateTaxCents: number;
+    }
+  | {
+      kind: "TAX_1099";
+      taxYear: number;
+      vendorName: string;
+      vendorCompany?: string;
+      vendorTin?: string;
+      vendorAddress?: string;
+      nonemployeeCompCents: number;
     };
 
 interface PrintableDocumentModalProps {
@@ -192,18 +226,27 @@ export const PrintableDocumentModal: React.FC<PrintableDocumentModalProps> = ({
     tpl?.company_display_name?.trim() || companyName;
 
   const handleEmailDoc = () => {
-    const subject =
-      doc.kind === "VOUCHER"
-        ? `${doc.docTypeTitle} #${doc.docNumber} from ${effectiveCompanyName}`
-        : doc.kind === "CHECK"
-        ? `Check #${doc.checkNumber} Remittance from ${effectiveCompanyName}`
-        : `Account Statement from ${effectiveCompanyName}`;
-    const body =
-      doc.kind === "VOUCHER"
-        ? `Hello ${doc.partyName},\n\nPlease find details for ${doc.docTypeTitle} #${doc.docNumber} dated ${doc.docDate}.\nTotal: ${formatCents(doc.totalCents)}\n\n${tpl?.footer_note || "Thank you for your business!"}`
-        : doc.kind === "STATEMENT"
-        ? `Hello ${doc.customerName},\n\nYour statement balance as of ${doc.statementDate} is ${formatCents(doc.totalBalanceDueCents)}.`
-        : `Remittance advice for Check #${doc.checkNumber} (${formatCents(doc.amountCents)}).`;
+    let subject = "";
+    let body = "";
+    if (doc.kind === "VOUCHER") {
+      subject = `${doc.docTypeTitle} #${doc.docNumber} from ${effectiveCompanyName}`;
+      body = `Hello ${doc.partyName},\n\nPlease find details for ${doc.docTypeTitle} #${doc.docNumber} dated ${doc.docDate}.\nTotal: ${formatCents(doc.totalCents)}\n\n${tpl?.footer_note || "Thank you for your business!"}`;
+    } else if (doc.kind === "CHECK") {
+      subject = `Check #${doc.checkNumber} Remittance from ${effectiveCompanyName}`;
+      body = `Remittance advice for Check #${doc.checkNumber} (${formatCents(doc.amountCents)}).`;
+    } else if (doc.kind === "STATEMENT") {
+      subject = `Account Statement from ${effectiveCompanyName}`;
+      body = `Hello ${doc.customerName},\n\nYour statement balance as of ${doc.statementDate} is ${formatCents(doc.totalBalanceDueCents)}.`;
+    } else if (doc.kind === "TAX_941") {
+      subject = `Form 941 Q${doc.quarter} ${doc.year} Summary - ${effectiveCompanyName}`;
+      body = `Form 941 Q${doc.quarter} ${doc.year}\nTotal Wages: ${formatCents(doc.totalWagesCents)}\nTotal Taxes: ${formatCents(doc.totalTaxesCents)}`;
+    } else if (doc.kind === "TAX_W2") {
+      subject = `${doc.year} Form W-2 Summary for ${doc.employeeName} - ${effectiveCompanyName}`;
+      body = `Hello ${doc.employeeName},\n\nYour ${doc.year} Form W-2 Box 1 wages: ${formatCents(doc.box1WagesCents)}.`;
+    } else {
+      subject = `${doc.taxYear} Form 1099-NEC Summary for ${doc.vendorName} - ${effectiveCompanyName}`;
+      body = `Hello ${doc.vendorName},\n\nYour ${doc.taxYear} Form 1099-NEC Box 1 nonemployee compensation: ${formatCents(doc.nonemployeeCompCents)}.`;
+    }
     window.open(
       `mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`
     );
@@ -228,7 +271,13 @@ export const PrintableDocumentModal: React.FC<PrintableDocumentModalProps> = ({
                 ? `${doc.docTypeTitle} #${doc.docNumber}`
                 : doc.kind === "CHECK"
                 ? `3-Part Voucher Check #${doc.checkNumber}`
-                : `Customer Billing Statement — ${doc.customerName}`}
+                : doc.kind === "STATEMENT"
+                ? `Customer Billing Statement — ${doc.customerName}`
+                : doc.kind === "TAX_941"
+                ? `Form 941 — Q${doc.quarter} ${doc.year}`
+                : doc.kind === "TAX_W2"
+                ? `Form W-2 (${doc.year}) — ${doc.employeeName}`
+                : `Form 1099-NEC (${doc.taxYear}) — ${doc.vendorName}`}
             </span>
           </div>
           <div className="flex items-center gap-2">
@@ -736,6 +785,263 @@ export const PrintableDocumentModal: React.FC<PrintableDocumentModalProps> = ({
                     </tr>
                   </tfoot>
                 </table>
+              </div>
+            )}
+
+            {doc.kind === "TAX_941" && (
+              <div className="space-y-5 text-xs">
+                <div className="flex items-start justify-between border-b-2 border-slate-900 pb-3">
+                  <div>
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                      Department of the Treasury — Internal Revenue Service (Worksheet)
+                    </div>
+                    <div className="text-xl font-black text-slate-900 mt-0.5">
+                      Form 941: Employer&apos;s QUARTERLY Federal Tax Return
+                    </div>
+                    <div className="text-xs font-semibold text-slate-700 mt-1">
+                      Employer: {effectiveCompanyName}
+                      {companyLegalName && companyLegalName !== effectiveCompanyName
+                        ? ` (${companyLegalName})`
+                        : ""}
+                    </div>
+                  </div>
+                  <div className="border-2 border-slate-900 px-3 py-2 text-right">
+                    <div className="text-[10px] font-bold uppercase text-slate-600">
+                      Report for Quarter
+                    </div>
+                    <div className="text-base font-mono font-black">
+                      Q{doc.quarter} · {doc.year}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="border border-slate-400 divide-y divide-slate-300">
+                  <div className="bg-slate-900 text-white px-3 py-1.5 font-bold uppercase text-[11px]">
+                    Part 1: Answer these questions for this quarter
+                  </div>
+                  <div className="flex justify-between px-3 py-2">
+                    <span>
+                      <strong>1.</strong> Number of paychecks issued in quarter
+                    </span>
+                    <span className="font-mono font-bold">{doc.paycheckCount}</span>
+                  </div>
+                  <div className="flex justify-between px-3 py-2">
+                    <span>
+                      <strong>2.</strong> Wages, tips, and other compensation
+                    </span>
+                    <span className="font-mono font-bold">
+                      {formatCents(doc.totalWagesCents)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between px-3 py-2">
+                    <span>
+                      <strong>3.</strong> Federal income tax withheld from wages, tips, and other compensation
+                    </span>
+                    <span className="font-mono font-bold">
+                      {formatCents(doc.fedTaxWithheldCents)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between px-3 py-2 bg-slate-50">
+                    <span>
+                      <strong>5a.</strong> Taxable social security wages (
+                      {formatCents(doc.taxableSsWagesCents)}) × 12.4%
+                    </span>
+                    <span className="font-mono font-bold">
+                      {formatCents(doc.ssTaxCents)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between px-3 py-2 bg-slate-50">
+                    <span>
+                      <strong>5c.</strong> Taxable Medicare wages &amp; tips (
+                      {formatCents(doc.taxableMedicareWagesCents)}) × 2.9%
+                    </span>
+                    <span className="font-mono font-bold">
+                      {formatCents(doc.medicareTaxCents)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between px-3 py-2.5 bg-slate-100 text-sm font-black border-t-2 border-slate-900">
+                    <span>
+                      <strong>6.</strong> Total taxes before adjustments (Line 3 + Line 5a + Line 5c)
+                    </span>
+                    <span className="font-mono">
+                      {formatCents(doc.totalTaxesCents)}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-6 pt-4 text-[11px] text-slate-600">
+                  <div>
+                    <div className="border-b border-slate-500 h-7" />
+                    <div className="mt-1">Authorized Officer Signature &amp; Title</div>
+                  </div>
+                  <div>
+                    <div className="border-b border-slate-500 h-7" />
+                    <div className="mt-1">Date Signed</div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {doc.kind === "TAX_W2" && (
+              <div className="space-y-4 text-xs">
+                <div className="flex items-center justify-between border-b-2 border-slate-900 pb-2">
+                  <div>
+                    <div className="text-[10px] font-bold uppercase text-slate-500">
+                      Copy B — To Be Filed With Employee&apos;s FEDERAL Tax Return
+                    </div>
+                    <div className="text-xl font-black text-slate-900">
+                      Form W-2: Wage and Tax Statement
+                    </div>
+                  </div>
+                  <div className="border-2 border-slate-900 px-3 py-1 font-mono text-lg font-black">
+                    {doc.year}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 border-2 border-slate-900">
+                  <div className="border-r border-b border-slate-400 p-2.5">
+                    <div className="text-[10px] font-bold uppercase text-slate-500">
+                      c. Employer&apos;s name, address, and ZIP code
+                    </div>
+                    <div className="font-bold text-sm mt-1">
+                      {effectiveCompanyName}
+                    </div>
+                    {companyLegalName && (
+                      <div className="text-slate-600">{companyLegalName}</div>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-2 border-b border-slate-400">
+                    <div className="border-r border-slate-400 p-2.5">
+                      <div className="text-[10px] font-bold text-slate-600">
+                        1 Wages, tips, other comp.
+                      </div>
+                      <div className="font-mono font-bold text-sm mt-1">
+                        {formatCents(doc.box1WagesCents)}
+                      </div>
+                    </div>
+                    <div className="p-2.5">
+                      <div className="text-[10px] font-bold text-slate-600">
+                        2 Federal income tax withheld
+                      </div>
+                      <div className="font-mono font-bold text-sm mt-1">
+                        {formatCents(doc.box2FedTaxCents)}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="border-r border-b border-slate-400 p-2.5">
+                    <div className="text-[10px] font-bold uppercase text-slate-500">
+                      e. Employee&apos;s name
+                    </div>
+                    <div className="font-bold text-sm mt-1">
+                      {doc.employeeName}
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 border-b border-slate-400">
+                    <div className="border-r border-slate-400 p-2.5">
+                      <div className="text-[10px] font-bold text-slate-600">
+                        3 Social security wages
+                      </div>
+                      <div className="font-mono font-bold text-sm mt-1">
+                        {formatCents(doc.box3SsWagesCents)}
+                      </div>
+                    </div>
+                    <div className="p-2.5">
+                      <div className="text-[10px] font-bold text-slate-600">
+                        4 Social security tax withheld
+                      </div>
+                      <div className="font-mono font-bold text-sm mt-1">
+                        {formatCents(doc.box4SsTaxCents)}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="border-r border-slate-400 p-2.5">
+                    <div className="text-[10px] font-bold text-slate-600">
+                      17 State income tax
+                    </div>
+                    <div className="font-mono font-bold text-sm mt-1">
+                      {formatCents(doc.box17StateTaxCents)}
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2">
+                    <div className="border-r border-slate-400 p-2.5">
+                      <div className="text-[10px] font-bold text-slate-600">
+                        5 Medicare wages and tips
+                      </div>
+                      <div className="font-mono font-bold text-sm mt-1">
+                        {formatCents(doc.box5MedicareWagesCents)}
+                      </div>
+                    </div>
+                    <div className="p-2.5">
+                      <div className="text-[10px] font-bold text-slate-600">
+                        6 Medicare tax withheld
+                      </div>
+                      <div className="font-mono font-bold text-sm mt-1">
+                        {formatCents(doc.box6MedicareTaxCents)}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {doc.kind === "TAX_1099" && (
+              <div className="space-y-4 text-xs">
+                <div className="flex items-center justify-between border-b-2 border-slate-900 pb-2">
+                  <div>
+                    <div className="text-[10px] font-bold uppercase text-slate-500">
+                      Copy B — For Recipient (OMB No. 1545-0116)
+                    </div>
+                    <div className="text-xl font-black text-slate-900">
+                      Form 1099-NEC: Nonemployee Compensation
+                    </div>
+                  </div>
+                  <div className="border-2 border-slate-900 px-3 py-1 font-mono text-lg font-black">
+                    {doc.taxYear}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 border-2 border-slate-900">
+                  <div className="border-r border-b border-slate-400 p-3 space-y-1">
+                    <div className="text-[10px] font-bold uppercase text-slate-500">
+                      PAYER&apos;S name, street address, city or town
+                    </div>
+                    <div className="font-bold text-sm">{effectiveCompanyName}</div>
+                    {companyLegalName && (
+                      <div className="text-slate-600">{companyLegalName}</div>
+                    )}
+                  </div>
+                  <div className="border-b border-slate-400 p-3 bg-amber-50">
+                    <div className="text-[10px] font-bold uppercase text-slate-700">
+                      1 Nonemployee compensation
+                    </div>
+                    <div className="font-mono font-black text-xl text-slate-900 mt-1">
+                      {formatCents(doc.nonemployeeCompCents)}
+                    </div>
+                  </div>
+
+                  <div className="border-r border-slate-400 p-3 space-y-1">
+                    <div className="text-[10px] font-bold uppercase text-slate-500">
+                      RECIPIENT&apos;S name &amp; TIN
+                    </div>
+                    <div className="font-bold text-sm">{doc.vendorName}</div>
+                    {doc.vendorCompany && (
+                      <div className="text-slate-700">{doc.vendorCompany}</div>
+                    )}
+                    <div className="font-mono text-slate-600">
+                      TIN: {doc.vendorTin || "On File / Pending W-9"}
+                    </div>
+                  </div>
+                  <div className="p-3 space-y-1">
+                    <div className="text-[10px] font-bold uppercase text-slate-500">
+                      Street address / Notes
+                    </div>
+                    <div className="text-slate-700 whitespace-pre-line">
+                      {doc.vendorAddress || "Recipient address per Vendor Center"}
+                    </div>
+                  </div>
+                </div>
               </div>
             )}
           </div>

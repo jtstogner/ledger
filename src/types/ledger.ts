@@ -2553,6 +2553,24 @@ export interface FxRevaluationPreview {
   total_usd_equivalent_cents: number;
 }
 
+export interface PostFxRevaluationInput {
+  revaluation_date: string;
+  currency_code: string;
+  foreign_amount_cents: number;
+  original_rate_micros: number;
+  current_rate_micros: number;
+  fx_account_id: string;
+  gain_loss_account_id: string;
+  memo: string;
+}
+
+export interface FxRevaluationResult {
+  journal_entry: JournalEntry;
+  gain_loss_cents: number;
+  original_usd_cents: number;
+  revalued_usd_cents: number;
+}
+
 /**
  * Returns the user's current local date formatted as YYYY-MM-DD for HTML date inputs.
  */

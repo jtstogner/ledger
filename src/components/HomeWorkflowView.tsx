@@ -4,15 +4,18 @@ import {
   BarChart3,
   BookOpen,
   Building2,
+  Car,
   CheckCircle2,
   CreditCard,
   DollarSign,
   FileSpreadsheet,
   FileText,
   FolderKanban,
+  KeyRound,
   Landmark,
   Layers,
   Package,
+  Printer,
   Receipt,
   RefreshCw,
   ScrollText,
@@ -31,6 +34,7 @@ import {
   formatCents,
 } from "../types/ledger";
 import { ledgerApi } from "../lib/api";
+import { AccountantToolTab } from "./AccountantToolsModal";
 
 interface Props {
   company: CompanyMetadata | null;
@@ -86,6 +90,8 @@ interface Props {
       journalPresetSource?: string;
     }
   ) => void;
+  onOpenAccountantTool?: (tab: AccountantToolTab) => void;
+  onOpenFormsModal?: (tab: "CHECKS" | "TEMPLATES" | "ATTACHMENTS") => void;
   onRefresh: () => Promise<void>;
 }
 
@@ -93,6 +99,8 @@ export const HomeWorkflowView: React.FC<Props> = ({
   company,
   accounts,
   onNavigateTab,
+  onOpenAccountantTool,
+  onOpenFormsModal,
   onRefresh,
 }) => {
   const [customers, setCustomers] = useState<Customer[]>([]);
@@ -422,6 +430,24 @@ export const HomeWorkflowView: React.FC<Props> = ({
                     )
                   }
                 />
+                <WorkflowNode
+                  icon={<Car className="w-4 h-4 text-emerald-400" />}
+                  title="Vehicle Mileage"
+                  subtitle="IRS Trip Log"
+                  onClick={() => onOpenAccountantTool?.("MILEAGE")}
+                />
+                <WorkflowNode
+                  icon={<KeyRound className="w-4 h-4 text-amber-400" />}
+                  title="Closing & Copy"
+                  subtitle="Period Lock & AJE"
+                  onClick={() => onOpenAccountantTool?.("CLOSING_COPY")}
+                />
+                <WorkflowNode
+                  icon={<Package className="w-4 h-4 text-sky-400" />}
+                  title="Lots & Drop-Ship"
+                  subtitle="Bins & SO→PO"
+                  onClick={() => onOpenAccountantTool?.("LOTS_DROPSHIP")}
+                />
               </div>
             </div>
 
@@ -493,6 +519,18 @@ export const HomeWorkflowView: React.FC<Props> = ({
                   onClick={() =>
                     onNavigateTab("REPORTS", { reportSubTab: "BS" })
                   }
+                />
+                <WorkflowNode
+                  icon={<FileSpreadsheet className="w-4 h-4 text-emerald-400" />}
+                  title="941 / W-2 & FX"
+                  subtitle="Tax Forms & Reval"
+                  onClick={() => onOpenAccountantTool?.("PAYROLL_FX")}
+                />
+                <WorkflowNode
+                  icon={<Printer className="w-4 h-4 text-sky-400" />}
+                  title="Print Checks Queue"
+                  subtitle="Forms & Templates"
+                  onClick={() => onOpenFormsModal?.("CHECKS")}
                 />
               </div>
             </div>

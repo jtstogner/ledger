@@ -35,8 +35,9 @@ use ledger_storage::accountant_repo::{
     AppUserProfile, BatchReclassifyInput, DbIntegrityReport, NewUomSetInput, UnitOfMeasureSet,
 };
 use ledger_storage::enterprise_parity::{
-    AccountantAdjustmentImportResult, FxRevaluationPreview, InventoryLot, MileageLog,
-    NewInventoryLotInput, NewMileageLogInput, PayrollTaxFormsPreview,
+    AccountantAdjustmentImportResult, FxRevaluationPreview, FxRevaluationResult, InventoryLot,
+    MileageLog, NewInventoryLotInput, NewMileageLogInput, PayrollTaxFormsPreview,
+    PostFxRevaluationInput,
 };
 use ledger_storage::{
     AuditLogEntry, InitCompanyInput, LedgerStorage, QbImportCommitResult, QbImportPreview,
@@ -2652,6 +2653,20 @@ fn get_fx_revaluation_preview(state: State<'_, AppState>) -> Result<FxRevaluatio
 }
 
 #[tauri::command]
+fn post_fx_revaluation(
+    state: State<'_, AppState>,
+    input: PostFxRevaluationInput,
+) -> Result<FxRevaluationResult, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .post_fx_revaluation(input)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn get_os_theme(window: tauri::Window) -> String {
     #[cfg(target_os = "linux")]
     {
@@ -2875,6 +2890,7 @@ pub fn run() {
             import_accountant_adjustments_json,
             get_payroll_tax_forms_preview,
             get_fx_revaluation_preview,
+            post_fx_revaluation,
             preview_qb_import,
             commit_qb_import,
             export_company_iif,

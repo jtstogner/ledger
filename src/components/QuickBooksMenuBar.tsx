@@ -35,6 +35,7 @@ import { BankingSubTab } from "./BankingView";
 import { CompanyOpsSubTab } from "./OperationsView";
 import { ReportSubTab } from "./ReportsView";
 import { SettingsTab } from "./CompanySettingsModal";
+import { AccountantToolTab } from "./AccountantToolsModal";
 
 export interface QuickBooksMenuActionProps {
   companyName: string;
@@ -75,6 +76,8 @@ export interface QuickBooksMenuActionProps {
   onSelectWindow: (win: NavSection) => void;
   onCloseAllWindows: () => void;
   onOpenSettingsTab: (tab: SettingsTab) => void;
+  onOpenAccountantTool?: (tab: AccountantToolTab) => void;
+  onOpenFormsModal?: (tab: "CHECKS" | "TEMPLATES" | "ATTACHMENTS") => void;
   onOpenGlobalFind?: () => void;
   onSeedSampleData: () => Promise<void>;
   onSwitchCompany: () => void;
@@ -106,6 +109,8 @@ export const QuickBooksMenuBar: React.FC<QuickBooksMenuActionProps> = ({
   onSelectWindow,
   onCloseAllWindows,
   onOpenSettingsTab,
+  onOpenAccountantTool,
+  onOpenFormsModal,
   onOpenGlobalFind,
   onSeedSampleData,
   onSwitchCompany,
@@ -168,6 +173,19 @@ export const QuickBooksMenuBar: React.FC<QuickBooksMenuActionProps> = ({
         {
           label: "Export → Lists & Transactions to IIF...",
           onClick: () => onOpenSettingsTab("QB_IMPORT_EXPORT"),
+        },
+        {
+          label: "Accountant's Copy (Export / Import Adjusting Entries)...",
+          onClick: () => onOpenAccountantTool?.("CLOSING_COPY"),
+        },
+        { divider: true },
+        {
+          label: "Print Forms & Check Queue...",
+          onClick: () => onOpenFormsModal?.("CHECKS"),
+        },
+        {
+          label: "Customize Form Templates...",
+          onClick: () => onOpenFormsModal?.("TEMPLATES"),
         },
         { divider: true },
         {
@@ -295,6 +313,27 @@ export const QuickBooksMenuBar: React.FC<QuickBooksMenuActionProps> = ({
           label: "Set Closing Date / Period Lock...",
           onClick: () => onOpenSettingsTab("SETTINGS"),
         },
+        {
+          label: "Closing-Date Password & Reversing Void...",
+          onClick: () => onOpenAccountantTool?.("CLOSING_COPY"),
+        },
+        { divider: true },
+        {
+          label: "Track Vehicle Mileage...",
+          onClick: () => onOpenAccountantTool?.("MILEAGE"),
+        },
+        {
+          label: "Multi-Currency & FX Revaluation...",
+          onClick: () => onOpenAccountantTool?.("PAYROLL_FX"),
+        },
+        {
+          label: "Batch Reclassify Transactions...",
+          onClick: () => onOpenAccountantTool?.("RECLASSIFY"),
+        },
+        {
+          label: "Verify Data & Rebuild Integrity...",
+          onClick: () => onOpenAccountantTool?.("INTEGRITY"),
+        },
         { divider: true },
         {
           label: "Make General Journal Entries...",
@@ -401,6 +440,14 @@ export const QuickBooksMenuBar: React.FC<QuickBooksMenuActionProps> = ({
           onClick: () =>
             onNavigate("COMPANY_OPS", { opsSubTab: "INVENTORY" }),
         },
+        {
+          label: "Inventory Lots, Serials & SO→PO Drop-Ship...",
+          onClick: () => onOpenAccountantTool?.("LOTS_DROPSHIP"),
+        },
+        {
+          label: "Units of Measure (U/M) Sets...",
+          onClick: () => onOpenAccountantTool?.("UOM"),
+        },
         { divider: true },
         { header: "Sales Tax & 1099s" },
         {
@@ -441,6 +488,11 @@ export const QuickBooksMenuBar: React.FC<QuickBooksMenuActionProps> = ({
               journalPresetMemo: "Remit Federal & State Payroll Taxes",
             }),
         },
+        { divider: true },
+        {
+          label: "Payroll Tax Forms (Form 941, W-2 & 1099-NEC)...",
+          onClick: () => onOpenAccountantTool?.("PAYROLL_FX"),
+        },
       ],
     },
     {
@@ -451,6 +503,10 @@ export const QuickBooksMenuBar: React.FC<QuickBooksMenuActionProps> = ({
           label: "Write Checks",
           shortcut: "Ctrl+W",
           onClick: () => onNavigate("VENDORS_AP", { apSubTab: "CHECKS_CC" }),
+        },
+        {
+          label: "Print Checks Queue...",
+          onClick: () => onOpenFormsModal?.("CHECKS"),
         },
         {
           label: "Enter Credit Card Charges",

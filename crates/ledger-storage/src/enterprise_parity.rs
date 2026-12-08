@@ -2,7 +2,8 @@ use crate::LedgerStorage;
 use chrono::Utc;
 use ledger_core::{
     validate_iso_date, JournalEntry, LedgerError, LedgerResult, NewJournalEntryInput,
-    NewPurchaseOrderInput, NewPurchaseOrderLineInput, PurchaseOrder, ReportEngine,
+    NewJournalLineInput, NewPurchaseOrderInput, NewPurchaseOrderLineInput, PurchaseOrder,
+    ReportEngine,
 };
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -149,6 +150,26 @@ pub struct FxRevaluationPreview {
     pub base_currency: String,
     pub rates: Vec<FxRevaluationRow>,
     pub total_usd_equivalent_cents: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PostFxRevaluationInput {
+    pub revaluation_date: String,
+    pub currency_code: String,
+    pub foreign_amount_cents: i64,
+    pub original_rate_micros: i64,
+    pub current_rate_micros: i64,
+    pub fx_account_id: String,
+    pub gain_loss_account_id: String,
+    pub memo: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FxRevaluationResult {
+    pub journal_entry: JournalEntry,
+    pub gain_loss_cents: i64,
+    pub original_usd_cents: i64,
+    pub revalued_usd_cents: i64,
 }
 
 impl LedgerStorage {
@@ -782,6 +803,119 @@ impl LedgerStorage {
             total_usd_equivalent_cents,
         })
     }
+
+    pub fn post_fx_revaluation(
+        &mut self,
+        input: PostFxRevaluationInput,
+    ) -> LedgerResult<FxRevaluationResult> {
+        validate_iso_date(&input.revaluation_date)?;
+        if input.currency_code.trim().is_empty() {
+            return Err(LedgerError::Validation("Currency code is required".into()));
+        }
+        if input.foreign_amount_cents <= 0 {
+            return Err(LedgerError::Validation(
+                "Foreign exposure amount must be greater than 0".into(),
+            ));
+        }
+        if input.original_rate_micros <= 0 || input.current_rate_micros <= 0 {
+            return Err(LedgerError::Validation(
+                "Original and current exchange rates must be greater than 0".into(),
+            ));
+        }
+        if input.fx_account_id.trim().is_empty() || input.gain_loss_account_id.trim().is_empty() {
+            return Err(LedgerError::Validation(
+                "FX balance sheet account and FX gain/loss account are required".into(),
+            ));
+        }
+
+        let original_usd_cents =
+            ((input.foreign_amount_cents as i128 * input.original_rate_micros as i128) / 1_000_000)
+                as i64;
+        let revalued_usd_cents =
+            ((input.foreign_amount_cents as i128 * input.current_rate_micros as i128) / 1_000_000)
+                as i64;
+        let gain_loss_cents = revalued_usd_cents - original_usd_cents;
+        if gain_loss_cents == 0 {
+            return Err(LedgerError::Validation(
+                "No FX revaluation difference to post".into(),
+            ));
+        }
+
+        let ccy = input.currency_code.trim().to_uppercase();
+        let memo = if input.memo.trim().is_empty() {
+            format!(
+                "FX Revaluation ({ccy}) {:.4} -> {:.4}",
+                input.original_rate_micros as f64 / 1_000_000.0,
+                input.current_rate_micros as f64 / 1_000_000.0
+            )
+        } else {
+            input.memo.trim().to_string()
+        };
+
+        let abs_diff = gain_loss_cents.abs();
+        let line_desc = format!(
+            "{ccy} revaluation ({:.2} foreign @ {:.4} -> {:.4})",
+            input.foreign_amount_cents as f64 / 100.0,
+            input.original_rate_micros as f64 / 1_000_000.0,
+            input.current_rate_micros as f64 / 1_000_000.0
+        );
+
+        let lines = if gain_loss_cents > 0 {
+            vec![
+                NewJournalLineInput {
+                    account_id: input.fx_account_id.clone(),
+                    description: line_desc.clone(),
+                    debit_cents: abs_diff,
+                    credit_cents: 0,
+                },
+                NewJournalLineInput {
+                    account_id: input.gain_loss_account_id.clone(),
+                    description: line_desc,
+                    debit_cents: 0,
+                    credit_cents: abs_diff,
+                },
+            ]
+        } else {
+            vec![
+                NewJournalLineInput {
+                    account_id: input.gain_loss_account_id.clone(),
+                    description: line_desc.clone(),
+                    debit_cents: abs_diff,
+                    credit_cents: 0,
+                },
+                NewJournalLineInput {
+                    account_id: input.fx_account_id.clone(),
+                    description: line_desc,
+                    debit_cents: 0,
+                    credit_cents: abs_diff,
+                },
+            ]
+        };
+
+        let journal_entry = self.create_journal_entry(NewJournalEntryInput {
+            entry_number: None,
+            entry_date: input.revaluation_date,
+            memo,
+            post_immediately: true,
+            source_type: Some("FX_REVALUATION".into()),
+            lines,
+        })?;
+
+        Self::record_audit(
+            &self.sqlite,
+            "POST_FX_REVALUATION",
+            "JOURNAL_ENTRY",
+            &journal_entry.id,
+            &format!("Posted FX revaluation {ccy} ({gain_loss_cents} cents)"),
+        )?;
+
+        Ok(FxRevaluationResult {
+            journal_entry,
+            gain_loss_cents,
+            original_usd_cents,
+            revalued_usd_cents,
+        })
+    }
 }
 
 #[cfg(test)]
@@ -867,5 +1001,63 @@ mod tests {
         assert_eq!(tax_preview.quarter, 1);
         let fx_preview = storage.get_fx_revaluation_preview().unwrap();
         assert_eq!(fx_preview.base_currency, "USD");
+    }
+
+    #[test]
+    fn fx_revaluation_posts_balanced_gain_and_loss_entries() {
+        let mut storage = test_storage();
+        let accts = storage.list_accounts_with_balances(false, None).unwrap();
+        let fx_acct = accts[0].account.id.clone();
+        let gl_acct = accts[accts.len() - 1].account.id.clone();
+
+        let gain_res = storage
+            .post_fx_revaluation(PostFxRevaluationInput {
+                revaluation_date: "2026-03-31".into(),
+                currency_code: "EUR".into(),
+                foreign_amount_cents: 100_000,
+                original_rate_micros: 1_050_000,
+                current_rate_micros: 1_100_000,
+                fx_account_id: fx_acct.clone(),
+                gain_loss_account_id: gl_acct.clone(),
+                memo: String::new(),
+            })
+            .unwrap();
+        assert_eq!(gain_res.original_usd_cents, 105_000);
+        assert_eq!(gain_res.revalued_usd_cents, 110_000);
+        assert_eq!(gain_res.gain_loss_cents, 5_000);
+        assert_eq!(gain_res.journal_entry.lines[0].account_id, fx_acct);
+        assert_eq!(gain_res.journal_entry.lines[0].debit_cents, 5_000);
+        assert_eq!(gain_res.journal_entry.lines[1].account_id, gl_acct);
+        assert_eq!(gain_res.journal_entry.lines[1].credit_cents, 5_000);
+
+        let loss_res = storage
+            .post_fx_revaluation(PostFxRevaluationInput {
+                revaluation_date: "2026-04-30".into(),
+                currency_code: "EUR".into(),
+                foreign_amount_cents: 100_000,
+                original_rate_micros: 1_100_000,
+                current_rate_micros: 1_020_000,
+                fx_account_id: fx_acct.clone(),
+                gain_loss_account_id: gl_acct.clone(),
+                memo: "Month-end FX loss".into(),
+            })
+            .unwrap();
+        assert_eq!(loss_res.gain_loss_cents, -8_000);
+        assert_eq!(loss_res.journal_entry.lines[0].account_id, gl_acct);
+        assert_eq!(loss_res.journal_entry.lines[0].debit_cents, 8_000);
+        assert_eq!(loss_res.journal_entry.lines[1].account_id, fx_acct);
+        assert_eq!(loss_res.journal_entry.lines[1].credit_cents, 8_000);
+
+        let zero_err = storage.post_fx_revaluation(PostFxRevaluationInput {
+            revaluation_date: "2026-05-31".into(),
+            currency_code: "EUR".into(),
+            foreign_amount_cents: 100_000,
+            original_rate_micros: 1_050_000,
+            current_rate_micros: 1_050_000,
+            fx_account_id: fx_acct,
+            gain_loss_account_id: gl_acct,
+            memo: String::new(),
+        });
+        assert!(zero_err.is_err());
     }
 }
