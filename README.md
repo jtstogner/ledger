@@ -144,17 +144,47 @@ npm run tauri build
 
 ---
 
-## Windows Code-Signing Certificate
+## Installing on Windows (Removing SmartScreen / Unknown Publisher Warnings)
 
-Windows installers can be verified with Not Rocket Science's self-signed code-signing certificate ([`deploy/not-rocket-science-codesign.cer`](deploy/not-rocket-science-codesign.cer), SHA-1 `4C:CA:33:BA:92:EF:A2:6E:55:68:2E:00:BE:56:0E:21:5C:ED:7E:E6`) — also attached directly to each GitHub Release. Installing the public `.cer` file prevents Windows SmartScreen / UAC from showing an *Unknown publisher* warning:
+Ledger's Windows installers (`.exe` / `.msi`) are signed by **Not Rocket Science** (`support@nrs.ai`). Because this release uses a self-signed code-signing certificate rather than a paid commercial CA, Windows Defender SmartScreen and User Account Control (UAC) will display an **"Unknown publisher"** or **"Windows protected your PC"** warning unless you install our public `.cer` certificate first.
 
-1. Download `not-rocket-science-codesign.cer` from the release assets (or [`deploy/not-rocket-science-codesign.cer`](deploy/not-rocket-science-codesign.cer)).
-2. Double-click the `.cer` file → **Install Certificate…** → select **Local Machine** → **Place all certificates in the following store** → browse to **Trusted Root Certification Authorities** → **Finish**.
+- **Public Certificate:** [`deploy/not-rocket-science-codesign.cer`](deploy/not-rocket-science-codesign.cer) *(also attached to every release on the GitHub Releases page)*
+- **Publisher / CN:** `Not Rocket Science` (`support@nrs.ai`)
+- **SHA-1 Thumbprint:** `4CCA33BA92EFA26E55682E00BE560E215CED7EE6`
 
-Or install it in one line from an elevated PowerShell prompt:
+> **Tip:** Once installed once, all future Ledger updates signed with this certificate will install smoothly without SmartScreen or UAC publisher warnings.
+
+### Option 1 — Certificate Import Wizard (GUI)
+
+1. Download **`not-rocket-science-codesign.cer`** from the GitHub Releases assets (or [`deploy/not-rocket-science-codesign.cer`](deploy/not-rocket-science-codesign.cer)).
+2. **Double-click** `not-rocket-science-codesign.cer` and click **Open** if Windows asks for confirmation.
+3. Verify the **Issued to / Issued by** says **`Not Rocket Science`**, then click **Install Certificate…**.
+4. Select **Local Machine** and click **Next** *(accept the UAC Administrator prompt)*.
+5. Select **Place all certificates in the following store**, then click **Browse…**.
+6. Choose **Trusted Root Certification Authorities** → click **OK** → **Next** → **Finish**.
+7. *(Optional, for silent corporate/enterprise trust)* Repeat steps 2–6 and also place a copy in **Trusted Publishers**.
+8. Now run the Ledger `.exe` or `.msi` installer — UAC will show **Verified publisher: Not Rocket Science**.
+
+### Option 2 — PowerShell (Run as Administrator)
+
+Right-click **Windows Terminal / PowerShell** → **Run as administrator**, then run:
 
 ```powershell
 Import-Certificate -FilePath .\not-rocket-science-codesign.cer -CertStoreLocation Cert:\LocalMachine\Root
+Import-Certificate -FilePath .\not-rocket-science-codesign.cer -CertStoreLocation Cert:\LocalMachine\TrustedPublisher
+```
+
+### Verify Before Installing (Optional)
+
+Before running the installer, you can confirm the digital signature matches:
+- Right-click the `.exe` or `.msi` → **Properties** → **Digital Signatures** tab → select **Not Rocket Science** → **Details** → **This digital signature is OK**.
+
+### How to Remove the Certificate Later
+
+If you ever want to untrust the certificate, open an elevated PowerShell prompt and run:
+
+```powershell
+Get-ChildItem Cert:\LocalMachine\Root\4CCA33BA92EFA26E55682E00BE560E215CED7EE6, Cert:\LocalMachine\TrustedPublisher\4CCA33BA92EFA26E55682E00BE560E215CED7EE6 -ErrorAction SilentlyContinue | Remove-Item
 ```
 
 ---
