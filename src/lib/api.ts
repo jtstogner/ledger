@@ -1510,4 +1510,8 @@ export const ledgerApi = {
   checkForAppUpdates(): Promise<import("../types/ledger").AppUpdateStatus> {
     return invoke("check_for_app_updates");
   },
+
+  openExternalUrl(url: string): Promise<void> {
+    return invoke("open_external_url", { url });
+  },
 };

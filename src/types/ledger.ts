@@ -3069,6 +3069,8 @@ export interface AppUpdateStatus {
   release_url: string;
   release_notes: string;
   download_url: string;
+  asset_name: string;
+  published_at: string;
   checked_offline: boolean;
   error_message: string | null;
 }

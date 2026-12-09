@@ -90,39 +90,59 @@ jobs:
           WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
           WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
         run: |
-          if ([string]::IsNullOrWhiteSpace($env:WINDOWS_CERTIFICATE)) {
-            Write-Host "::warning::WINDOWS_CERTIFICATE secret is not set; Windows installers will be built UNSIGNED."
+          if ([string]::IsNullOrWhiteSpace($env:WINDOWS_CERTIFICATE) -or [string]::IsNullOrWhiteSpace($env:WINDOWS_CERTIFICATE_PASSWORD)) {
+            $msg = "WINDOWS_CERTIFICATE and WINDOWS_CERTIFICATE_PASSWORD must be set under GitHub Repository Settings -> Secrets and variables -> Actions -> Repository secrets (see certs/README-SIGNING.txt)."
+            if ("${{ startsWith(github.ref, 'refs/tags/v') }}" -eq "true") {
+              throw $msg
+            }
+            Write-Host "::warning::$msg Windows installers for this manual dispatch will be built UNSIGNED."
             "signed=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
             exit 0
           }
           $pfxPath = Join-Path $env:RUNNER_TEMP "codesign.pfx"
+          $bytes = [Convert]::FromBase64String(($env:WINDOWS_CERTIFICATE -replace '\s+', ''))
+          [IO.File]::WriteAllBytes($pfxPath, $bytes)
+          $cert = $null
           try {
-            $bytes = [Convert]::FromBase64String(($env:WINDOWS_CERTIFICATE -replace '\s+', ''))
-            [IO.File]::WriteAllBytes($pfxPath, $bytes)
-            $secPwd = ConvertTo-SecureString -String $env:WINDOWS_CERTIFICATE_PASSWORD -AsPlainText -Force
-            $cert = Import-PfxCertificate -FilePath $pfxPath -CertStoreLocation Cert:\CurrentUser\My -Password $secPwd -Exportable:$false
-            $confPath = "src-tauri/tauri.conf.json"
-            $conf = Get-Content -Path $confPath -Raw | ConvertFrom-Json -AsHashtable
-            if (-not $conf.ContainsKey("bundle")) { $conf["bundle"] = @{} }
-            if (-not $conf["bundle"].ContainsKey("windows")) { $conf["bundle"]["windows"] = @{} }
-            $conf["bundle"]["windows"]["certificateThumbprint"] = $cert.Thumbprint
-            $conf["bundle"]["windows"]["digestAlgorithm"] = "sha256"
-            $conf["bundle"]["windows"]["timestampUrl"] = "http://timestamp.digicert.com"
-            $conf["bundle"]["windows"]["tsp"] = $true
-            $conf | ConvertTo-Json -Depth 10 | Set-Content -Path $confPath -Encoding utf8NoBOM
-            Write-Host "Imported Windows code-signing certificate ($($cert.Subject), thumbprint $($cert.Thumbprint)) into tauri.conf.json."
-            "signed=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-            "thumbprint=$($cert.Thumbprint)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+            $cert = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new(
+              $pfxPath,
+              $env:WINDOWS_CERTIFICATE_PASSWORD
+            )
+            $thumbprint = $cert.Thumbprint
+            $subject = $cert.Subject
           } finally {
-            if (Test-Path $pfxPath) {
-              Remove-Item $pfxPath -Force
+            if ($null -ne $cert) {
+              $cert.Dispose()
             }
           }
+          "WINDOWS_PFX_PATH=$pfxPath" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          $scriptPath = (Resolve-Path "scripts/sign-windows.ps1").Path
+          $confPath = "src-tauri/tauri.conf.json"
+          $conf = Get-Content -Path $confPath -Raw | ConvertFrom-Json -AsHashtable
+          if (-not $conf.ContainsKey("bundle")) { $conf["bundle"] = @{} }
+          if (-not $conf["bundle"].ContainsKey("windows")) { $conf["bundle"]["windows"] = @{} }
+          foreach ($legacyKey in @("certificateThumbprint", "digestAlgorithm", "timestampUrl", "tsp")) {
+            $conf["bundle"]["windows"].Remove($legacyKey)
+          }
+          $conf["bundle"]["windows"]["signCommand"] = @{
+            cmd  = "pwsh"
+            args = @(
+              "-NoProfile",
+              "-ExecutionPolicy", "Bypass",
+              "-File", $scriptPath,
+              "%1"
+            )
+          }
+          $conf | ConvertTo-Json -Depth 10 | Set-Content -Path $confPath -Encoding utf8NoBOM
+          Write-Host "Configured Windows code signing ($subject, thumbprint $thumbprint) via signCommand in tauri.conf.json."
+          "signed=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "thumbprint=$thumbprint" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
       - name: Build Tauri bundles
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
           MACOSX_DEPLOYMENT_TARGET: '11.0'
           # Optional macOS code signing & notarization (uncomment and configure repo secrets when ready):
           # APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
@@ -141,23 +161,61 @@ jobs:
           releaseDraft: true
           prerelease: false
 
-      - name: Verify Windows code signatures
+      - name: Verify & ensure Windows code signatures
         if: runner.os == 'Windows' && steps.win_sign.outputs.signed == 'true'
         shell: pwsh
+        env:
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $expectedThumbprint = "${{ steps.win_sign.outputs.thumbprint }}"
+          $isTag = "${{ startsWith(github.ref, 'refs/tags/v') }}" -eq "true"
+          $appExes = Get-ChildItem -Path "target" -Recurse -Filter "ledger-desktop.exe" | Where-Object { $_.FullName -match 'release[\\/]ledger-desktop\.exe$' }
           $installers = Get-ChildItem -Path "target" -Recurse -Include *.exe,*.msi | Where-Object { $_.FullName -match 'bundle[\\/](nsis|msi)[\\/]' }
           if (-not $installers -or $installers.Count -eq 0) {
             throw "No Windows installer files (.exe/.msi) found under target/**/release/bundle/{nsis,msi}/ to verify."
           }
           foreach ($file in $installers) {
             $sig = Get-AuthenticodeSignature -FilePath $file.FullName
-            Write-Host "File: $($file.Name) | Status: $($sig.Status) | Subject: $($sig.SignerCertificate.Subject) | Thumbprint: $($sig.SignerCertificate.Thumbprint)"
             if ($sig.Status -eq 'NotSigned' -or $null -eq $sig.SignerCertificate) {
-              throw "Installer $($file.Name) is NOT signed (Status: $($sig.Status))."
+              Write-Host "::warning::Installer $($file.Name) was not signed by tauri-bundler (Status: $($sig.Status)); signing now with scripts/sign-windows.ps1..."
+              & pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/sign-windows.ps1 $file.FullName
+              if ($LASTEXITCODE -ne 0) {
+                throw "Fallback signing failed for installer $($file.Name) with exit code $LASTEXITCODE."
+              }
+              if ($isTag) {
+                Write-Host "Re-uploading newly signed installer $($file.Name) to GitHub release ${{ github.ref_name }}..."
+                gh release upload "${{ github.ref_name }}" $file.FullName --clobber
+                if ($LASTEXITCODE -ne 0) {
+                  throw "Failed to re-upload signed installer $($file.Name) to GitHub release ${{ github.ref_name }}."
+                }
+              }
+            }
+          }
+          $allToVerify = @($appExes) + @($installers) | Where-Object { $null -ne $_ }
+          foreach ($file in $allToVerify) {
+            $sig = Get-AuthenticodeSignature -FilePath $file.FullName
+            Write-Host "Verified file: $($file.Name) | Status: $($sig.Status) | Subject: $($sig.SignerCertificate.Subject) | Thumbprint: $($sig.SignerCertificate.Thumbprint)"
+            if ($sig.Status -eq 'NotSigned' -or $null -eq $sig.SignerCertificate) {
+              throw "Windows binary/installer $($file.Name) is NOT signed (Status: $($sig.Status))."
             }
             if ($sig.SignerCertificate.Thumbprint -ne $expectedThumbprint) {
-              throw "Installer $($file.Name) thumbprint mismatch: expected $expectedThumbprint, got $($sig.SignerCertificate.Thumbprint)."
+              throw "Windows binary/installer $($file.Name) thumbprint mismatch: expected $expectedThumbprint, got $($sig.SignerCertificate.Thumbprint)."
+            }
+          }
+
+      - name: Clean up Windows code signing certificate
+        if: always() && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $candidates = @(
+            (Join-Path $env:RUNNER_TEMP "codesign.pfx"),
+            $env:WINDOWS_PFX_PATH
+          ) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -Unique
+          foreach ($p in $candidates) {
+            if (Test-Path -LiteralPath $p) {
+              Remove-Item -LiteralPath $p -Force
+              Write-Host "Removed temporary PFX file: $p"
             }
           }
 

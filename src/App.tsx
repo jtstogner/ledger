@@ -80,6 +80,7 @@ import {
   CompanySettingsModal,
   SettingsTab,
 } from "./components/CompanySettingsModal";
+import { UpdateCheckModal } from "./components/UpdateCheckModal";
 
 export type NavSection =
   | "HOME"
@@ -212,6 +213,11 @@ export const App: React.FC = () => {
   const [viewMode, setViewMode] = useState<WorkspaceViewMode>("BUSINESS");
   const [updateStatus, setUpdateStatus] = useState<AppUpdateStatus | null>(null);
   const [updateDismissed, setUpdateDismissed] = useState(false);
+  const [updateModalOpen, setUpdateModalOpen] = useState(false);
+  const [checkingUpdates, setCheckingUpdates] = useState(false);
+  const [skippedVersion, setSkippedVersion] = useState<string>(
+    () => localStorage.getItem("ledger.skippedVersion") || ""
+  );
 
   const applyViewMode = useCallback(
     (nextMode: WorkspaceViewMode, pathKey?: string) => {
@@ -447,18 +453,29 @@ export const App: React.FC = () => {
 
   // Global QuickBooks Desktop Keyboard Shortcuts (Ctrl+F, Ctrl+I, Ctrl+W, Ctrl+A, Ctrl+J, Ctrl+T, Ctrl+R, Ctrl+G, Ctrl+O)
   // Plus classic QuickBooks Date Shortcuts (T, +, -, M, H, Y, R) and inline math (+ - * /)
+  const runUpdateCheck = useCallback(async (forceShowIfOffline = false) => {
+    setCheckingUpdates(true);
+    try {
+      const res = await ledgerApi.checkForAppUpdates();
+      if (!res.checked_offline || forceShowIfOffline) {
+        setUpdateStatus(res);
+      }
+    } catch {
+      // non-fatal
+    } finally {
+      setCheckingUpdates(false);
+    }
+  }, []);
+
   useEffect(() => {
     ledgerApi.processDueMemorizedTransactions(todayIsoDate()).catch(() => {});
     ledgerApi.runScheduledBackupNow(false).catch(() => {});
-    ledgerApi
-      .checkForAppUpdates()
-      .then((res) => {
-        if (res.update_available) {
-          setUpdateStatus(res);
-        }
-      })
-      .catch(() => {});
-  }, []);
+    void runUpdateCheck(false);
+    const timer = window.setInterval(() => {
+      void runUpdateCheck(false);
+    }, 6 * 60 * 60 * 1000);
+    return () => window.clearInterval(timer);
+  }, [runUpdateCheck]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -744,6 +761,10 @@ export const App: React.FC = () => {
         onOpenGlobalFind={() => setGlobalFindOpen(true)}
         onSeedSampleData={handleSeedSamples}
         onSwitchCompany={() => setSplashOpen(true)}
+        onCheckForUpdates={() => {
+          setUpdateModalOpen(true);
+          void runUpdateCheck(true);
+        }}
       />
 
       {/* 2. Below Menu & Icon Bar: Left Icon Bar + Main Multi-Window Workspace */}
@@ -1320,16 +1341,17 @@ export const App: React.FC = () => {
             </div>
 
             <div className="flex items-center gap-1.5 shrink-0 relative">
-              {updateStatus?.update_available && !updateDismissed && (
+              {updateStatus?.update_available &&
+                !updateDismissed &&
+                skippedVersion !== updateStatus.latest_version && (
                 <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-[11px] font-semibold">
-                  <a
-                    href={updateStatus.download_url || updateStatus.release_url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="hover:underline"
+                  <button
+                    type="button"
+                    onClick={() => setUpdateModalOpen(true)}
+                    className="hover:underline cursor-pointer"
                   >
                     Update v{updateStatus.latest_version} Available
-                  </a>
+                  </button>
                   <button
                     type="button"
                     onClick={() => setUpdateDismissed(true)}
@@ -1759,6 +1781,18 @@ export const App: React.FC = () => {
         isLocked={appLocked}
         companyName={company?.name ?? "Ledger Desktop"}
         onUnlocked={() => setAppLocked(false)}
+      />
+
+      <UpdateCheckModal
+        isOpen={updateModalOpen}
+        status={updateStatus}
+        checking={checkingUpdates}
+        onCheckNow={() => runUpdateCheck(true)}
+        onSkipVersion={(ver) => {
+          localStorage.setItem("ledger.skippedVersion", ver);
+          setSkippedVersion(ver);
+        }}
+        onClose={() => setUpdateModalOpen(false)}
       />
     </div>
   );

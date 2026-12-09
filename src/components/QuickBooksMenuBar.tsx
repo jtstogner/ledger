@@ -99,6 +99,7 @@ export interface QuickBooksMenuActionProps {
   onOpenGlobalFind?: () => void;
   onSeedSampleData: () => Promise<void>;
   onSwitchCompany: () => void;
+  onCheckForUpdates?: () => void;
 }
 
 interface MenuItemDef {
@@ -139,6 +140,7 @@ export const QuickBooksMenuBar: React.FC<QuickBooksMenuActionProps> = ({
   onOpenGlobalFind,
   onSeedSampleData,
   onSwitchCompany,
+  onCheckForUpdates,
 }) => {
   const [openMenu, setOpenMenu] = useState<string | null>(null);
   const [shortcutsModalOpen, setShortcutsModalOpen] = useState(false);
@@ -675,6 +677,10 @@ export const QuickBooksMenuBar: React.FC<QuickBooksMenuActionProps> = ({
         {
           label: "Open / Import QuickBooks Company File (.QBB/.IIF)...",
           onClick: () => onOpenSettingsTab("QB_IMPORT_EXPORT"),
+        },
+        {
+          label: "Check for Updates (GitHub)...",
+          onClick: () => onCheckForUpdates?.(),
         },
         { divider: true },
         {

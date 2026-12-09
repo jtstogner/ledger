@@ -445,14 +445,29 @@ export const CompanySettingsModal: React.FC<Props> = ({
                         "Offline or GitHub Releases unavailable."}
                     </div>
                   ) : updateCheck.update_available ? (
-                    <a
-                      href={updateCheck.download_url || updateCheck.release_url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1 text-emerald-400 font-bold hover:underline"
-                    >
-                      Download Ledger v{updateCheck.latest_version} →
-                    </a>
+                    <div className="space-y-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const target =
+                            updateCheck.download_url || updateCheck.release_url;
+                          void ledgerApi.openExternalUrl(target).catch(() => {
+                            window.open(target, "_blank", "noopener,noreferrer");
+                          });
+                        }}
+                        className="inline-flex items-center gap-1 text-emerald-400 font-bold hover:underline cursor-pointer"
+                      >
+                        Download Ledger v{updateCheck.latest_version} →
+                      </button>
+                      {(updateCheck.asset_name || updateCheck.published_at) && (
+                        <div className="text-[10px] text-slate-400 font-mono">
+                          {updateCheck.asset_name}
+                          {updateCheck.published_at
+                            ? ` · ${updateCheck.published_at.slice(0, 10)}`
+                            : ""}
+                        </div>
+                      )}
+                    </div>
                   ) : (
                     <div className="text-emerald-400">
                       You are running the latest version.

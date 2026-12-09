@@ -3627,8 +3627,40 @@ fn run_scheduled_backup_now(
 }
 
 #[tauri::command]
-fn check_for_app_updates() -> AppUpdateStatus {
-    check_github_latest_release(env!("CARGO_PKG_VERSION"))
+async fn check_for_app_updates() -> Result<AppUpdateStatus, String> {
+    tauri::async_runtime::spawn_blocking(|| check_github_latest_release(env!("CARGO_PKG_VERSION")))
+        .await
+        .map_err(|e| format!("Failed checking updates: {e}"))
+}
+
+#[tauri::command]
+fn open_external_url(url: String) -> Result<(), String> {
+    let trimmed = url.trim();
+    if !(trimmed.starts_with("https://") || trimmed.starts_with("http://")) {
+        return Err("Only http:// and https:// URLs are allowed".to_string());
+    }
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("cmd")
+            .args(["/C", "start", "", trimmed])
+            .spawn()
+            .map_err(|e| format!("Failed opening URL: {e}"))?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(trimmed)
+            .spawn()
+            .map_err(|e| format!("Failed opening URL: {e}"))?;
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(trimmed)
+            .spawn()
+            .map_err(|e| format!("Failed opening URL: {e}"))?;
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -3924,6 +3956,7 @@ pub fn run() {
             save_backup_schedule_config,
             run_scheduled_backup_now,
             check_for_app_updates,
+            open_external_url,
             generate_sample_qb_file,
             list_audit_logs,
             get_os_theme,

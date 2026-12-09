@@ -30,6 +30,8 @@ pub struct AppUpdateStatus {
     pub release_url: String,
     pub release_notes: String,
     pub download_url: String,
+    pub asset_name: String,
+    pub published_at: String,
     pub checked_offline: bool,
     pub error_message: Option<String>,
 }
@@ -43,95 +45,101 @@ fn parse_semver_tuple(v: &str) -> (u64, u64, u64) {
     (major, minor, patch)
 }
 
-pub fn check_github_latest_release(current_version: &str) -> AppUpdateStatus {
-    let release_page = "https://github.com/jtstogner/ledger/releases".to_string();
-    let api_url = "https://api.github.com/repos/jtstogner/ledger/releases/latest";
+pub fn select_best_asset_for_platform(
+    assets: &[Value],
+    target_os: &str,
+    target_arch: &str,
+) -> Option<(String, String)> {
+    let preferred_exts: &[&str] = match target_os {
+        "windows" => &[".exe", ".msi"],
+        "macos" => &[".dmg", ".app.tar.gz"],
+        _ => &[".AppImage", ".deb", ".rpm"],
+    };
+    let arch_tokens: &[&str] = if target_arch == "aarch64" || target_arch == "arm64" {
+        &["arm64", "aarch64"]
+    } else {
+        &["x64", "x86_64", "amd64"]
+    };
 
-    let resp = match ureq::get(api_url)
+    // 1. Prefer asset matching both OS extension AND CPU architecture
+    for ext in preferred_exts {
+        if let Some(found) = assets.iter().find(|a| {
+            let Some(name) = a["name"].as_str() else {
+                return false;
+            };
+            let lower = name.to_lowercase();
+            name.ends_with(ext) && arch_tokens.iter().any(|tok| lower.contains(tok))
+        }) {
+            if let (Some(name), Some(url)) = (
+                found["name"].as_str(),
+                found["browser_download_url"].as_str(),
+            ) {
+                return Some((name.to_string(), url.to_string()));
+            }
+        }
+    }
+
+    // 2. Fallback to OS extension match
+    for ext in preferred_exts {
+        if let Some(found) = assets.iter().find(|a| {
+            a["name"]
+                .as_str()
+                .map(|n| n.ends_with(ext))
+                .unwrap_or(false)
+        }) {
+            if let (Some(name), Some(url)) = (
+                found["name"].as_str(),
+                found["browser_download_url"].as_str(),
+            ) {
+                return Some((name.to_string(), url.to_string()));
+            }
+        }
+    }
+
+    None
+}
+
+fn fetch_github_json(url: &str) -> Result<Value, String> {
+    let resp = ureq::get(url)
         .header("Accept", "application/vnd.github+json")
         .header("User-Agent", "Ledger-Desktop-Updater")
         .call()
-    {
-        Ok(r) => r,
-        Err(e) => {
-            return AppUpdateStatus {
-                current_version: current_version.to_string(),
-                latest_version: current_version.to_string(),
-                update_available: false,
-                release_url: release_page.clone(),
-                release_notes: String::new(),
-                download_url: release_page,
-                checked_offline: true,
-                error_message: Some(format!("Unable to reach GitHub Releases: {e}")),
-            };
-        }
-    };
+        .map_err(|e| format!("Unable to reach GitHub: {e}"))?;
+    let body = resp
+        .into_body()
+        .read_to_string()
+        .map_err(|e| format!("Failed reading GitHub response: {e}"))?;
+    serde_json::from_str::<Value>(&body)
+        .map_err(|e| format!("Invalid JSON from GitHub: {e}"))
+}
 
-    let Ok(body) = resp.into_body().read_to_string() else {
-        return AppUpdateStatus {
-            current_version: current_version.to_string(),
-            latest_version: current_version.to_string(),
-            update_available: false,
-            release_url: release_page.clone(),
-            release_notes: String::new(),
-            download_url: release_page,
-            checked_offline: true,
-            error_message: Some("Failed reading update metadata".to_string()),
-        };
-    };
-
-    let Ok(json) = serde_json::from_str::<Value>(&body) else {
-        return AppUpdateStatus {
-            current_version: current_version.to_string(),
-            latest_version: current_version.to_string(),
-            update_available: false,
-            release_url: release_page.clone(),
-            release_notes: String::new(),
-            download_url: release_page,
-            checked_offline: true,
-            error_message: Some("Invalid JSON from GitHub Releases".to_string()),
-        };
-    };
-
-    let tag = json["tag_name"]
+fn build_status_from_release_json(release: &Value, current_version: &str, release_page: &str) -> AppUpdateStatus {
+    let tag = release["tag_name"]
         .as_str()
         .unwrap_or(current_version)
         .trim_start_matches('v')
         .to_string();
-    let html_url = json["html_url"]
+    let html_url = release["html_url"]
         .as_str()
-        .unwrap_or(&release_page)
+        .unwrap_or(release_page)
         .to_string();
-    let notes = json["body"]
+    let published_at = release["published_at"]
+        .as_str()
+        .unwrap_or("")
+        .to_string();
+    let notes = release["body"]
         .as_str()
         .unwrap_or("")
         .chars()
-        .take(800)
+        .take(1200)
         .collect::<String>();
 
-    let mut download_url = html_url.clone();
-    if let Some(assets) = json["assets"].as_array() {
-        let preferred_exts: &[&str] = if cfg!(target_os = "windows") {
-            &[".exe", ".msi"]
-        } else if cfg!(target_os = "macos") {
-            &[".dmg", ".app.tar.gz"]
-        } else {
-            &[".AppImage", ".deb", ".rpm"]
-        };
-        for ext in preferred_exts {
-            if let Some(found) = assets.iter().find(|a| {
-                a["name"]
-                    .as_str()
-                    .map(|n| n.ends_with(ext))
-                    .unwrap_or(false)
-            }) {
-                if let Some(u) = found["browser_download_url"].as_str() {
-                    download_url = u.to_string();
-                    break;
-                }
-            }
-        }
-    }
+    let (asset_name, download_url) = release["assets"]
+        .as_array()
+        .and_then(|arr| {
+            select_best_asset_for_platform(arr, std::env::consts::OS, std::env::consts::ARCH)
+        })
+        .unwrap_or_else(|| (String::new(), html_url.clone()));
 
     let update_available = parse_semver_tuple(&tag) > parse_semver_tuple(current_version);
     AppUpdateStatus {
@@ -141,8 +149,85 @@ pub fn check_github_latest_release(current_version: &str) -> AppUpdateStatus {
         release_url: html_url,
         release_notes: notes,
         download_url,
+        asset_name,
+        published_at,
         checked_offline: false,
         error_message: None,
+    }
+}
+
+pub fn check_github_latest_release(current_version: &str) -> AppUpdateStatus {
+    let release_page = "https://github.com/jtstogner/ledger/releases".to_string();
+    let offline_fallback = |msg: String| AppUpdateStatus {
+        current_version: current_version.to_string(),
+        latest_version: current_version.to_string(),
+        update_available: false,
+        release_url: release_page.clone(),
+        release_notes: String::new(),
+        download_url: release_page.clone(),
+        asset_name: String::new(),
+        published_at: String::new(),
+        checked_offline: true,
+        error_message: Some(msg),
+    };
+
+    // 1. Standard GitHub /releases/latest
+    if let Ok(json) = fetch_github_json("https://api.github.com/repos/jtstogner/ledger/releases/latest") {
+        if json["tag_name"].as_str().is_some() {
+            return build_status_from_release_json(&json, current_version, &release_page);
+        }
+    }
+
+    // 2. Fallback to /releases list (in case only prereleases exist)
+    if let Ok(Value::Array(releases)) =
+        fetch_github_json("https://api.github.com/repos/jtstogner/ledger/releases?per_page=10")
+    {
+        if let Some(rel) = releases
+            .iter()
+            .find(|r| !r["draft"].as_bool().unwrap_or(false) && r["tag_name"].as_str().is_some())
+        {
+            return build_status_from_release_json(rel, current_version, &release_page);
+        }
+    }
+
+    // 3. Fallback to /tags if releases haven't been published yet
+    match fetch_github_json("https://api.github.com/repos/jtstogner/ledger/tags?per_page=20") {
+        Ok(Value::Array(tags)) => {
+            if let Some(best_tag) = tags
+                .iter()
+                .filter_map(|t| t["name"].as_str())
+                .max_by_key(|name| parse_semver_tuple(name))
+            {
+                let latest_ver = best_tag.trim_start_matches('v').to_string();
+                let tag_url = format!("https://github.com/jtstogner/ledger/releases/tag/{best_tag}");
+                return AppUpdateStatus {
+                    current_version: current_version.to_string(),
+                    latest_version: latest_ver.clone(),
+                    update_available: parse_semver_tuple(&latest_ver) > parse_semver_tuple(current_version),
+                    release_url: tag_url.clone(),
+                    release_notes: "Source tag detected on GitHub. Download installers from GitHub Releases once build finishes.".to_string(),
+                    download_url: tag_url,
+                    asset_name: String::new(),
+                    published_at: String::new(),
+                    checked_offline: false,
+                    error_message: None,
+                };
+            }
+            AppUpdateStatus {
+                current_version: current_version.to_string(),
+                latest_version: current_version.to_string(),
+                update_available: false,
+                release_url: release_page.clone(),
+                release_notes: String::new(),
+                download_url: release_page,
+                asset_name: String::new(),
+                published_at: String::new(),
+                checked_offline: false,
+                error_message: None,
+            }
+        }
+        Ok(_) => offline_fallback("Unexpected GitHub response format.".to_string()),
+        Err(e) => offline_fallback(e),
     }
 }
 
@@ -282,5 +367,30 @@ mod tests {
 
         assert!(parse_semver_tuple("0.8.0") > parse_semver_tuple("0.7.0"));
         assert_eq!(parse_semver_tuple("v0.7.0"), (0, 7, 0));
+
+        let assets = vec![
+            serde_json::json!({"name": "Ledger_0.8.0_x64-setup.exe", "browser_download_url": "https://example.com/win-x64.exe"}),
+            serde_json::json!({"name": "Ledger_0.8.0_arm64-setup.exe", "browser_download_url": "https://example.com/win-arm64.exe"}),
+            serde_json::json!({"name": "Ledger_0.8.0_aarch64.dmg", "browser_download_url": "https://example.com/mac-arm64.dmg"}),
+            serde_json::json!({"name": "Ledger_0.8.0_x64.dmg", "browser_download_url": "https://example.com/mac-x64.dmg"}),
+            serde_json::json!({"name": "Ledger_0.8.0_amd64.AppImage", "browser_download_url": "https://example.com/linux-x64.AppImage"}),
+            serde_json::json!({"name": "Ledger_0.8.0_arm64.AppImage", "browser_download_url": "https://example.com/linux-arm64.AppImage"}),
+        ];
+        assert_eq!(
+            select_best_asset_for_platform(&assets, "windows", "x86_64").unwrap().0,
+            "Ledger_0.8.0_x64-setup.exe"
+        );
+        assert_eq!(
+            select_best_asset_for_platform(&assets, "windows", "aarch64").unwrap().0,
+            "Ledger_0.8.0_arm64-setup.exe"
+        );
+        assert_eq!(
+            select_best_asset_for_platform(&assets, "macos", "aarch64").unwrap().0,
+            "Ledger_0.8.0_aarch64.dmg"
+        );
+        assert_eq!(
+            select_best_asset_for_platform(&assets, "linux", "x86_64").unwrap().0,
+            "Ledger_0.8.0_amd64.AppImage"
+        );
     }
 }
