@@ -19,10 +19,18 @@ jobs:
             artifact_name: ledger-windows-x64
             rust_target: ''
             args: '--bundles nsis,msi'
+          - platform: windows-11-arm
+            artifact_name: ledger-windows-arm64
+            rust_target: aarch64-pc-windows-msvc
+            args: '--target aarch64-pc-windows-msvc --bundles nsis'
           - platform: ubuntu-22.04
             artifact_name: ledger-linux-x64
             rust_target: ''
             args: '--bundles deb,rpm,appimage'
+          - platform: ubuntu-22.04-arm
+            artifact_name: ledger-linux-arm64
+            rust_target: aarch64-unknown-linux-gnu
+            args: '--target aarch64-unknown-linux-gnu --bundles deb,rpm,appimage'
           - platform: macos-latest
             artifact_name: ledger-macos-arm64
             rust_target: aarch64-apple-darwin
@@ -55,7 +63,7 @@ jobs:
           workspaces: '.'
 
       - name: Install Linux Tauri & packaging dependencies
-        if: matrix.platform == 'ubuntu-22.04'
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y \
