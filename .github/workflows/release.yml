@@ -91,8 +91,8 @@ jobs:
           WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
         run: |
           if ([string]::IsNullOrWhiteSpace($env:WINDOWS_CERTIFICATE)) {
-            Write-Host "No WINDOWS_CERTIFICATE secret set; building unsigned Windows installers."
-            "sign_args=" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+            Write-Host "::warning::WINDOWS_CERTIFICATE secret is not set; Windows installers will be built UNSIGNED."
+            "signed=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
             exit 0
           }
           $pfxPath = Join-Path $env:RUNNER_TEMP "codesign.pfx"
@@ -101,19 +101,18 @@ jobs:
             [IO.File]::WriteAllBytes($pfxPath, $bytes)
             $secPwd = ConvertTo-SecureString -String $env:WINDOWS_CERTIFICATE_PASSWORD -AsPlainText -Force
             $cert = Import-PfxCertificate -FilePath $pfxPath -CertStoreLocation Cert:\CurrentUser\My -Password $secPwd -Exportable:$false
-            $signConf = @{
-              bundle = @{
-                windows = @{
-                  certificateThumbprint = $cert.Thumbprint
-                  digestAlgorithm = "sha256"
-                  timestampUrl = "http://timestamp.digicert.com"
-                  tsp = $true
-                }
-              }
-            } | ConvertTo-Json -Depth 5
-            $signConf | Out-File -FilePath "src-tauri/tauri.sign.conf.json" -Encoding utf8
-            Write-Host "Imported Windows code-signing certificate ($($cert.Subject), thumbprint $($cert.Thumbprint))."
-            "sign_args=--config src-tauri/tauri.sign.conf.json" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+            $confPath = "src-tauri/tauri.conf.json"
+            $conf = Get-Content -Path $confPath -Raw | ConvertFrom-Json -AsHashtable
+            if (-not $conf.ContainsKey("bundle")) { $conf["bundle"] = @{} }
+            if (-not $conf["bundle"].ContainsKey("windows")) { $conf["bundle"]["windows"] = @{} }
+            $conf["bundle"]["windows"]["certificateThumbprint"] = $cert.Thumbprint
+            $conf["bundle"]["windows"]["digestAlgorithm"] = "sha256"
+            $conf["bundle"]["windows"]["timestampUrl"] = "http://timestamp.digicert.com"
+            $conf["bundle"]["windows"]["tsp"] = $true
+            $conf | ConvertTo-Json -Depth 10 | Set-Content -Path $confPath -Encoding utf8NoBOM
+            Write-Host "Imported Windows code-signing certificate ($($cert.Subject), thumbprint $($cert.Thumbprint)) into tauri.conf.json."
+            "signed=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+            "thumbprint=$($cert.Thumbprint)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           } finally {
             if (Test-Path $pfxPath) {
               Remove-Item $pfxPath -Force
@@ -133,7 +132,7 @@ jobs:
           # APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           # APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         with:
-          args: ${{ matrix.args }} ${{ steps.win_sign.outputs.sign_args }}
+          args: ${{ matrix.args }}
           includeDebug: false
           # Creates a draft release on tag pushes; on manual workflow_dispatch, artifacts are uploaded below
           releaseId: ${{ startsWith(github.ref, 'refs/tags/v') && '' || '' }}
@@ -141,6 +140,26 @@ jobs:
           releaseName: ${{ startsWith(github.ref, 'refs/tags/v') && format('Ledger {0}', github.ref_name) || '' }}
           releaseDraft: true
           prerelease: false
+
+      - name: Verify Windows code signatures
+        if: runner.os == 'Windows' && steps.win_sign.outputs.signed == 'true'
+        shell: pwsh
+        run: |
+          $expectedThumbprint = "${{ steps.win_sign.outputs.thumbprint }}"
+          $installers = Get-ChildItem -Path "target" -Recurse -Include *.exe,*.msi | Where-Object { $_.FullName -match 'bundle[\\/](nsis|msi)[\\/]' }
+          if (-not $installers -or $installers.Count -eq 0) {
+            throw "No Windows installer files (.exe/.msi) found under target/**/release/bundle/{nsis,msi}/ to verify."
+          }
+          foreach ($file in $installers) {
+            $sig = Get-AuthenticodeSignature -FilePath $file.FullName
+            Write-Host "File: $($file.Name) | Status: $($sig.Status) | Subject: $($sig.SignerCertificate.Subject) | Thumbprint: $($sig.SignerCertificate.Thumbprint)"
+            if ($sig.Status -eq 'NotSigned' -or $null -eq $sig.SignerCertificate) {
+              throw "Installer $($file.Name) is NOT signed (Status: $($sig.Status))."
+            }
+            if ($sig.SignerCertificate.Thumbprint -ne $expectedThumbprint) {
+              throw "Installer $($file.Name) thumbprint mismatch: expected $expectedThumbprint, got $($sig.SignerCertificate.Thumbprint)."
+            }
+          }
 
       - name: Attach Windows public certificate to GitHub Release
         if: startsWith(github.ref, 'refs/tags/v') && matrix.artifact_name == 'ledger-windows-x64'
