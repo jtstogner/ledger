@@ -3639,7 +3639,7 @@ fn detect_installed_bundle_hint() -> Option<&'static str> {
         Some(BundleType::Msi) => Some("msi"),
         Some(BundleType::Nsis) => Some("nsis"),
         Some(BundleType::Dmg | BundleType::App) => Some("dmg"),
-        None => None,
+        _ => None,
     }
 }
 
