@@ -1511,6 +1511,20 @@ export const ledgerApi = {
     return invoke("check_for_app_updates");
   },
 
+  downloadAndInstallUpdate(
+    status: import("../types/ledger").AppUpdateStatus
+  ): Promise<import("../types/ledger").UpdateInstallResult> {
+    return invoke("download_and_install_update", { status });
+  },
+
+  relaunchApp(): Promise<void> {
+    return invoke("relaunch_app");
+  },
+
+  exitAppForUpdate(): Promise<void> {
+    return invoke("exit_app_for_update");
+  },
+
   openExternalUrl(url: string): Promise<void> {
     return invoke("open_external_url", { url });
   },

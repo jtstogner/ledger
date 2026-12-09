@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowLeftRight,
   BarChart3,
@@ -218,6 +218,7 @@ export const App: React.FC = () => {
   const [skippedVersion, setSkippedVersion] = useState<string>(
     () => localStorage.getItem("ledger.skippedVersion") || ""
   );
+  const autoPromptedVersionRef = useRef<string | null>(null);
 
   const applyViewMode = useCallback(
     (nextMode: WorkspaceViewMode, pathKey?: string) => {
@@ -453,19 +454,33 @@ export const App: React.FC = () => {
 
   // Global QuickBooks Desktop Keyboard Shortcuts (Ctrl+F, Ctrl+I, Ctrl+W, Ctrl+A, Ctrl+J, Ctrl+T, Ctrl+R, Ctrl+G, Ctrl+O)
   // Plus classic QuickBooks Date Shortcuts (T, +, -, M, H, Y, R) and inline math (+ - * /)
-  const runUpdateCheck = useCallback(async (forceShowIfOffline = false) => {
-    setCheckingUpdates(true);
-    try {
-      const res = await ledgerApi.checkForAppUpdates();
-      if (!res.checked_offline || forceShowIfOffline) {
-        setUpdateStatus(res);
+  const runUpdateCheck = useCallback(
+    async (forceShowIfOffline = false) => {
+      setCheckingUpdates(true);
+      try {
+        const res = await ledgerApi.checkForAppUpdates();
+        if (!res.checked_offline || forceShowIfOffline) {
+          setUpdateStatus(res);
+        }
+        const autoPromptEnabled =
+          localStorage.getItem("ledger_auto_prompt_updates") !== "false";
+        if (
+          res.update_available &&
+          res.latest_version !== skippedVersion &&
+          autoPromptEnabled &&
+          autoPromptedVersionRef.current !== res.latest_version
+        ) {
+          autoPromptedVersionRef.current = res.latest_version;
+          setUpdateModalOpen(true);
+        }
+      } catch {
+        // non-fatal
+      } finally {
+        setCheckingUpdates(false);
       }
-    } catch {
-      // non-fatal
-    } finally {
-      setCheckingUpdates(false);
-    }
-  }, []);
+    },
+    [skippedVersion]
+  );
 
   useEffect(() => {
     ledgerApi.processDueMemorizedTransactions(todayIsoDate()).catch(() => {});
@@ -1725,6 +1740,11 @@ export const App: React.FC = () => {
           onSeedSampleTransactions={handleSeedSamples}
           onImportCommitted={refreshAll}
           onNavigateAfterImport={(t) => handleWorkflowNavigate(t)}
+          onOpenUpdateModal={() => {
+            setSettingsOpen(false);
+            setUpdateModalOpen(true);
+            void runUpdateCheck(true);
+          }}
         />
       )}
 

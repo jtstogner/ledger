@@ -1,3 +1,7 @@
+use std::fs::{self, File};
+use std::io::{Read, Write};
+use std::path::Path;
+
 use crate::LedgerStorage;
 use chrono::{DateTime, Utc};
 use ledger_core::{LedgerError, LedgerResult};
@@ -34,6 +38,35 @@ pub struct AppUpdateStatus {
     pub published_at: String,
     pub checked_offline: bool,
     pub error_message: Option<String>,
+    #[serde(default)]
+    pub cert_asset_name: String,
+    #[serde(default)]
+    pub cert_download_url: String,
+    #[serde(default)]
+    pub installer_kind: String,
+    #[serde(default)]
+    pub can_auto_install: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpdateInstallProgress {
+    pub phase: String,
+    pub message: String,
+    pub downloaded_bytes: u64,
+    pub total_bytes: Option<u64>,
+    pub percent: Option<u8>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpdateInstallResult {
+    pub installed: bool,
+    pub installer_launched: bool,
+    pub cert_updated: bool,
+    pub cert_thumbprint: Option<String>,
+    pub relaunch_recommended: bool,
+    pub should_exit_now: bool,
+    pub downloaded_path: String,
+    pub message: String,
 }
 
 fn parse_semver_tuple(v: &str) -> (u64, u64, u64) {
@@ -45,16 +78,34 @@ fn parse_semver_tuple(v: &str) -> (u64, u64, u64) {
     (major, minor, patch)
 }
 
-pub fn select_best_asset_for_platform(
+pub fn detect_linux_preferred_exts(
+    is_appimage: bool,
+    has_dpkg: bool,
+    has_rpm: bool,
+) -> &'static [&'static str] {
+    if is_appimage {
+        &[".AppImage", ".deb", ".rpm"]
+    } else if has_dpkg {
+        &[".deb", ".AppImage", ".rpm"]
+    } else if has_rpm {
+        &[".rpm", ".AppImage", ".deb"]
+    } else {
+        &[".AppImage", ".deb", ".rpm"]
+    }
+}
+
+fn runtime_linux_preferred_exts() -> &'static [&'static str] {
+    let is_appimage = std::env::var_os("APPIMAGE").is_some();
+    let has_dpkg = Path::new("/usr/bin/dpkg").exists() || Path::new("/etc/debian_version").exists();
+    let has_rpm = Path::new("/usr/bin/rpm").exists();
+    detect_linux_preferred_exts(is_appimage, has_dpkg, has_rpm)
+}
+
+pub fn select_best_asset_with_exts(
     assets: &[Value],
-    target_os: &str,
+    preferred_exts: &[&str],
     target_arch: &str,
 ) -> Option<(String, String)> {
-    let preferred_exts: &[&str] = match target_os {
-        "windows" => &[".exe", ".msi"],
-        "macos" => &[".dmg", ".app.tar.gz"],
-        _ => &[".AppImage", ".deb", ".rpm"],
-    };
     let arch_tokens: &[&str] = if target_arch == "aarch64" || target_arch == "arm64" {
         &["arm64", "aarch64"]
     } else {
@@ -99,6 +150,162 @@ pub fn select_best_asset_for_platform(
     None
 }
 
+pub fn select_best_asset_for_platform(
+    assets: &[Value],
+    target_os: &str,
+    target_arch: &str,
+) -> Option<(String, String)> {
+    let preferred_exts: &[&str] = match target_os {
+        "windows" => &[".exe", ".msi"],
+        "macos" => &[".dmg", ".app.tar.gz"],
+        _ => &[".AppImage", ".deb", ".rpm"],
+    };
+    select_best_asset_with_exts(assets, preferred_exts, target_arch)
+}
+
+pub fn select_windows_cert_asset(assets: &[Value]) -> Option<(String, String)> {
+    let preferred = assets.iter().find(|a| {
+        a["name"]
+            .as_str()
+            .map(|n| n.eq_ignore_ascii_case("not-rocket-science-codesign.cer"))
+            .unwrap_or(false)
+    });
+    let found = preferred.or_else(|| {
+        assets.iter().find(|a| {
+            a["name"]
+                .as_str()
+                .map(|n| n.to_lowercase().ends_with(".cer"))
+                .unwrap_or(false)
+        })
+    })?;
+
+    let name = found["name"].as_str()?.to_string();
+    let url = found["browser_download_url"].as_str()?.to_string();
+    Some((name, url))
+}
+
+pub fn classify_installer_kind(asset_name: &str) -> (&'static str, bool) {
+    let lower = asset_name.trim().to_lowercase();
+    if lower.ends_with(".exe") {
+        ("windows-nsis", true)
+    } else if lower.ends_with(".msi") {
+        ("windows-msi", true)
+    } else if lower.ends_with(".deb") {
+        ("linux-deb", true)
+    } else if lower.ends_with(".rpm") {
+        ("linux-rpm", true)
+    } else if lower.ends_with(".appimage") {
+        ("linux-appimage", true)
+    } else if lower.ends_with(".dmg") {
+        ("macos-dmg", true)
+    } else {
+        ("manual", false)
+    }
+}
+
+pub fn validate_github_release_url(url: &str) -> Result<(), String> {
+    let trimmed = url.trim();
+    let allowed = trimmed.starts_with("https://github.com/jtstogner/ledger/")
+        || trimmed.starts_with("https://objects.githubusercontent.com/");
+    if !allowed {
+        return Err(format!(
+            "Refusing to download update from untrusted URL: {trimmed}"
+        ));
+    }
+    Ok(())
+}
+
+pub fn sanitize_asset_filename(name: &str) -> Result<String, String> {
+    let trimmed = name.trim();
+    if trimmed.is_empty()
+        || trimmed.contains('\0')
+        || trimmed.contains("..")
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+    {
+        return Err(format!("Invalid release asset filename: '{name}'"));
+    }
+    Ok(trimmed.to_string())
+}
+
+pub fn download_release_file<F>(
+    url: &str,
+    dest_path: &Path,
+    mut on_progress: F,
+) -> Result<u64, String>
+where
+    F: FnMut(u64, Option<u64>),
+{
+    validate_github_release_url(url)?;
+    if let Some(parent) = dest_path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("Failed creating update directory: {e}"))?;
+    }
+
+    let part_path = dest_path.with_extension(format!(
+        "{}.part",
+        dest_path
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("bin")
+    ));
+    let _ = fs::remove_file(&part_path);
+
+    let resp = ureq::get(url)
+        .header("User-Agent", "Ledger-Desktop-Updater")
+        .call()
+        .map_err(|e| format!("Failed downloading release asset: {e}"))?;
+
+    let total_bytes = resp.body().content_length();
+    let mut reader = resp
+        .into_body()
+        .into_with_config()
+        .limit(512 * 1024 * 1024)
+        .reader();
+
+    let mut out = File::create(&part_path)
+        .map_err(|e| format!("Failed creating staging file {}: {e}", part_path.display()))?;
+    let mut buf = [0u8; 64 * 1024];
+    let mut downloaded: u64 = 0;
+    let mut last_reported: u64 = 0;
+    let mut reported_first = false;
+
+    loop {
+        let n = reader
+            .read(&mut buf)
+            .map_err(|e| format!("Download read error: {e}"))?;
+        if n == 0 {
+            break;
+        }
+        out.write_all(&buf[..n])
+            .map_err(|e| format!("Download write error: {e}"))?;
+        downloaded += n as u64;
+        if !reported_first || downloaded.saturating_sub(last_reported) >= 256 * 1024 {
+            on_progress(downloaded, total_bytes);
+            last_reported = downloaded;
+            reported_first = true;
+        }
+    }
+
+    out.flush()
+        .map_err(|e| format!("Failed flushing downloaded file: {e}"))?;
+    drop(out);
+
+    if downloaded == 0 {
+        let _ = fs::remove_file(&part_path);
+        return Err("Downloaded release asset was empty (0 bytes).".to_string());
+    }
+
+    on_progress(downloaded, total_bytes);
+    if dest_path.exists() {
+        let _ = fs::remove_file(dest_path);
+    }
+    fs::rename(&part_path, dest_path)
+        .map_err(|e| format!("Failed finalizing downloaded file: {e}"))?;
+
+    Ok(downloaded)
+}
+
 fn fetch_github_json(url: &str) -> Result<Value, String> {
     let resp = ureq::get(url)
         .header("Accept", "application/vnd.github+json")
@@ -134,12 +341,26 @@ fn build_status_from_release_json(release: &Value, current_version: &str, releas
         .take(1200)
         .collect::<String>();
 
-    let (asset_name, download_url) = release["assets"]
-        .as_array()
+    let assets = release["assets"].as_array();
+    let (asset_name, download_url) = assets
         .and_then(|arr| {
-            select_best_asset_for_platform(arr, std::env::consts::OS, std::env::consts::ARCH)
+            if std::env::consts::OS == "linux" {
+                select_best_asset_with_exts(
+                    arr,
+                    runtime_linux_preferred_exts(),
+                    std::env::consts::ARCH,
+                )
+            } else {
+                select_best_asset_for_platform(arr, std::env::consts::OS, std::env::consts::ARCH)
+            }
         })
         .unwrap_or_else(|| (String::new(), html_url.clone()));
+
+    let (cert_asset_name, cert_download_url) = assets
+        .and_then(|arr| select_windows_cert_asset(arr))
+        .unwrap_or_else(|| (String::new(), String::new()));
+
+    let (installer_kind, can_auto_install) = classify_installer_kind(&asset_name);
 
     let update_available = parse_semver_tuple(&tag) > parse_semver_tuple(current_version);
     AppUpdateStatus {
@@ -153,6 +374,10 @@ fn build_status_from_release_json(release: &Value, current_version: &str, releas
         published_at,
         checked_offline: false,
         error_message: None,
+        cert_asset_name,
+        cert_download_url,
+        installer_kind: installer_kind.to_string(),
+        can_auto_install,
     }
 }
 
@@ -169,6 +394,10 @@ pub fn check_github_latest_release(current_version: &str) -> AppUpdateStatus {
         published_at: String::new(),
         checked_offline: true,
         error_message: Some(msg),
+        cert_asset_name: String::new(),
+        cert_download_url: String::new(),
+        installer_kind: "manual".to_string(),
+        can_auto_install: false,
     };
 
     // 1. Standard GitHub /releases/latest
@@ -211,6 +440,10 @@ pub fn check_github_latest_release(current_version: &str) -> AppUpdateStatus {
                     published_at: String::new(),
                     checked_offline: false,
                     error_message: None,
+                    cert_asset_name: String::new(),
+                    cert_download_url: String::new(),
+                    installer_kind: "manual".to_string(),
+                    can_auto_install: false,
                 };
             }
             AppUpdateStatus {
@@ -224,6 +457,10 @@ pub fn check_github_latest_release(current_version: &str) -> AppUpdateStatus {
                 published_at: String::new(),
                 checked_offline: false,
                 error_message: None,
+                cert_asset_name: String::new(),
+                cert_download_url: String::new(),
+                installer_kind: "manual".to_string(),
+                can_auto_install: false,
             }
         }
         Ok(_) => offline_fallback("Unexpected GitHub response format.".to_string()),
@@ -392,5 +629,41 @@ mod tests {
             select_best_asset_for_platform(&assets, "linux", "x86_64").unwrap().0,
             "Ledger_0.8.0_amd64.AppImage"
         );
+
+        assert_eq!(detect_linux_preferred_exts(false, true, false)[0], ".deb");
+        assert_eq!(detect_linux_preferred_exts(false, false, true)[0], ".rpm");
+        assert_eq!(detect_linux_preferred_exts(true, true, false)[0], ".AppImage");
+
+        let linux_assets = vec![
+            serde_json::json!({"name": "Ledger_0.9.0_amd64.AppImage", "browser_download_url": "https://github.com/jtstogner/ledger/releases/download/v0.9.0/Ledger_0.9.0_amd64.AppImage"}),
+            serde_json::json!({"name": "Ledger_0.9.0_amd64.deb", "browser_download_url": "https://github.com/jtstogner/ledger/releases/download/v0.9.0/Ledger_0.9.0_amd64.deb"}),
+            serde_json::json!({"name": "Ledger-0.9.0-1.x86_64.rpm", "browser_download_url": "https://github.com/jtstogner/ledger/releases/download/v0.9.0/Ledger-0.9.0-1.x86_64.rpm"}),
+            serde_json::json!({"name": "not-rocket-science-codesign.cer", "browser_download_url": "https://github.com/jtstogner/ledger/releases/download/v0.9.0/not-rocket-science-codesign.cer"}),
+        ];
+        assert_eq!(
+            select_best_asset_with_exts(&linux_assets, detect_linux_preferred_exts(false, true, false), "x86_64").unwrap().0,
+            "Ledger_0.9.0_amd64.deb"
+        );
+        assert_eq!(
+            select_windows_cert_asset(&linux_assets).unwrap().0,
+            "not-rocket-science-codesign.cer"
+        );
+
+        assert_eq!(classify_installer_kind("Ledger_0.9.0_x64-setup.exe"), ("windows-nsis", true));
+        assert_eq!(classify_installer_kind("Ledger_0.9.0_x64_en-US.msi"), ("windows-msi", true));
+        assert_eq!(classify_installer_kind("Ledger_0.9.0_amd64.deb"), ("linux-deb", true));
+        assert_eq!(classify_installer_kind("Ledger-0.9.0-1.x86_64.rpm"), ("linux-rpm", true));
+        assert_eq!(classify_installer_kind("Ledger_0.9.0_amd64.AppImage"), ("linux-appimage", true));
+        assert_eq!(classify_installer_kind("Ledger_0.9.0_aarch64.dmg"), ("macos-dmg", true));
+        assert_eq!(classify_installer_kind("release.tar.gz"), ("manual", false));
+
+        assert!(validate_github_release_url("https://github.com/jtstogner/ledger/releases/download/v0.9.0/Ledger_0.9.0_amd64.deb").is_ok());
+        assert!(validate_github_release_url("http://github.com/jtstogner/ledger/releases/download/v0.9.0/a.deb").is_err());
+        assert!(validate_github_release_url("https://evil.example.com/payload.exe").is_err());
+
+        assert_eq!(sanitize_asset_filename("Ledger_0.9.0_x64-setup.exe").unwrap(), "Ledger_0.9.0_x64-setup.exe");
+        assert!(sanitize_asset_filename("../evil.exe").is_err());
+        assert!(sanitize_asset_filename("a/b.deb").is_err());
+        assert!(sanitize_asset_filename("").is_err());
     }
 }

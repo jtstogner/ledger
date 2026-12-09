@@ -3073,6 +3073,29 @@ export interface AppUpdateStatus {
   published_at: string;
   checked_offline: boolean;
   error_message: string | null;
+  cert_asset_name: string;
+  cert_download_url: string;
+  installer_kind: string;
+  can_auto_install: boolean;
+}
+
+export interface UpdateInstallProgress {
+  phase: string;
+  message: string;
+  downloaded_bytes: number;
+  total_bytes: number | null;
+  percent: number | null;
+}
+
+export interface UpdateInstallResult {
+  installed: boolean;
+  installer_launched: boolean;
+  cert_updated: boolean;
+  cert_thumbprint: string | null;
+  relaunch_recommended: boolean;
+  should_exit_now: boolean;
+  downloaded_path: string;
+  message: string;
 }
 
 /**

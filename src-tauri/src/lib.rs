@@ -38,6 +38,10 @@ use ledger_storage::analytics_suite::{
     CashFlowForecastReport, DebtPayoffSimulation, FinancialGoal, SmartAlert, TagUsageSummary,
     TaggedEntrySummary, TransactionTag, UpsertFinancialGoalInput,
 };
+use ledger_storage::automation_repo::{
+    download_release_file, sanitize_asset_filename, validate_github_release_url,
+    UpdateInstallProgress, UpdateInstallResult,
+};
 use ledger_storage::bank_sync::{
     BankSyncAccountLink, BankSyncConnectionSummary, BankSyncRunResult, ConnectPlaidInput,
     ConnectSimpleFinInput,
@@ -65,7 +69,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::Mutex;
-use tauri::State;
+use tauri::{AppHandle, Emitter, State};
 
 pub struct AppState {
     pub storage: Mutex<LedgerStorage>,
@@ -3633,6 +3637,573 @@ async fn check_for_app_updates() -> Result<AppUpdateStatus, String> {
         .map_err(|e| format!("Failed checking updates: {e}"))
 }
 
+fn emit_update_progress(
+    app: &AppHandle,
+    phase: &str,
+    message: impl Into<String>,
+    downloaded_bytes: u64,
+    total_bytes: Option<u64>,
+) {
+    let percent = total_bytes
+        .filter(|&t| t > 0)
+        .map(|t| ((downloaded_bytes.saturating_mul(100)) / t).min(100) as u8);
+    let _ = app.emit(
+        "update-install-progress",
+        UpdateInstallProgress {
+            phase: phase.to_string(),
+            message: message.into(),
+            downloaded_bytes,
+            total_bytes,
+            percent,
+        },
+    );
+}
+
+#[tauri::command]
+async fn download_and_install_update(
+    app: AppHandle,
+    status: AppUpdateStatus,
+) -> Result<UpdateInstallResult, String> {
+    tauri::async_runtime::spawn_blocking(move || -> Result<UpdateInstallResult, String> {
+        if status.download_url.trim().is_empty() || status.asset_name.trim().is_empty() {
+            return Err("No downloadable installer asset found for this platform on GitHub Releases.".to_string());
+        }
+        validate_github_release_url(&status.download_url)?;
+        let safe_asset = sanitize_asset_filename(&status.asset_name)?;
+        let safe_version = sanitize_asset_filename(&status.latest_version)?;
+
+        let updates_root = std::env::temp_dir().join("ledger-updates");
+        let stage_dir = updates_root.join(&safe_version);
+        std::fs::create_dir_all(&stage_dir)
+            .map_err(|e| format!("Failed creating staging directory: {e}"))?;
+
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&updates_root, std::fs::Permissions::from_mode(0o755));
+            let _ = std::fs::set_permissions(&stage_dir, std::fs::Permissions::from_mode(0o755));
+        }
+
+        let installer_path = stage_dir.join(&safe_asset);
+        emit_update_progress(
+            &app,
+            "downloading",
+            format!("Downloading {safe_asset}..."),
+            0,
+            None,
+        );
+        download_release_file(&status.download_url, &installer_path, |dl, tot| {
+            emit_update_progress(
+                &app,
+                "downloading",
+                format!("Downloading {safe_asset}..."),
+                dl,
+                tot,
+            );
+        })?;
+
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let lower = safe_asset.to_lowercase();
+            if lower.ends_with(".deb") {
+                std::fs::set_permissions(&installer_path, std::fs::Permissions::from_mode(0o644))
+                    .map_err(|e| format!("Failed setting permissions on package: {e}"))?;
+                let pkexec_bin = if Path::new("/usr/bin/pkexec").exists() {
+                    "/usr/bin/pkexec"
+                } else {
+                    "pkexec"
+                };
+                emit_update_progress(
+                    &app,
+                    "authenticating",
+                    "Requesting administrator authentication to install .deb package...",
+                    1,
+                    Some(1),
+                );
+                let use_apt = Path::new("/usr/bin/apt-get").exists();
+                let mut cmd = std::process::Command::new(pkexec_bin);
+                if use_apt {
+                    cmd.args([
+                        "/usr/bin/apt-get",
+                        "install",
+                        "-y",
+                        "--allow-downgrades",
+                        "-o",
+                        "Dpkg::Options::=--force-confdef",
+                        "-o",
+                        "Dpkg::Options::=--force-confold",
+                    ])
+                    .arg(&installer_path);
+                } else {
+                    let dpkg_bin = if Path::new("/usr/bin/dpkg").exists() {
+                        "/usr/bin/dpkg"
+                    } else {
+                        "dpkg"
+                    };
+                    cmd.args([dpkg_bin, "-i"]).arg(&installer_path);
+                }
+                emit_update_progress(
+                    &app,
+                    "installing",
+                    format!("Installing {safe_asset}..."),
+                    1,
+                    Some(1),
+                );
+                let output = cmd
+                    .output()
+                    .map_err(|e| format!("Failed launching pkexec installer: {e}"))?;
+                if !output.status.success() {
+                    if matches!(output.status.code(), Some(126) | Some(127)) {
+                        return Err("Administrator authentication was cancelled.".to_string());
+                    }
+                    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+                    let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+                    let details = if !stderr.is_empty() { stderr } else { stdout };
+                    return Err(format!(
+                        "Package installation failed (exit {:?}): {}",
+                        output.status.code(),
+                        details
+                    ));
+                }
+                emit_update_progress(
+                    &app,
+                    "completed",
+                    format!("Installed Ledger v{safe_version}."),
+                    1,
+                    Some(1),
+                );
+                return Ok(UpdateInstallResult {
+                    installed: true,
+                    installer_launched: true,
+                    cert_updated: false,
+                    cert_thumbprint: None,
+                    relaunch_recommended: true,
+                    should_exit_now: false,
+                    downloaded_path: installer_path.to_string_lossy().to_string(),
+                    message: format!(
+                        "Installed {safe_asset} (v{safe_version}). Restart Ledger to run the new version."
+                    ),
+                });
+            }
+
+            if lower.ends_with(".rpm") {
+                std::fs::set_permissions(&installer_path, std::fs::Permissions::from_mode(0o644))
+                    .map_err(|e| format!("Failed setting permissions on package: {e}"))?;
+                let pkexec_bin = if Path::new("/usr/bin/pkexec").exists() {
+                    "/usr/bin/pkexec"
+                } else {
+                    "pkexec"
+                };
+                emit_update_progress(
+                    &app,
+                    "authenticating",
+                    "Requesting administrator authentication to install .rpm package...",
+                    1,
+                    Some(1),
+                );
+                let mut cmd = std::process::Command::new(pkexec_bin);
+                if Path::new("/usr/bin/dnf").exists() {
+                    cmd.args(["/usr/bin/dnf", "install", "-y"])
+                        .arg(&installer_path);
+                } else {
+                    let rpm_bin = if Path::new("/usr/bin/rpm").exists() {
+                        "/usr/bin/rpm"
+                    } else {
+                        "rpm"
+                    };
+                    cmd.args([rpm_bin, "-Uvh"]).arg(&installer_path);
+                }
+                emit_update_progress(
+                    &app,
+                    "installing",
+                    format!("Installing {safe_asset}..."),
+                    1,
+                    Some(1),
+                );
+                let output = cmd
+                    .output()
+                    .map_err(|e| format!("Failed launching pkexec installer: {e}"))?;
+                if !output.status.success() {
+                    if matches!(output.status.code(), Some(126) | Some(127)) {
+                        return Err("Administrator authentication was cancelled.".to_string());
+                    }
+                    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+                    let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+                    let details = if !stderr.is_empty() { stderr } else { stdout };
+                    return Err(format!(
+                        "RPM installation failed (exit {:?}): {}",
+                        output.status.code(),
+                        details
+                    ));
+                }
+                emit_update_progress(
+                    &app,
+                    "completed",
+                    format!("Installed Ledger v{safe_version}."),
+                    1,
+                    Some(1),
+                );
+                return Ok(UpdateInstallResult {
+                    installed: true,
+                    installer_launched: true,
+                    cert_updated: false,
+                    cert_thumbprint: None,
+                    relaunch_recommended: true,
+                    should_exit_now: false,
+                    downloaded_path: installer_path.to_string_lossy().to_string(),
+                    message: format!(
+                        "Installed {safe_asset} (v{safe_version}). Restart Ledger to run the new version."
+                    ),
+                });
+            }
+
+            if lower.ends_with(".appimage") {
+                std::fs::set_permissions(&installer_path, std::fs::Permissions::from_mode(0o755))
+                    .map_err(|e| format!("Failed making AppImage executable: {e}"))?;
+                if let Some(current_appimage) = std::env::var_os("APPIMAGE") {
+                    let target_path = PathBuf::from(&current_appimage);
+                    if target_path.exists() {
+                        emit_update_progress(
+                            &app,
+                            "installing",
+                            "Replacing running AppImage...",
+                            1,
+                            Some(1),
+                        );
+                        let new_path = target_path.with_extension("AppImage.new");
+                        std::fs::copy(&installer_path, &new_path)
+                            .map_err(|e| format!("Failed staging AppImage update: {e}"))?;
+                        std::fs::set_permissions(
+                            &new_path,
+                            std::fs::Permissions::from_mode(0o755),
+                        )
+                        .map_err(|e| format!("Failed setting AppImage permissions: {e}"))?;
+                        std::fs::rename(&new_path, &target_path)
+                            .map_err(|e| format!("Failed replacing AppImage: {e}"))?;
+                        emit_update_progress(
+                            &app,
+                            "completed",
+                            format!("Updated AppImage to v{safe_version}."),
+                            1,
+                            Some(1),
+                        );
+                        return Ok(UpdateInstallResult {
+                            installed: true,
+                            installer_launched: true,
+                            cert_updated: false,
+                            cert_thumbprint: None,
+                            relaunch_recommended: true,
+                            should_exit_now: false,
+                            downloaded_path: target_path.to_string_lossy().to_string(),
+                            message: format!(
+                                "Updated AppImage to v{safe_version}. Restart Ledger to launch the new version."
+                            ),
+                        });
+                    }
+                }
+                emit_update_progress(
+                    &app,
+                    "completed",
+                    format!("Downloaded executable AppImage to {}", installer_path.display()),
+                    1,
+                    Some(1),
+                );
+                return Ok(UpdateInstallResult {
+                    installed: false,
+                    installer_launched: false,
+                    cert_updated: false,
+                    cert_thumbprint: None,
+                    relaunch_recommended: false,
+                    should_exit_now: false,
+                    downloaded_path: installer_path.to_string_lossy().to_string(),
+                    message: format!(
+                        "Downloaded executable AppImage to {}. Launch it directly to run v{safe_version}.",
+                        installer_path.display()
+                    ),
+                });
+            }
+
+            return Ok(UpdateInstallResult {
+                installed: false,
+                installer_launched: false,
+                cert_updated: false,
+                cert_thumbprint: None,
+                relaunch_recommended: false,
+                should_exit_now: false,
+                downloaded_path: installer_path.to_string_lossy().to_string(),
+                message: format!(
+                    "Downloaded update file to {}.",
+                    installer_path.display()
+                ),
+            });
+        }
+
+        #[cfg(target_os = "windows")]
+        {
+            let mut downloaded_cert_path: Option<PathBuf> = None;
+            let mut cert_thumbprint: Option<String> = None;
+            let mut needs_cert_install = false;
+
+            if !status.cert_download_url.trim().is_empty()
+                && validate_github_release_url(&status.cert_download_url).is_ok()
+            {
+                emit_update_progress(
+                    &app,
+                    "checking_cert",
+                    "Checking publisher certificate...",
+                    1,
+                    Some(1),
+                );
+                let cert_filename = if status.cert_asset_name.trim().is_empty() {
+                    "not-rocket-science-codesign.cer".to_string()
+                } else {
+                    sanitize_asset_filename(&status.cert_asset_name)?
+                };
+                let cert_path = stage_dir.join(cert_filename);
+                download_release_file(&status.cert_download_url, &cert_path, |_, _| {})?;
+
+                let check_out = std::process::Command::new("powershell.exe")
+                    .env("LEDGER_CER_PATH", &cert_path)
+                    .args([
+                        "-NoProfile",
+                        "-ExecutionPolicy",
+                        "Bypass",
+                        "-Command",
+                        "$cert = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($env:LEDGER_CER_PATH); $tp = $cert.Thumbprint; $inRoot = Test-Path (\"Cert:\\LocalMachine\\Root\\\" + $tp); $inPub = Test-Path (\"Cert:\\LocalMachine\\TrustedPublisher\\\" + $tp); if ($inRoot -and $inPub) { \"TRUSTED|$tp\" } else { \"NEEDS_INSTALL|$tp\" }",
+                    ])
+                    .output()
+                    .map_err(|e| format!("Failed checking Windows certificate store: {e}"))?;
+
+                let stdout = String::from_utf8_lossy(&check_out.stdout).trim().to_string();
+                if let Some((state, tp)) = stdout.split_once('|') {
+                    cert_thumbprint = Some(tp.trim().to_string());
+                    if state != "TRUSTED" {
+                        needs_cert_install = true;
+                        downloaded_cert_path = Some(cert_path);
+                    }
+                } else {
+                    needs_cert_install = true;
+                    downloaded_cert_path = Some(cert_path);
+                }
+            }
+
+            let apply_script_path = stage_dir.join("apply-update.ps1");
+            let apply_script = r#"param(
+    [int]$ParentPid,
+    [string]$InstallerPath,
+    [string]$CertPath
+)
+$ErrorActionPreference = 'Stop'
+if (-not [string]::IsNullOrWhiteSpace($CertPath) -and (Test-Path -LiteralPath $CertPath)) {
+    Import-Certificate -FilePath $CertPath -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
+    Import-Certificate -FilePath $CertPath -CertStoreLocation Cert:\LocalMachine\TrustedPublisher | Out-Null
+}
+Unblock-File -LiteralPath $InstallerPath -ErrorAction SilentlyContinue
+if ($ParentPid -gt 0) {
+    Wait-Process -Id $ParentPid -Timeout 30 -ErrorAction SilentlyContinue
+    Start-Sleep -Milliseconds 500
+}
+if ($InstallerPath.ToLowerInvariant().EndsWith('.msi')) {
+    Start-Process -FilePath 'msiexec.exe' -ArgumentList @('/i', $InstallerPath, '/qb') -Wait
+} else {
+    Start-Process -FilePath $InstallerPath -Wait
+}
+"#;
+            std::fs::write(&apply_script_path, apply_script)
+                .map_err(|e| format!("Failed writing Windows update helper script: {e}"))?;
+
+            let pid_str = std::process::id().to_string();
+            let installer_str = installer_path.to_string_lossy().to_string();
+            let script_str = apply_script_path.to_string_lossy().to_string();
+
+            if needs_cert_install {
+                let cert_str = downloaded_cert_path
+                    .as_ref()
+                    .map(|p| p.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                emit_update_progress(
+                    &app,
+                    "authenticating",
+                    "Requesting Windows administrator approval (UAC) to update certificate and launch installer...",
+                    1,
+                    Some(1),
+                );
+                let runas_out = std::process::Command::new("powershell.exe")
+                    .env("LEDGER_UPD_SCRIPT", &script_str)
+                    .env("LEDGER_UPD_PID", &pid_str)
+                    .env("LEDGER_UPD_INSTALLER", &installer_str)
+                    .env("LEDGER_UPD_CERT", &cert_str)
+                    .args([
+                        "-NoProfile",
+                        "-ExecutionPolicy",
+                        "Bypass",
+                        "-Command",
+                        "Start-Process -FilePath 'powershell.exe' -Verb RunAs -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File',$env:LEDGER_UPD_SCRIPT,'-ParentPid',$env:LEDGER_UPD_PID,'-InstallerPath',$env:LEDGER_UPD_INSTALLER,'-CertPath',$env:LEDGER_UPD_CERT)",
+                    ])
+                    .output()
+                    .map_err(|e| format!("Failed requesting UAC elevation: {e}"))?;
+
+                if !runas_out.status.success() {
+                    return Err("Windows administrator approval (UAC) was cancelled.".to_string());
+                }
+
+                emit_update_progress(
+                    &app,
+                    "completed",
+                    "Certificate installation and update installer launched.",
+                    1,
+                    Some(1),
+                );
+                return Ok(UpdateInstallResult {
+                    installed: false,
+                    installer_launched: true,
+                    cert_updated: true,
+                    cert_thumbprint,
+                    relaunch_recommended: false,
+                    should_exit_now: true,
+                    downloaded_path: installer_str,
+                    message: format!(
+                        "Updated publisher certificate and launched {safe_asset}. Closing Ledger to finish installation..."
+                    ),
+                });
+            }
+
+            let _ = std::process::Command::new("powershell.exe")
+                .env("LEDGER_UPD_INSTALLER", &installer_str)
+                .args([
+                    "-NoProfile",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-Command",
+                    "Unblock-File -LiteralPath $env:LEDGER_UPD_INSTALLER -ErrorAction SilentlyContinue",
+                ])
+                .output();
+
+            emit_update_progress(
+                &app,
+                "installing",
+                format!("Launching {safe_asset}..."),
+                1,
+                Some(1),
+            );
+            std::process::Command::new("powershell.exe")
+                .args([
+                    "-NoProfile",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-WindowStyle",
+                    "Hidden",
+                    "-File",
+                    &script_str,
+                    "-ParentPid",
+                    &pid_str,
+                    "-InstallerPath",
+                    &installer_str,
+                    "-CertPath",
+                    "",
+                ])
+                .spawn()
+                .map_err(|e| format!("Failed launching Windows update installer: {e}"))?;
+
+            emit_update_progress(
+                &app,
+                "completed",
+                format!("Launched {safe_asset}."),
+                1,
+                Some(1),
+            );
+            return Ok(UpdateInstallResult {
+                installed: false,
+                installer_launched: true,
+                cert_updated: false,
+                cert_thumbprint,
+                relaunch_recommended: false,
+                should_exit_now: true,
+                downloaded_path: installer_str,
+                message: format!(
+                    "Launched {safe_asset}. Closing Ledger to finish installation..."
+                ),
+            });
+        }
+
+        #[cfg(target_os = "macos")]
+        {
+            emit_update_progress(
+                &app,
+                "installing",
+                format!("Opening {safe_asset}..."),
+                1,
+                Some(1),
+            );
+            std::process::Command::new("open")
+                .arg(&installer_path)
+                .spawn()
+                .map_err(|e| format!("Failed opening installer image: {e}"))?;
+            emit_update_progress(
+                &app,
+                "completed",
+                format!("Opened {safe_asset}."),
+                1,
+                Some(1),
+            );
+            return Ok(UpdateInstallResult {
+                installed: false,
+                installer_launched: true,
+                cert_updated: false,
+                cert_thumbprint: None,
+                relaunch_recommended: false,
+                should_exit_now: false,
+                downloaded_path: installer_path.to_string_lossy().to_string(),
+                message: format!(
+                    "Downloaded and opened {safe_asset}. Drag Ledger to Applications to finish updating."
+                ),
+            });
+        }
+
+        #[allow(unreachable_code)]
+        Ok(UpdateInstallResult {
+            installed: false,
+            installer_launched: false,
+            cert_updated: false,
+            cert_thumbprint: None,
+            relaunch_recommended: false,
+            should_exit_now: false,
+            downloaded_path: installer_path.to_string_lossy().to_string(),
+            message: format!("Downloaded update to {}.", installer_path.display()),
+        })
+    })
+    .await
+    .map_err(|e| format!("Update installation task failed: {e}"))?
+}
+
+#[tauri::command]
+fn relaunch_app(app: AppHandle) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    {
+        let current = std::env::current_exe()
+            .map_err(|e| format!("Unable to resolve executable path: {e}"))?;
+        let raw = current.to_string_lossy();
+        let clean = raw.strip_suffix(" (deleted)").unwrap_or(&raw);
+        let exe_path = PathBuf::from(clean);
+        std::process::Command::new(&exe_path)
+            .spawn()
+            .map_err(|e| format!("Failed relaunching {}: {e}", exe_path.display()))?;
+        app.exit(0);
+        #[allow(unreachable_code)]
+        return Ok(());
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        app.restart();
+    }
+}
+
+#[tauri::command]
+fn exit_app_for_update(app: AppHandle) {
+    app.exit(0);
+}
+
 #[tauri::command]
 fn open_external_url(url: String) -> Result<(), String> {
     let trimmed = url.trim();
@@ -3956,6 +4527,9 @@ pub fn run() {
             save_backup_schedule_config,
             run_scheduled_backup_now,
             check_for_app_updates,
+            download_and_install_update,
+            relaunch_app,
+            exit_app_for_update,
             open_external_url,
             generate_sample_qb_file,
             list_audit_logs,

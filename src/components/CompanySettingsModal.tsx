@@ -43,6 +43,7 @@ interface Props {
   onNavigateAfterImport: (
     tab: "COA" | "JOURNAL" | "REGISTER" | "REPORTS" | "HOME" | "QB_IMPORT"
   ) => void;
+  onOpenUpdateModal?: () => void;
 }
 
 export const CompanySettingsModal: React.FC<Props> = ({
@@ -55,6 +56,7 @@ export const CompanySettingsModal: React.FC<Props> = ({
   onSeedSampleTransactions,
   onImportCommitted,
   onNavigateAfterImport,
+  onOpenUpdateModal,
 }) => {
   const [tab, setTab] = useState<SettingsTab>(initialTab);
   useEffect(() => {
@@ -76,6 +78,9 @@ export const CompanySettingsModal: React.FC<Props> = ({
   const [emailSavedBanner, setEmailSavedBanner] = useState<string | null>(null);
   const [updateCheck, setUpdateCheck] = useState<AppUpdateStatus | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [autoPromptUpdates, setAutoPromptUpdates] = useState<boolean>(
+    () => localStorage.getItem("ledger_auto_prompt_updates") !== "false"
+  );
 
   useEffect(() => {
     if (tab === "AUDIT") {
@@ -433,8 +438,23 @@ export const CompanySettingsModal: React.FC<Props> = ({
                   {checkingUpdate ? "Checking..." : "Check for Updates"}
                 </button>
               </div>
+              <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={autoPromptUpdates}
+                  onChange={(e) => {
+                    const next = e.target.checked;
+                    setAutoPromptUpdates(next);
+                    localStorage.setItem(
+                      "ledger_auto_prompt_updates",
+                      next ? "true" : "false"
+                    );
+                  }}
+                />
+                Automatically prompt when a new GitHub release is available
+              </label>
               {updateCheck && (
-                <div className="p-3 rounded-lg bg-slate-900 border border-slate-800 space-y-1">
+                <div className="p-3 rounded-lg bg-slate-900 border border-slate-800 space-y-1.5">
                   <div className="font-mono text-slate-200">
                     Current: v{updateCheck.current_version} · Latest: v
                     {updateCheck.latest_version}
@@ -445,20 +465,32 @@ export const CompanySettingsModal: React.FC<Props> = ({
                         "Offline or GitHub Releases unavailable."}
                     </div>
                   ) : updateCheck.update_available ? (
-                    <div className="space-y-1">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const target =
-                            updateCheck.download_url || updateCheck.release_url;
-                          void ledgerApi.openExternalUrl(target).catch(() => {
-                            window.open(target, "_blank", "noopener,noreferrer");
-                          });
-                        }}
-                        className="inline-flex items-center gap-1 text-emerald-400 font-bold hover:underline cursor-pointer"
-                      >
-                        Download Ledger v{updateCheck.latest_version} →
-                      </button>
+                    <div className="space-y-1.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        {onOpenUpdateModal && (
+                          <button
+                            type="button"
+                            onClick={onOpenUpdateModal}
+                            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold cursor-pointer"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            Download &amp; Install v{updateCheck.latest_version}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const target =
+                              updateCheck.download_url || updateCheck.release_url;
+                            void ledgerApi.openExternalUrl(target).catch(() => {
+                              window.open(target, "_blank", "noopener,noreferrer");
+                            });
+                          }}
+                          className="inline-flex items-center gap-1 text-sky-400 font-semibold hover:underline cursor-pointer"
+                        >
+                          Download in Browser →
+                        </button>
+                      </div>
                       {(updateCheck.asset_name || updateCheck.published_at) && (
                         <div className="text-[10px] text-slate-400 font-mono">
                           {updateCheck.asset_name}
