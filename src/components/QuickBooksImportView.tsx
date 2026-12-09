@@ -18,14 +18,18 @@ import {
   Upload,
   Users,
   X,
+  XCircle,
 } from "lucide-react";
 import {
+  AccountWithBalance,
+  QbExportValidationReport,
   QbImportCommitResult,
   QbImportPreview,
   formatCents,
   formatSubtypeLabel,
 } from "../types/ledger";
 import { ledgerApi } from "../lib/api";
+import { downloadBase64File } from "../lib/pdfExport";
 
 function arrayBufferToBase64(buffer: ArrayBuffer): string {
   const bytes = new Uint8Array(buffer);
@@ -78,8 +82,85 @@ export const QuickBooksImportView: React.FC<Props> = ({
     null
   );
   const [exportedIif, setExportedIif] = useState<string | null>(null);
+  const [exportValidation, setExportValidation] =
+    useState<QbExportValidationReport | null>(null);
+  const [bankAccounts, setBankAccounts] = useState<AccountWithBalance[]>([]);
+  const [qboAccountId, setQboAccountId] = useState<string>("");
   const [qbbPassword, setQbbPassword] = useState<string>("");
   const [previewSearch, setPreviewSearch] = useState<string>("");
+
+  React.useEffect(() => {
+    ledgerApi
+      .listAccounts(false)
+      .then((list) => {
+        const filtered = list.filter(
+          (a) =>
+            a.account.account_subtype === "Bank" ||
+            a.account.account_subtype === "CreditCard"
+        );
+        setBankAccounts(filtered);
+        if (filtered[0]) setQboAccountId(filtered[0].account.id);
+      })
+      .catch(() => {});
+  }, []);
+
+  const handleValidateExport = async () => {
+    setError(null);
+    try {
+      const rep = await ledgerApi.validateQbExport();
+      setExportValidation(rep);
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const handleExportQboMigrationZip = async () => {
+    setError(null);
+    try {
+      const b64 = await ledgerApi.exportQboMigrationPackZip();
+      const slug = currentCompanyName.toLowerCase().replace(/[^a-z0-9]+/g, "_");
+      downloadBase64File(`${slug}_QBO_Migration_Pack.zip`, b64, "application/zip");
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const handleExportQbxml = async () => {
+    setError(null);
+    try {
+      const xml = await ledgerApi.exportCompanyQbxml();
+      const blob = new Blob([xml], { type: "application/xml;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      const slug = currentCompanyName.toLowerCase().replace(/[^a-z0-9]+/g, "_");
+      a.download = `${slug}_qbxml_v13.xml`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const handleExportRegisterQbo = async () => {
+    if (!qboAccountId) {
+      setError("Select a Bank or Credit Card account to export to .QBO.");
+      return;
+    }
+    setError(null);
+    try {
+      const qboText = await ledgerApi.exportAccountToQbo(qboAccountId);
+      const blob = new Blob([qboText], { type: "application/vnd.intu.qbo" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `bank_feed_export.qbo`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
 
   const runPreview = async (
     name: string,
@@ -430,6 +511,96 @@ export const QuickBooksImportView: React.FC<Props> = ({
             </div>
           </div>
         )}
+
+        {/* Full QuickBooks Compatibility Export Suite */}
+        <div className="p-4 rounded-xl border border-slate-800 bg-slate-900/70 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-xs font-bold uppercase tracking-wider text-emerald-400 flex items-center gap-1.5">
+                <ShieldCheck className="w-4 h-4" />
+                Full QuickBooks Compatibility Export Suite (Desktop &amp; Online)
+              </h3>
+              <p className="text-[11px] text-slate-400 mt-0.5">
+                Strict QB Desktop <code className="text-amber-300">.IIF</code> v2 (MM/DD/YYYY dates, canonical TRNSTYPE, Names, Classes, Employees &amp; Terms), QBO 7-CSV Pack (<code className="text-sky-300">.ZIP</code>), <code className="text-emerald-300">.QBXML</code> 13.0, and Web Connect <code className="text-sky-300">.QBO</code>
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleValidateExport}
+                className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-emerald-300 border border-emerald-500/30 cursor-pointer flex items-center gap-1.5"
+              >
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                Run Compatibility Check
+              </button>
+              <button
+                type="button"
+                onClick={handleExportQboMigrationZip}
+                className="px-3 py-1.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 text-xs font-bold cursor-pointer flex items-center gap-1.5"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5" />
+                QBO CSV Pack (.zip)
+              </button>
+              <button
+                type="button"
+                onClick={handleExportQbxml}
+                className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200 border border-slate-700 cursor-pointer flex items-center gap-1.5"
+              >
+                <FileCode2 className="w-3.5 h-3.5 text-emerald-400" />
+                Export .QBXML
+              </button>
+              {bankAccounts.length > 0 && (
+                <div className="flex items-center gap-1.5">
+                  <select
+                    value={qboAccountId}
+                    onChange={(e) => setQboAccountId(e.target.value)}
+                    className="px-2 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-[11px] text-slate-200 max-w-44"
+                  >
+                    {bankAccounts.map((a) => (
+                      <option key={a.account.id} value={a.account.id}>
+                        {a.account.code} · {a.account.name}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={handleExportRegisterQbo}
+                    className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-sky-300 border border-sky-500/30 cursor-pointer"
+                  >
+                    Export .QBO
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {exportValidation && (
+            <div className="p-3 rounded-lg bg-slate-950 border border-slate-800 space-y-2 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-semibold text-white">
+                  {exportValidation.is_balanced
+                    ? "Trial Balance Balanced ($0.00 discrepancy) — Ready for QuickBooks"
+                    : `Balance Issue Detected: ${formatCents(exportValidation.trial_balance_diff_cents)}`}
+                </span>
+                <span className="text-[11px] font-mono text-slate-400">
+                  {exportValidation.accounts_count} Accts · {exportValidation.customers_count} Cust · {exportValidation.vendors_count} Vend · {exportValidation.employees_count} Emp · {exportValidation.items_count} Items · {exportValidation.journal_entries_count} JEs
+                </span>
+              </div>
+              {exportValidation.warnings.map((w, i) => (
+                <div key={i} className="text-[11px] text-amber-300 flex items-center gap-1.5">
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                  <span>{w}</span>
+                </div>
+              ))}
+              {exportValidation.errors.map((err, i) => (
+                <div key={i} className="text-[11px] text-rose-400 flex items-center gap-1.5">
+                  <XCircle className="w-3.5 h-3.5 shrink-0" />
+                  <span>{err}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
 
         {/* Exported IIF Drawer */}
         {exportedIif && (

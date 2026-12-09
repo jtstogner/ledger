@@ -11,12 +11,14 @@ import {
   FileMinus,
   FileText,
   Landmark,
+  Mail,
   Package,
   Paperclip,
   Plus,
   Printer,
   Receipt,
   Search,
+  Send,
   Trash2,
   UserPlus,
   Users,
@@ -31,9 +33,11 @@ import {
   CreditMemo,
   Customer,
   CustomerPayment,
+  EmailOutboxLogEntry,
   Estimate,
   Invoice,
   NewInvoiceLineInput,
+  OverdueInvoiceReminder,
   SalesOrder,
   SalesReceipt,
   formatCents,
@@ -41,6 +45,10 @@ import {
   todayIsoDate,
 } from "../types/ledger";
 import { ledgerApi } from "../lib/api";
+import {
+  downloadEmlWithPdfAttachment,
+  generatePrintableDocPdfBytes,
+} from "../lib/pdfExport";
 import { AccountSelect, ThemedSelect } from "./ThemedSelect";
 import {
   PrintableDocPayload,
@@ -93,6 +101,11 @@ export const CustomersArView: React.FC<Props> = ({
   const [salesOrders, setSalesOrders] = useState<SalesOrder[]>([]);
   const [salesReceipts, setSalesReceipts] = useState<SalesReceipt[]>([]);
   const [creditMemos, setCreditMemos] = useState<CreditMemo[]>([]);
+  const [overdueReminders, setOverdueReminders] = useState<
+    OverdueInvoiceReminder[]
+  >([]);
+  const [outboxLogs, setOutboxLogs] = useState<EmailOutboxLogEntry[]>([]);
+  const [showRemindersDrawer, setShowRemindersDrawer] = useState(false);
   const [estimateSearch, setEstimateSearch] = useState<string>("");
   const [salesOrderSearch, setSalesOrderSearch] = useState<string>("");
   const [receiptSearch, setReceiptSearch] = useState<string>("");
@@ -277,6 +290,15 @@ export const CustomersArView: React.FC<Props> = ({
       setSalesOrders(sos);
       setSalesReceipts(srs);
       setCreditMemos(cms);
+
+      ledgerApi
+        .listOverdueInvoiceReminders(todayIsoDate())
+        .then(setOverdueReminders)
+        .catch(() => {});
+      ledgerApi
+        .listEmailOutboxLogs(15)
+        .then(setOutboxLogs)
+        .catch(() => {});
 
       if (custs.length > 0) {
         setSelectedCustomerId((prev) => prev || custs[0].id);
@@ -1375,6 +1397,191 @@ export const CustomersArView: React.FC<Props> = ({
           >
             ✕
           </button>
+        </div>
+      )}
+
+      {overdueReminders.length > 0 && (
+        <div className="rounded-xl border border-amber-500/35 bg-amber-950/20 p-3.5 text-xs space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-amber-300 font-semibold">
+              <Mail className="w-4 h-4" />
+              <span>
+                {overdueReminders.length} Overdue Invoice
+                {overdueReminders.length > 1 ? "s" : ""} Ready for Payment Reminder (
+                {formatCents(
+                  overdueReminders.reduce((s, r) => s + r.balance_due_cents, 0)
+                )}
+                )
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowRemindersDrawer((v) => !v)}
+              className="px-3 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold cursor-pointer"
+            >
+              {showRemindersDrawer
+                ? "Hide Overdue Reminders"
+                : "Review & Send Reminders"}
+            </button>
+          </div>
+          {showRemindersDrawer && (
+            <div className="space-y-2 pt-2 border-t border-amber-500/20">
+              {overdueReminders.map((rem) => {
+                const invObj = invoices.find((i) => i.id === rem.invoice_id);
+                const custObj = customers.find((c) => c.id === rem.customer_id);
+                return (
+                  <div
+                    key={rem.invoice_id}
+                    className="p-2.5 rounded-lg bg-slate-950/80 border border-slate-800 flex flex-wrap items-center justify-between gap-3"
+                  >
+                    <div>
+                      <span className="font-mono font-bold text-white mr-2">
+                        {rem.invoice_number}
+                      </span>
+                      <span className="font-semibold text-slate-200 mr-2">
+                        {rem.customer_name}
+                      </span>
+                      <span className="px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-300 font-mono text-[10px]">
+                        {rem.days_overdue}d overdue · Due {rem.due_date}
+                      </span>
+                      <div className="text-[11px] text-slate-400 mt-0.5">
+                        {rem.customer_email || "(no email on customer card)"} ·{" "}
+                        {rem.suggested_subject}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono font-bold text-amber-300 mr-1">
+                        {formatCents(rem.balance_due_cents)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const compName = company?.name || "Ledger Company";
+                          const pdfBytes = invObj
+                            ? generatePrintableDocPdfBytes(
+                                {
+                                  kind: "VOUCHER",
+                                  docTypeTitle: "INVOICE",
+                                  docNumber: invObj.invoice_number,
+                                  docDate: invObj.invoice_date,
+                                  dueOrExpDate: invObj.due_date,
+                                  dueOrExpLabel: "Due Date",
+                                  termsOrMethod: invObj.terms,
+                                  termsOrMethodLabel: "Terms",
+                                  partyLabel: "Bill To",
+                                  partyName: invObj.customer_name,
+                                  partyAddress: custObj?.billing_address,
+                                  statusBadge: invObj.status,
+                                  memo: invObj.memo,
+                                  subtotalCents: invObj.subtotal_cents,
+                                  taxCents: invObj.tax_cents,
+                                  totalCents: invObj.total_cents,
+                                  balanceDueCents: invObj.balance_due_cents,
+                                  lines: invObj.lines.map((l) => ({
+                                    item: l.item_name,
+                                    description: l.description,
+                                    qty: (l.quantity_hundredths / 100).toString(),
+                                    rateCents: l.unit_price_cents,
+                                    amountCents: l.amount_cents,
+                                  })),
+                                },
+                                compName,
+                                company?.legal_name
+                              )
+                            : generatePrintableDocPdfBytes(
+                                {
+                                  kind: "STATEMENT",
+                                  statementDate: todayIsoDate(),
+                                  customerName: rem.customer_name,
+                                  totalBalanceDueCents: rem.balance_due_cents,
+                                  rows: [],
+                                },
+                                compName,
+                                company?.legal_name
+                              );
+                          const settings = await ledgerApi
+                            .getEmailSettings()
+                            .catch(() => null);
+                          downloadEmlWithPdfAttachment({
+                            fromName: settings?.sender_name || compName,
+                            fromEmail:
+                              settings?.sender_email || "billing@company.local",
+                            toEmail: rem.customer_email,
+                            subject: rem.suggested_subject,
+                            body: rem.suggested_body,
+                            pdfFilename: `reminder_invoice_${rem.invoice_number}.pdf`,
+                            pdfBytes,
+                          });
+                          await ledgerApi
+                            .recordEmailDispatch({
+                              doc_type: "REMINDER",
+                              doc_number: rem.invoice_number,
+                              recipient_email:
+                                rem.customer_email || "(eml draft)",
+                              subject: rem.suggested_subject,
+                              delivery_method: "EML_WITH_PDF",
+                            })
+                            .catch(() => {});
+                          ledgerApi
+                            .listEmailOutboxLogs(15)
+                            .then(setOutboxLogs)
+                            .catch(() => {});
+                          setBanner(
+                            `Generated .EML reminder with PDF for ${rem.invoice_number}.`
+                          );
+                        }}
+                        className="px-2.5 py-1 rounded bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold cursor-pointer"
+                      >
+                        .EML + PDF
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          window.open(
+                            `mailto:${encodeURIComponent(
+                              rem.customer_email
+                            )}?subject=${encodeURIComponent(
+                              rem.suggested_subject
+                            )}&body=${encodeURIComponent(rem.suggested_body)}`
+                          );
+                          await ledgerApi
+                            .recordEmailDispatch({
+                              doc_type: "REMINDER",
+                              doc_number: rem.invoice_number,
+                              recipient_email:
+                                rem.customer_email || "(mail client)",
+                              subject: rem.suggested_subject,
+                              delivery_method: "MAILTO",
+                            })
+                            .catch(() => {});
+                          ledgerApi
+                            .listEmailOutboxLogs(15)
+                            .then(setOutboxLogs)
+                            .catch(() => {});
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-sky-600 hover:bg-sky-500 text-white font-semibold cursor-pointer"
+                      >
+                        <Send className="w-3 h-3" />
+                        Mail
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+              {outboxLogs.length > 0 && (
+                <div className="text-[11px] text-slate-400 pt-1">
+                  Recent Dispatches:{" "}
+                  {outboxLogs
+                    .slice(0, 3)
+                    .map(
+                      (o) =>
+                        `${o.doc_type} ${o.doc_number} -> ${o.recipient_email}`
+                    )
+                    .join(" · ")}
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
 

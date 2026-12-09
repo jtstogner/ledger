@@ -2,6 +2,7 @@ pub mod accountant_repo;
 pub mod analytics_suite;
 pub mod ap_repo;
 pub mod ar_repo;
+pub mod automation_repo;
 pub mod bank_sync;
 pub mod banking_repo;
 pub mod commercial_repo;
@@ -13,14 +14,35 @@ pub mod extended_reports;
 pub mod forms_repo;
 pub mod operations_repo;
 pub mod parity_workflows;
+pub mod personal_power_repo;
+pub mod qb_export;
 pub mod qbb_crypto;
 pub mod qbx;
+pub mod scanner_repo;
 pub mod schema;
 pub mod statements;
+pub mod tax_cpa_repo;
 
+pub use automation_repo::{
+    check_github_latest_release, is_backup_due, AppUpdateStatus, BackupScheduleConfig,
+    SaveBackupScheduleInput,
+};
+pub use personal_power_repo::{
+    BillCalendarDay, BillCalendarReport, CalendarScheduledItem, CreateSplitTransactionInput,
+    InvestmentHolding, NetWorthSnapshot, SplitLineInput, UpsertInvestmentHoldingInput,
+};
+pub use qb_export::QbExportValidationReport;
 pub use qbx::{
     QbImportCommitResult, QbImportPreview, StagedQbAccount, StagedQbEntity, StagedQbLine,
     StagedQbTransaction,
+};
+pub use scanner_repo::{
+    SaveScannerSettingsInput, ScanReceiptInput, ScannedReceiptDraft, ScannerSettings,
+};
+pub use tax_cpa_repo::{
+    AccountTaxMapping, EmailOutboxLogEntry, EmailSettings, Form1099FilingSummary,
+    Form1099VendorRow, OverdueInvoiceReminder, RecordEmailDispatchInput, TaxLineSummaryReport,
+    TaxLineSummaryRow, UpsertTaxMappingInput,
 };
 
 use chrono::Utc;

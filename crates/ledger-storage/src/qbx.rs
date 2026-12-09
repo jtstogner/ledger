@@ -2617,70 +2617,160 @@ impl LedgerStorage {
         })
     }
 
-    /// Exports the current Ledger company (Accounts, Customers, Vendors, Items, Classes, Purchase Orders, Estimates, and Posted Transactions)
-    /// to a standard QuickBooks Desktop `.iif` text string.
+    /// Exports the current Ledger company (Accounts, Terms, Classes, Customers, Vendors, Employees, Items,
+    /// Purchase Orders, Estimates, and Posted Transactions) to strict QuickBooks Desktop `.IIF` v2 format
+    /// (`MM/DD/YYYY` dates, canonical `TRNSTYPE`s, entity `NAME`s, and sanitized tab/newline fields).
     pub fn export_company_to_iif(&self) -> LedgerResult<String> {
+        use crate::qb_export::{
+            iso_to_qb_date, map_source_type_to_qb_trnstype, map_subtype_to_qb_accnttype,
+            sanitize_iif_field,
+        };
+
         let mut out = String::new();
-        out.push_str("!ACCNT\tNAME\tACCNTTYPE\tACCNUM\tDESC\n");
+        out.push_str("!ACCNT\tNAME\tACCNTTYPE\tACCNUM\tDESC\tHIDDEN\n");
         let accounts = self.list_accounts_with_balances(true, None)?;
+        let mut acc_id_to_name: HashMap<String, String> = HashMap::new();
         for a in &accounts {
-            let qb_type = match a.account.account_subtype {
-                AccountSubtype::Bank => "BANK",
-                AccountSubtype::AccountsReceivable => "AR",
-                AccountSubtype::OtherCurrentAsset => "OCASSET",
-                AccountSubtype::Inventory => "INV",
-                AccountSubtype::FixedAsset => "FIXASSET",
-                AccountSubtype::OtherAsset => "OASSET",
-                AccountSubtype::AccountsPayable => "AP",
-                AccountSubtype::CreditCard => "CCARD",
-                AccountSubtype::OtherCurrentLiability => "OCLIAB",
-                AccountSubtype::LongTermLiability => "LTLIAB",
-                AccountSubtype::OwnersEquity
-                | AccountSubtype::RetainedEarnings
-                | AccountSubtype::OpeningBalanceEquity => "EQUITY",
-                AccountSubtype::Income => "INC",
-                AccountSubtype::OtherIncome => "EXINC",
-                AccountSubtype::CostOfGoodsSold => "COGS",
-                AccountSubtype::Expense => "EXP",
-                AccountSubtype::OtherExpense => "EXEXP",
-            };
+            acc_id_to_name.insert(a.account.id.clone(), a.account.name.clone());
+            let qb_type = map_subtype_to_qb_accnttype(a.account.account_subtype);
             out.push_str(&format!(
-                "ACCNT\t{}\t{}\t{}\t{}\n",
-                a.account.name, qb_type, a.account.code, a.account.description
+                "ACCNT\t{}\t{}\t{}\t{}\t{}\n",
+                sanitize_iif_field(&a.account.name),
+                qb_type,
+                sanitize_iif_field(&a.account.code),
+                sanitize_iif_field(&a.account.description),
+                if a.account.is_active { "N" } else { "Y" }
             ));
+        }
+
+        // Standard Payment Terms
+        out.push_str("!TERMS\tNAME\tDUEDAYS\tDISCPCT\tDISCDAYS\n");
+        for (tname, days) in [
+            ("Due on receipt", 0),
+            ("Net 15", 15),
+            ("Net 30", 30),
+            ("Net 60", 60),
+        ] {
+            out.push_str(&format!("TERMS\t{}\t{}\t0\t0\n", tname, days));
+        }
+
+        // Classes
+        if let Ok(classes) = self.list_classes() {
+            if !classes.is_empty() {
+                out.push_str("!CLASS\tNAME\tHIDDEN\n");
+                for cl in classes {
+                    out.push_str(&format!(
+                        "CLASS\t{}\t{}\n",
+                        sanitize_iif_field(&cl.name),
+                        if cl.is_active { "N" } else { "Y" }
+                    ));
+                }
+            }
         }
 
         let customers = self.list_customers()?;
         if !customers.is_empty() {
-            out.push_str("!CUST\tNAME\tCOMPANYNAME\tBADDR1\n");
+            out.push_str("!CUST\tNAME\tCOMPANYNAME\tBADDR1\tPHONE1\tEMAIL\tTERMS\tLIMIT\n");
             for c in customers {
                 out.push_str(&format!(
-                    "CUST\t{}\t{}\t{}\n",
-                    c.name, c.company_name, c.billing_address
+                    "CUST\t{}\t{}\t{}\t{}\t{}\t{}\t{:.2}\n",
+                    sanitize_iif_field(&c.name),
+                    sanitize_iif_field(&c.company_name),
+                    sanitize_iif_field(&c.billing_address),
+                    sanitize_iif_field(&c.phone),
+                    sanitize_iif_field(&c.email),
+                    sanitize_iif_field(&c.terms),
+                    (c.credit_limit_cents as f64) / 100.0
                 ));
             }
         }
 
         let vendors = self.list_vendors()?;
         if !vendors.is_empty() {
-            out.push_str("!VEND\tNAME\tCOMPANYNAME\tADDR1\n");
+            out.push_str("!VEND\tNAME\tCOMPANYNAME\tADDR1\tPHONE1\tEMAIL\tTERMS\tTAXID\t1099\n");
             for v in vendors {
                 out.push_str(&format!(
-                    "VEND\t{}\t{}\t{}\n",
-                    v.name, v.company_name, v.address
+                    "VEND\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
+                    sanitize_iif_field(&v.name),
+                    sanitize_iif_field(&v.company_name),
+                    sanitize_iif_field(&v.address),
+                    sanitize_iif_field(&v.phone),
+                    sanitize_iif_field(&v.email),
+                    sanitize_iif_field(&v.terms),
+                    sanitize_iif_field(&v.tax_id),
+                    if v.is_1099_eligible { "Y" } else { "N" }
                 ));
+            }
+        }
+
+        // Employees
+        if let Ok(mut stmt) = self
+            .sqlite
+            .prepare("SELECT name, email, phone, role_title, is_active FROM employees ORDER BY name")
+        {
+            if let Ok(rows) = stmt.query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, i64>(4)?,
+                ))
+            }) {
+                let emp_list: Vec<_> = rows.flatten().collect();
+                if !emp_list.is_empty() {
+                    out.push_str("!EMP\tNAME\tEMAIL\tPHONE\tTITLE\tHIDDEN\n");
+                    for (name, email, phone, title, active) in emp_list {
+                        out.push_str(&format!(
+                            "EMP\t{}\t{}\t{}\t{}\t{}\n",
+                            sanitize_iif_field(&name),
+                            sanitize_iif_field(&email),
+                            sanitize_iif_field(&phone),
+                            sanitize_iif_field(&title),
+                            if active != 0 { "N" } else { "Y" }
+                        ));
+                    }
+                }
             }
         }
 
         let items = self.list_items()?;
         if !items.is_empty() {
-            out.push_str("!INVITEM\tNAME\tINVITEMTYPE\tDESC\tPRICE\tCOST\tQOH\n");
+            out.push_str(
+                "!INVITEM\tNAME\tINVITEMTYPE\tDESC\tACCNT\tASSETACCNT\tCOGSACCNT\tPRICE\tCOST\tQOH\n",
+            );
             for it in items {
+                let qb_item_type = match it.item_type.to_uppercase().as_str() {
+                    "INVENTORY" => "INVENTORY",
+                    "NON_INVENTORY" | "PART" => "PART",
+                    _ => "SERV",
+                };
+                let inc_acc = it
+                    .income_account_id
+                    .as_ref()
+                    .and_then(|id| acc_id_to_name.get(id))
+                    .map(|s| s.as_str())
+                    .unwrap_or("");
+                let asset_acc = it
+                    .asset_account_id
+                    .as_ref()
+                    .and_then(|id| acc_id_to_name.get(id))
+                    .map(|s| s.as_str())
+                    .unwrap_or("");
+                let cogs_acc = it
+                    .expense_account_id
+                    .as_ref()
+                    .and_then(|id| acc_id_to_name.get(id))
+                    .map(|s| s.as_str())
+                    .unwrap_or("");
                 out.push_str(&format!(
-                    "INVITEM\t{}\t{}\t{}\t{:.2}\t{:.2}\t{}\n",
-                    it.name,
-                    it.item_type,
-                    it.description,
+                    "INVITEM\t{}\t{}\t{}\t{}\t{}\t{}\t{:.2}\t{:.2}\t{}\n",
+                    sanitize_iif_field(&it.name),
+                    qb_item_type,
+                    sanitize_iif_field(&it.description),
+                    sanitize_iif_field(inc_acc),
+                    sanitize_iif_field(asset_acc),
+                    sanitize_iif_field(cogs_acc),
                     (it.sales_price_cents as f64) / 100.0,
                     (it.purchase_cost_cents as f64) / 100.0,
                     it.quantity_on_hand
@@ -2688,13 +2778,11 @@ impl LedgerStorage {
             }
         }
 
-        let acc_id_to_name: HashMap<String, String> = accounts
-            .iter()
-            .map(|a| (a.account.id.clone(), a.account.name.clone()))
-            .collect();
+        let source_names = self.build_source_entity_name_map();
+        let reconciled_lines = self.build_reconciled_line_set();
 
-        out.push_str("!TRNS\tTRNSTYPE\tDATE\tACCNT\tNAME\tAMOUNT\tDOCNUM\tMEMO\n");
-        out.push_str("!SPL\tTRNSTYPE\tDATE\tACCNT\tNAME\tAMOUNT\tDOCNUM\tMEMO\n");
+        out.push_str("!TRNS\tTRNSTYPE\tDATE\tACCNT\tNAME\tCLASS\tAMOUNT\tDOCNUM\tMEMO\tCLEAR\n");
+        out.push_str("!SPL\tTRNSTYPE\tDATE\tACCNT\tNAME\tCLASS\tAMOUNT\tDOCNUM\tMEMO\tCLEAR\n");
         out.push_str("!ENDTRNS\n");
 
         let entries = self.list_journal_entries(None, None)?;
@@ -2702,19 +2790,35 @@ impl LedgerStorage {
             if je.lines.len() < 2 {
                 continue;
             }
+            let qb_trns_type = map_source_type_to_qb_trnstype(&je.source_type);
+            let qb_date = iso_to_qb_date(&je.entry_date);
+            let entity_name = je
+                .source_id
+                .as_ref()
+                .and_then(|sid| source_names.get(sid))
+                .map(|s| sanitize_iif_field(s))
+                .unwrap_or_default();
+
             for (idx, line) in je.lines.iter().enumerate() {
                 let signed_cents = line.debit_cents - line.credit_cents;
                 let amt_str = format!("{:.2}", (signed_cents as f64) / 100.0);
                 let row_tag = if idx == 0 { "TRNS" } else { "SPL" };
+                let cleared = if reconciled_lines.contains(&line.id) {
+                    "Y"
+                } else {
+                    "N"
+                };
                 out.push_str(&format!(
-                    "{}\t{}\t{}\t{}\t\t{}\t{}\t{}\n",
+                    "{}\t{}\t{}\t{}\t{}\t\t{}\t{}\t{}\t{}\n",
                     row_tag,
-                    je.source_type,
-                    je.entry_date,
-                    line.account_name,
+                    qb_trns_type,
+                    qb_date,
+                    sanitize_iif_field(&line.account_name),
+                    entity_name,
                     amt_str,
-                    je.entry_number,
-                    line.description
+                    sanitize_iif_field(&je.entry_number),
+                    sanitize_iif_field(&line.description),
+                    cleared
                 ));
             }
             out.push_str("ENDTRNS\n");
@@ -2735,37 +2839,41 @@ impl LedgerStorage {
             }) {
                 for po_res in rows.flatten() {
                     let (po_id, po_num, vend_name, po_date, memo, total_c) = po_res;
+                    let qb_date = iso_to_qb_date(&po_date);
+                    let vend_clean = sanitize_iif_field(&vend_name);
                     out.push_str(&format!(
-                        "TRNS\tPURCHASE ORDER\t{}\tPurchase Orders\t{}\t{:.2}\t{}\t{}\n",
-                        po_date,
-                        vend_name,
+                        "TRNS\tPURCHORD\t{}\tPurchase Orders\t{}\t\t{:.2}\t{}\t{}\tN\n",
+                        qb_date,
+                        vend_clean,
                         -(total_c as f64) / 100.0,
-                        po_num,
-                        memo
+                        sanitize_iif_field(&po_num),
+                        sanitize_iif_field(&memo)
                     ));
                     if let Ok(mut lstmt) = self.sqlite.prepare(
-                        "SELECT expense_account_id, description, amount_cents FROM purchase_order_lines WHERE po_id = ?1 ORDER BY line_number",
+                        "SELECT expense_account_id, description, amount_cents, COALESCE(class_name, '') FROM purchase_order_lines WHERE po_id = ?1 ORDER BY line_number",
                     ) {
                         if let Ok(lrows) = lstmt.query_map(params![po_id], |lr| {
                             Ok((
                                 lr.get::<_, String>(0)?,
                                 lr.get::<_, String>(1)?,
                                 lr.get::<_, i64>(2)?,
+                                lr.get::<_, String>(3)?,
                             ))
                         }) {
-                            for (exp_id, desc, amt_c) in lrows.flatten() {
+                            for (exp_id, desc, amt_c, cls_name) in lrows.flatten() {
                                 let acct_name = acc_id_to_name
                                     .get(&exp_id)
                                     .map(|s| s.as_str())
                                     .unwrap_or("Inventory Asset");
                                 out.push_str(&format!(
-                                    "SPL\tPURCHASE ORDER\t{}\t{}\t{}\t{:.2}\t{}\t{}\n",
-                                    po_date,
-                                    acct_name,
-                                    vend_name,
+                                    "SPL\tPURCHORD\t{}\t{}\t{}\t{}\t{:.2}\t{}\t{}\tN\n",
+                                    qb_date,
+                                    sanitize_iif_field(acct_name),
+                                    vend_clean,
+                                    sanitize_iif_field(&cls_name),
                                     (amt_c as f64) / 100.0,
-                                    po_num,
-                                    desc
+                                    sanitize_iif_field(&po_num),
+                                    sanitize_iif_field(&desc)
                                 ));
                             }
                         }
@@ -2790,37 +2898,41 @@ impl LedgerStorage {
             }) {
                 for est_res in rows.flatten() {
                     let (est_id, est_num, cust_name, est_date, memo, total_c) = est_res;
+                    let qb_date = iso_to_qb_date(&est_date);
+                    let cust_clean = sanitize_iif_field(&cust_name);
                     out.push_str(&format!(
-                        "TRNS\tESTIMATE\t{}\tEstimates\t{}\t{:.2}\t{}\t{}\n",
-                        est_date,
-                        cust_name,
+                        "TRNS\tESTIMATE\t{}\tEstimates\t{}\t\t{:.2}\t{}\t{}\tN\n",
+                        qb_date,
+                        cust_clean,
                         (total_c as f64) / 100.0,
-                        est_num,
-                        memo
+                        sanitize_iif_field(&est_num),
+                        sanitize_iif_field(&memo)
                     ));
                     if let Ok(mut lstmt) = self.sqlite.prepare(
-                        "SELECT income_account_id, description, amount_cents FROM estimate_lines WHERE estimate_id = ?1 ORDER BY line_number",
+                        "SELECT income_account_id, description, amount_cents, COALESCE(class_name, '') FROM estimate_lines WHERE estimate_id = ?1 ORDER BY line_number",
                     ) {
                         if let Ok(lrows) = lstmt.query_map(params![est_id], |lr| {
                             Ok((
                                 lr.get::<_, String>(0)?,
                                 lr.get::<_, String>(1)?,
                                 lr.get::<_, i64>(2)?,
+                                lr.get::<_, String>(3)?,
                             ))
                         }) {
-                            for (inc_id, desc, amt_c) in lrows.flatten() {
+                            for (inc_id, desc, amt_c, cls_name) in lrows.flatten() {
                                 let acct_name = acc_id_to_name
                                     .get(&inc_id)
                                     .map(|s| s.as_str())
                                     .unwrap_or("Sales Income");
                                 out.push_str(&format!(
-                                    "SPL\tESTIMATE\t{}\t{}\t{}\t{:.2}\t{}\t{}\n",
-                                    est_date,
-                                    acct_name,
-                                    cust_name,
+                                    "SPL\tESTIMATE\t{}\t{}\t{}\t{}\t{:.2}\t{}\t{}\tN\n",
+                                    qb_date,
+                                    sanitize_iif_field(acct_name),
+                                    cust_clean,
+                                    sanitize_iif_field(&cls_name),
                                     -(amt_c as f64) / 100.0,
-                                    est_num,
-                                    desc
+                                    sanitize_iif_field(&est_num),
+                                    sanitize_iif_field(&desc)
                                 ));
                             }
                         }

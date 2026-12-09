@@ -1,7 +1,10 @@
 import React, { useEffect, useState } from "react";
 import {
   Building2,
+  Download,
   Lock,
+  Mail,
+  RefreshCw,
   Search,
   ShieldCheck,
   Sparkles,
@@ -10,9 +13,11 @@ import {
   X,
 } from "lucide-react";
 import {
+  AppUpdateStatus,
   AuditLogEntry,
   ChartTemplate,
   CompanyMetadata,
+  EmailSettings,
   InitCompanyInput,
 } from "../types/ledger";
 import { ledgerApi } from "../lib/api";
@@ -22,6 +27,7 @@ import { QuickBooksImportView } from "./QuickBooksImportView";
 export type SettingsTab =
   | "SETTINGS"
   | "QB_IMPORT_EXPORT"
+  | "EMAIL_UPDATES"
   | "NEW_COMPANY"
   | "AUDIT";
 
@@ -66,12 +72,42 @@ export const CompanySettingsModal: React.FC<Props> = ({
   const [template, setTemplate] = useState<ChartTemplate>("ServiceBusiness");
   const [seedSamples, setSeedSamples] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [emailSettings, setEmailSettings] = useState<EmailSettings | null>(null);
+  const [emailSavedBanner, setEmailSavedBanner] = useState<string | null>(null);
+  const [updateCheck, setUpdateCheck] = useState<AppUpdateStatus | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
 
   useEffect(() => {
     if (tab === "AUDIT") {
       ledgerApi.listAuditLogs(100).then(setAuditLogs);
     }
+    if (tab === "EMAIL_UPDATES") {
+      ledgerApi.getEmailSettings().then(setEmailSettings).catch(() => {});
+    }
   }, [tab]);
+
+  const handleSaveEmailDefaults = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!emailSettings) return;
+    setSaving(true);
+    try {
+      const saved = await ledgerApi.saveEmailSettings(emailSettings);
+      setEmailSettings(saved);
+      setEmailSavedBanner("Email sender defaults & reminder templates saved.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleCheckUpdates = async () => {
+    setCheckingUpdate(true);
+    try {
+      const res = await ledgerApi.checkForAppUpdates();
+      setUpdateCheck(res);
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
 
   const handleSaveClosingDate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -159,6 +195,17 @@ export const CompanySettingsModal: React.FC<Props> = ({
             }`}
           >
             Initialize / Reset Company
+          </button>
+          <button
+            onClick={() => setTab("EMAIL_UPDATES")}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
+              tab === "EMAIL_UPDATES"
+                ? "bg-emerald-500 text-slate-950"
+                : "bg-slate-800 text-slate-300 hover:bg-slate-700"
+            }`}
+          >
+            <Mail className="w-3.5 h-3.5" />
+            Email &amp; Updates
           </button>
           <button
             onClick={() => setTab("AUDIT")}
@@ -360,6 +407,143 @@ export const CompanySettingsModal: React.FC<Props> = ({
                 onNavigateAfterImport(t);
               }}
             />
+          </div>
+        )}
+
+        {tab === "EMAIL_UPDATES" && (
+          <div className="mt-4 space-y-5 text-xs">
+            {emailSavedBanner && (
+              <div className="p-2.5 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-300">
+                {emailSavedBanner}
+              </div>
+            )}
+            <div className="p-4 rounded-xl bg-slate-950/70 border border-slate-800 space-y-3">
+              <div className="flex items-center justify-between">
+                <div className="font-semibold text-white flex items-center gap-2">
+                  <Download className="w-4 h-4 text-sky-400" />
+                  Desktop App Updates (GitHub Releases)
+                </div>
+                <button
+                  type="button"
+                  disabled={checkingUpdate}
+                  onClick={() => void handleCheckUpdates()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-semibold cursor-pointer disabled:opacity-50"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  {checkingUpdate ? "Checking..." : "Check for Updates"}
+                </button>
+              </div>
+              {updateCheck && (
+                <div className="p-3 rounded-lg bg-slate-900 border border-slate-800 space-y-1">
+                  <div className="font-mono text-slate-200">
+                    Current: v{updateCheck.current_version} · Latest: v
+                    {updateCheck.latest_version}
+                  </div>
+                  {updateCheck.checked_offline ? (
+                    <div className="text-amber-300">
+                      {updateCheck.error_message ||
+                        "Offline or GitHub Releases unavailable."}
+                    </div>
+                  ) : updateCheck.update_available ? (
+                    <a
+                      href={updateCheck.download_url || updateCheck.release_url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 text-emerald-400 font-bold hover:underline"
+                    >
+                      Download Ledger v{updateCheck.latest_version} →
+                    </a>
+                  ) : (
+                    <div className="text-emerald-400">
+                      You are running the latest version.
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {emailSettings && (
+              <form
+                onSubmit={handleSaveEmailDefaults}
+                className="p-4 rounded-xl bg-slate-950/70 border border-slate-800 space-y-3"
+              >
+                <div className="font-semibold text-white">
+                  Default Email Sender &amp; Overdue Reminder Templates
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[10px] text-slate-400 mb-1">
+                      Sender Display Name
+                    </label>
+                    <input
+                      value={emailSettings.sender_name}
+                      onChange={(e) =>
+                        setEmailSettings({
+                          ...emailSettings,
+                          sender_name: e.target.value,
+                        })
+                      }
+                      className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] text-slate-400 mb-1">
+                      Sender Email
+                    </label>
+                    <input
+                      value={emailSettings.sender_email}
+                      onChange={(e) =>
+                        setEmailSettings({
+                          ...emailSettings,
+                          sender_email: e.target.value,
+                        })
+                      }
+                      className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-white"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-[10px] text-slate-400 mb-1">
+                    Reminder Subject Template (variables: {"{docNumber}"}, {"{customerName}"}, {"{amount}"}, {"{dueDate}"}, {"{daysOverdue}"})
+                  </label>
+                  <input
+                    value={emailSettings.default_reminder_subject}
+                    onChange={(e) =>
+                      setEmailSettings({
+                        ...emailSettings,
+                        default_reminder_subject: e.target.value,
+                      })
+                    }
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] text-slate-400 mb-1">
+                    Reminder Message Template
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={emailSettings.default_reminder_body}
+                    onChange={(e) =>
+                      setEmailSettings({
+                        ...emailSettings,
+                        default_reminder_body: e.target.value,
+                      })
+                    }
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-white"
+                  />
+                </div>
+                <div className="flex justify-end">
+                  <button
+                    type="submit"
+                    disabled={saving}
+                    className="px-4 py-2 rounded-lg bg-emerald-500 text-slate-950 font-bold cursor-pointer"
+                  >
+                    Save Email Settings
+                  </button>
+                </div>
+              </form>
+            )}
           </div>
         )}
 

@@ -41,6 +41,7 @@ import {
   ExtendedReportTab,
   ExtendedReportsPanel,
 } from "./ExtendedReportsPanel";
+import { TaxAndCpaPackPanel } from "./TaxAndCpaPackPanel";
 
 const EXTENDED_TABS: ExtendedReportTab[] = [
   "PNL_PERIOD",
@@ -66,6 +67,7 @@ export type ReportSubTab =
   | "AP_AGING"
   | "TB"
   | "GL"
+  | "TAX_CPA"
   | ExtendedReportTab;
 
 interface Props {
@@ -705,6 +707,16 @@ export const ReportsView: React.FC<Props> = ({
                 {tab.label}
               </button>
             ))}
+            <button
+              onClick={() => setReportTab("TAX_CPA")}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                reportTab === "TAX_CPA"
+                  ? "bg-amber-500 text-slate-950"
+                  : "bg-slate-800 text-amber-300 hover:bg-slate-700"
+              }`}
+            >
+              Tax &amp; CPA Pack (1099 / .TXF / ZIP)
+            </button>
           </div>
 
           {/* Right Controls: Search + Accrual/Cash + YoY Compare + SQLite/DuckDB + Dates */}
@@ -2507,6 +2519,10 @@ export const ReportsView: React.FC<Props> = ({
             </div>
           ))}
         </div>
+      )}
+
+      {reportTab === "TAX_CPA" && (
+        <TaxAndCpaPackPanel startDate={startDate} endDate={endDate} />
       )}
 
       {EXTENDED_TABS.includes(reportTab as ExtendedReportTab) && (

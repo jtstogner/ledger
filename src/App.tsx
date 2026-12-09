@@ -31,6 +31,7 @@ import {
 } from "lucide-react";
 import {
   AccountWithBalance,
+  AppUpdateStatus,
   CompanyMetadata,
   formatCents,
   InitCompanyInput,
@@ -209,6 +210,8 @@ export const App: React.FC = () => {
   const [appLocked, setAppLocked] = useState(false);
   const [loading, setLoading] = useState(true);
   const [viewMode, setViewMode] = useState<WorkspaceViewMode>("BUSINESS");
+  const [updateStatus, setUpdateStatus] = useState<AppUpdateStatus | null>(null);
+  const [updateDismissed, setUpdateDismissed] = useState(false);
 
   const applyViewMode = useCallback(
     (nextMode: WorkspaceViewMode, pathKey?: string) => {
@@ -446,6 +449,15 @@ export const App: React.FC = () => {
   // Plus classic QuickBooks Date Shortcuts (T, +, -, M, H, Y, R) and inline math (+ - * /)
   useEffect(() => {
     ledgerApi.processDueMemorizedTransactions(todayIsoDate()).catch(() => {});
+    ledgerApi.runScheduledBackupNow(false).catch(() => {});
+    ledgerApi
+      .checkForAppUpdates()
+      .then((res) => {
+        if (res.update_available) {
+          setUpdateStatus(res);
+        }
+      })
+      .catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -1308,6 +1320,26 @@ export const App: React.FC = () => {
             </div>
 
             <div className="flex items-center gap-1.5 shrink-0 relative">
+              {updateStatus?.update_available && !updateDismissed && (
+                <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-[11px] font-semibold">
+                  <a
+                    href={updateStatus.download_url || updateStatus.release_url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="hover:underline"
+                  >
+                    Update v{updateStatus.latest_version} Available
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => setUpdateDismissed(true)}
+                    className="ml-1 hover:text-white cursor-pointer"
+                    title="Dismiss Update Notice"
+                  >
+                    ×
+                  </button>
+                </div>
+              )}
               <button
                 type="button"
                 onClick={toggleSplitView}

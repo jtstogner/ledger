@@ -52,7 +52,13 @@ use ledger_storage::enterprise_parity::{
     PostFxRevaluationInput,
 };
 use ledger_storage::{
-    AuditLogEntry, InitCompanyInput, LedgerStorage, QbImportCommitResult, QbImportPreview,
+    check_github_latest_release, is_backup_due, AccountTaxMapping, AppUpdateStatus, AuditLogEntry,
+    BackupScheduleConfig, BillCalendarReport, CreateSplitTransactionInput, EmailOutboxLogEntry,
+    EmailSettings, Form1099FilingSummary, InitCompanyInput, InvestmentHolding, LedgerStorage,
+    NetWorthSnapshot, OverdueInvoiceReminder, QbExportValidationReport, QbImportCommitResult,
+    QbImportPreview, RecordEmailDispatchInput, SaveBackupScheduleInput, SaveScannerSettingsInput,
+    ScanReceiptInput, ScannedReceiptDraft, ScannerSettings, TaxLineSummaryReport,
+    UpsertInvestmentHoldingInput, UpsertTaxMappingInput,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -3152,6 +3158,479 @@ fn restore_local_backup(
     })
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct ScheduledBackupResult {
+    pub ran: bool,
+    pub reason: String,
+    pub backup: Option<LocalBackupEntry>,
+    pub pruned_count: usize,
+}
+
+#[tauri::command]
+fn validate_qb_export(state: State<'_, AppState>) -> Result<QbExportValidationReport, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage.validate_qb_export().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn export_qbo_migration_pack_zip(state: State<'_, AppState>) -> Result<String, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .export_qbo_migration_pack_zip()
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn export_company_qbxml(state: State<'_, AppState>) -> Result<String, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage.export_company_to_qbxml().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn export_account_to_qbo(
+    state: State<'_, AppState>,
+    account_id: String,
+) -> Result<String, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .export_account_to_qbo(&account_id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_1099_filing_summary(
+    state: State<'_, AppState>,
+    tax_year: i32,
+) -> Result<Form1099FilingSummary, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .get_1099_filing_summary(tax_year)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn export_1099_iris_csv(
+    state: State<'_, AppState>,
+    tax_year: i32,
+) -> Result<String, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .export_1099_iris_csv(tax_year)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_account_tax_mappings(state: State<'_, AppState>) -> Result<Vec<AccountTaxMapping>, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage.list_account_tax_mappings().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn upsert_account_tax_mapping(
+    state: State<'_, AppState>,
+    input: UpsertTaxMappingInput,
+) -> Result<AccountTaxMapping, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .upsert_account_tax_mapping(input)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn auto_map_tax_lines(
+    state: State<'_, AppState>,
+    tax_form: String,
+) -> Result<Vec<AccountTaxMapping>, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .auto_map_tax_lines(&tax_form)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_tax_line_summary(
+    state: State<'_, AppState>,
+    start_date: String,
+    end_date: String,
+    tax_form: String,
+) -> Result<TaxLineSummaryReport, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .get_tax_line_summary(&start_date, &end_date, &tax_form)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn export_txf(
+    state: State<'_, AppState>,
+    start_date: String,
+    end_date: String,
+    tax_form: String,
+) -> Result<String, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .export_txf(&start_date, &end_date, &tax_form)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn export_cpa_audit_bundle_zip(
+    state: State<'_, AppState>,
+    start_date: String,
+    end_date: String,
+) -> Result<String, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .export_cpa_audit_bundle_zip(&start_date, &end_date)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_email_settings(state: State<'_, AppState>) -> Result<EmailSettings, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage.get_email_settings().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn save_email_settings(
+    state: State<'_, AppState>,
+    input: EmailSettings,
+) -> Result<EmailSettings, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage.save_email_settings(input).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_email_outbox_logs(
+    state: State<'_, AppState>,
+    limit: Option<usize>,
+) -> Result<Vec<EmailOutboxLogEntry>, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .list_email_outbox_logs(limit.unwrap_or(50))
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn record_email_dispatch(
+    state: State<'_, AppState>,
+    input: RecordEmailDispatchInput,
+) -> Result<EmailOutboxLogEntry, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .record_email_dispatch(input)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_overdue_invoice_reminders(
+    state: State<'_, AppState>,
+    as_of_date: String,
+) -> Result<Vec<OverdueInvoiceReminder>, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .list_overdue_invoice_reminders(&as_of_date)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_scanner_settings(state: State<'_, AppState>) -> Result<ScannerSettings, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage.get_scanner_settings().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn save_scanner_settings(
+    state: State<'_, AppState>,
+    input: SaveScannerSettingsInput,
+) -> Result<ScannerSettings, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .save_scanner_settings(input)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn parse_receipt_content(
+    state: State<'_, AppState>,
+    input: ScanReceiptInput,
+) -> Result<ScannedReceiptDraft, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .parse_receipt_content(input)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn create_split_transaction(
+    state: State<'_, AppState>,
+    input: CreateSplitTransactionInput,
+) -> Result<JournalEntry, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .create_split_transaction(input)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_bill_calendar(
+    state: State<'_, AppState>,
+    year: i32,
+    month: u32,
+) -> Result<BillCalendarReport, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .get_bill_calendar(year, month)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_investment_holdings(state: State<'_, AppState>) -> Result<Vec<InvestmentHolding>, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .list_investment_holdings()
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn upsert_investment_holding(
+    state: State<'_, AppState>,
+    input: UpsertInvestmentHoldingInput,
+) -> Result<InvestmentHolding, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .upsert_investment_holding(input)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn delete_investment_holding(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .delete_investment_holding(&id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn record_net_worth_snapshot(
+    state: State<'_, AppState>,
+    snapshot_date: String,
+) -> Result<NetWorthSnapshot, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .record_net_worth_snapshot(&snapshot_date)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_net_worth_history(
+    state: State<'_, AppState>,
+    months: Option<usize>,
+) -> Result<Vec<NetWorthSnapshot>, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .get_net_worth_history(months.unwrap_or(6))
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_backup_schedule_config(
+    state: State<'_, AppState>,
+) -> Result<BackupScheduleConfig, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .get_backup_schedule_config()
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn save_backup_schedule_config(
+    state: State<'_, AppState>,
+    input: SaveBackupScheduleInput,
+) -> Result<BackupScheduleConfig, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .save_backup_schedule_config(input)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn run_scheduled_backup_now(
+    state: State<'_, AppState>,
+    force: Option<bool>,
+) -> Result<ScheduledBackupResult, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    let cfg = storage
+        .get_backup_schedule_config()
+        .map_err(|e| e.to_string())?;
+    if !is_backup_due(&cfg, force.unwrap_or(false)) {
+        return Ok(ScheduledBackupResult {
+            ran: false,
+            reason: if cfg.enabled {
+                "Latest scheduled backup is still within the configured interval.".to_string()
+            } else {
+                "Automated scheduled backups are disabled.".to_string()
+            },
+            backup: None,
+            pruned_count: 0,
+        });
+    }
+
+    let dest_dir = if cfg.target_dir.trim().is_empty() {
+        state.companies_dir.join("backups")
+    } else {
+        PathBuf::from(cfg.target_dir.trim())
+    };
+    std::fs::create_dir_all(&dest_dir).map_err(|e| e.to_string())?;
+
+    let stamp = chrono::Utc::now().format("%Y%m%d_%H%M%S").to_string();
+    let file_name = format!("auto_backup_{stamp}.ledger.db");
+    let dest = dest_dir.join(&file_name);
+    storage.vacuum_backup_to(&dest).map_err(|e| e.to_string())?;
+
+    let now_rfc3339 = chrono::Utc::now().to_rfc3339();
+    storage
+        .mark_scheduled_backup_completed(&now_rfc3339)
+        .map_err(|e| e.to_string())?;
+
+    let meta = std::fs::metadata(&dest).map_err(|e| e.to_string())?;
+
+    // Retention pruning for auto_backup_*.ledger.db files
+    let mut auto_files: Vec<(chrono::DateTime<chrono::Utc>, PathBuf)> = Vec::new();
+    if let Ok(rd) = std::fs::read_dir(&dest_dir) {
+        for entry in rd.flatten() {
+            let p = entry.path();
+            let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
+            if name.starts_with("auto_backup_") && name.ends_with(".ledger.db") {
+                if let Ok(m) = entry.metadata() {
+                    let t: chrono::DateTime<chrono::Utc> = m
+                        .modified()
+                        .map(chrono::DateTime::<chrono::Utc>::from)
+                        .unwrap_or_else(|_| chrono::Utc::now());
+                    auto_files.push((t, p));
+                }
+            }
+        }
+    }
+    auto_files.sort_by(|a, b| b.0.cmp(&a.0));
+    let keep = cfg.retention_count.max(1) as usize;
+    let mut pruned_count = 0usize;
+    if auto_files.len() > keep {
+        for (_, old_path) in auto_files.into_iter().skip(keep) {
+            if std::fs::remove_file(old_path).is_ok() {
+                pruned_count += 1;
+            }
+        }
+    }
+
+    Ok(ScheduledBackupResult {
+        ran: true,
+        reason: "Scheduled backup completed successfully.".to_string(),
+        backup: Some(LocalBackupEntry {
+            file_name,
+            path: dest.to_string_lossy().to_string(),
+            size_bytes: meta.len(),
+            created_at: now_rfc3339,
+        }),
+        pruned_count,
+    })
+}
+
+#[tauri::command]
+fn check_for_app_updates() -> AppUpdateStatus {
+    check_github_latest_release(env!("CARGO_PKG_VERSION"))
+}
+
 #[tauri::command]
 fn get_os_theme(window: tauri::Window) -> String {
     #[cfg(target_os = "linux")]
@@ -3414,6 +3893,37 @@ pub fn run() {
             commit_qb_import,
             export_company_iif,
             export_company_qbb,
+            validate_qb_export,
+            export_qbo_migration_pack_zip,
+            export_company_qbxml,
+            export_account_to_qbo,
+            get_1099_filing_summary,
+            export_1099_iris_csv,
+            list_account_tax_mappings,
+            upsert_account_tax_mapping,
+            auto_map_tax_lines,
+            get_tax_line_summary,
+            export_txf,
+            export_cpa_audit_bundle_zip,
+            get_email_settings,
+            save_email_settings,
+            list_email_outbox_logs,
+            record_email_dispatch,
+            list_overdue_invoice_reminders,
+            get_scanner_settings,
+            save_scanner_settings,
+            parse_receipt_content,
+            create_split_transaction,
+            get_bill_calendar,
+            list_investment_holdings,
+            upsert_investment_holding,
+            delete_investment_holding,
+            record_net_worth_snapshot,
+            get_net_worth_history,
+            get_backup_schedule_config,
+            save_backup_schedule_config,
+            run_scheduled_backup_now,
+            check_for_app_updates,
             generate_sample_qb_file,
             list_audit_logs,
             get_os_theme,

@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   Archive,
   CheckCircle2,
+  Clock,
   Database,
   Download,
   Eye,
@@ -13,6 +14,8 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
+  ScanLine,
+  Sparkles,
   Tag,
   Target,
   Trash2,
@@ -21,12 +24,15 @@ import {
 } from "lucide-react";
 import {
   AccountWithBalance,
+  BackupScheduleConfig,
   CashFlowForecastReport,
   DebtPayoffSimulation,
   DocumentAttachment,
   FinancialGoal,
   JournalEntry,
   LocalBackupEntry,
+  ScannedReceiptDraft,
+  ScannerSettings,
   SmartAlert,
   TagUsageSummary,
   TaggedEntrySummary,
@@ -99,21 +105,44 @@ export const PlanningAndToolsView: React.FC<Props> = ({
   const [tagJeId, setTagJeId] = useState(entries[0]?.id ?? "");
   const [newTagInput, setNewTagInput] = useState("");
 
-  // 5. Drag-and-drop Receipt Vault
+  // 5. Drag-and-drop Receipt Vault & Smart Scanner
   const [attachments, setAttachments] = useState<DocumentAttachment[]>([]);
   const [vaultJeId, setVaultJeId] = useState("");
   const [dragActive, setDragActive] = useState(false);
   const [previewDoc, setPreviewDoc] = useState<DocumentAttachment | null>(null);
+  const [scannerSettings, setScannerSettings] = useState<ScannerSettings | null>(null);
+  const [showOcrConfig, setShowOcrConfig] = useState(false);
+  const [ocrProvider, setOcrProvider] = useState("LOCAL");
+  const [ocrModel, setOcrModel] = useState("gemini-2.5-flash");
+  const [ocrApiKey, setOcrApiKey] = useState("");
+  const [scannedDraft, setScannedDraft] = useState<ScannedReceiptDraft | null>(null);
+  const [scannedPayload, setScannedPayload] = useState<{
+    fileName: string;
+    mimeType: string;
+    base64: string;
+  } | null>(null);
+  const [scanPayee, setScanPayee] = useState("");
+  const [scanDate, setScanDate] = useState(todayIsoDate);
+  const [scanTotalStr, setScanTotalStr] = useState("");
+  const [scanMemo, setScanMemo] = useState("");
+  const [scanExpenseAcctId, setScanExpenseAcctId] = useState("");
+  const [scanPaymentAcctId, setScanPaymentAcctId] = useState("");
+  const [scanBusy, setScanBusy] = useState(false);
 
-  // 6. Backups & App Lock PIN
+  // 6. Backups, Automated Schedule & App Lock PIN
   const [backups, setBackups] = useState<LocalBackupEntry[]>([]);
   const [backupLabel, setBackupLabel] = useState("");
+  const [backupSchedule, setBackupSchedule] = useState<BackupScheduleConfig | null>(null);
+  const [schedEnabled, setSchedEnabled] = useState(false);
+  const [schedFreq, setSchedFreq] = useState("DAILY");
+  const [schedDir, setSchedDir] = useState("");
+  const [schedRetention, setSchedRetention] = useState(10);
   const [hasLockPin, setHasLockPin] = useState(false);
   const [newLockPin, setNewLockPin] = useState("");
 
   const loadTabData = useCallback(async () => {
     try {
-      const [fc, gl, sim, al, tg, tr, att, bks, locked] = await Promise.all([
+      const [fc, gl, sim, al, tg, tr, att, bks, locked, scanCfg, bSched] = await Promise.all([
         ledgerApi.getCashFlowForecast(horizonDays),
         ledgerApi.listFinancialGoals(),
         ledgerApi.calculateDebtPayoffPlan(
@@ -126,6 +155,8 @@ export const PlanningAndToolsView: React.FC<Props> = ({
         ledgerApi.listAllAttachments(),
         ledgerApi.listLocalBackups(),
         ledgerApi.hasAppLockPin(),
+        ledgerApi.getScannerSettings(),
+        ledgerApi.getBackupScheduleConfig(),
       ]);
       setForecast(fc);
       setGoals(gl);
@@ -136,6 +167,14 @@ export const PlanningAndToolsView: React.FC<Props> = ({
       setAttachments(att);
       setBackups(bks);
       setHasLockPin(locked);
+      setScannerSettings(scanCfg);
+      setOcrProvider(scanCfg.ai_provider);
+      setOcrModel(scanCfg.model_name || "gemini-2.5-flash");
+      setBackupSchedule(bSched);
+      setSchedEnabled(bSched.enabled);
+      setSchedFreq(bSched.frequency);
+      setSchedDir(bSched.target_dir);
+      setSchedRetention(bSched.retention_count);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : String(err));
     }
@@ -204,9 +243,236 @@ export const PlanningAndToolsView: React.FC<Props> = ({
         content_base64: b64,
         notes: vaultJeId ? "Attached to Journal Entry" : "Receipt Vault upload",
       });
+
+      // Automatically scan the first uploaded file so the user can 1-click post an expense or bill
+      if (files[0] && f.name === files[0].name) {
+        try {
+          const draft = await ledgerApi.parseReceiptContent({
+            file_name: f.name,
+            mime_type: f.type || "application/octet-stream",
+            content_base64: b64,
+            use_ai_if_configured: true,
+          });
+          setScannedDraft(draft);
+          setScannedPayload({
+            fileName: f.name,
+            mimeType: f.type || "application/octet-stream",
+            base64: b64,
+          });
+          setScanPayee(draft.vendor_or_payee);
+          setScanDate(draft.transaction_date);
+          setScanTotalStr(
+            draft.total_cents > 0 ? (draft.total_cents / 100).toFixed(2) : ""
+          );
+          setScanMemo(draft.memo);
+          const fallbackExp = accounts.find(
+            (a) => a.account.account_type === "Expense"
+          )?.account.id;
+          const fallbackPay = accounts.find(
+            (a) =>
+              a.account.account_subtype === "Bank" ||
+              a.account.account_subtype === "CreditCard"
+          )?.account.id;
+          setScanExpenseAcctId(draft.suggested_account_id ?? fallbackExp ?? "");
+          setScanPaymentAcctId(fallbackPay ?? "");
+        } catch {
+          // non-blocking
+        }
+      }
     }
-    setBanner(`Uploaded ${files.length} file(s) to Receipt Vault.`);
+    setBanner(
+      `Uploaded ${files.length} file(s) to Receipt Vault & ran Smart Scanner extraction.`
+    );
     await loadTabData();
+  };
+
+  const handleSaveScannerSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    try {
+      const updated = await ledgerApi.saveScannerSettings({
+        ai_provider: ocrProvider,
+        api_key: ocrApiKey,
+        clear_api_key: ocrProvider === "LOCAL",
+        model_name: ocrModel,
+      });
+      setScannerSettings(updated);
+      setOcrApiKey("");
+      setShowOcrConfig(false);
+      setBanner(`Saved OCR scanner settings (${updated.ai_provider}).`);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handlePostScannedExpense = async () => {
+    if (!scanExpenseAcctId || !scanPaymentAcctId) {
+      setError("Select both an expense category and payment account.");
+      return;
+    }
+    const amt = parseDollarsToCents(scanTotalStr);
+    if (amt <= 0) {
+      setError("Enter a valid positive total amount from the receipt.");
+      return;
+    }
+    setScanBusy(true);
+    setError(null);
+    try {
+      const je = await ledgerApi.createJournalEntry({
+        entry_number: null,
+        entry_date: scanDate,
+        memo: `${scanPayee} — ${scanMemo}`.trim(),
+        post_immediately: true,
+        source_type: "RECEIPT_SCAN",
+        lines: [
+          {
+            account_id: scanExpenseAcctId,
+            description: scanPayee || "Scanned Receipt",
+            debit_cents: amt,
+            credit_cents: 0,
+          },
+          {
+            account_id: scanPaymentAcctId,
+            description: scanPayee || "Scanned Receipt",
+            debit_cents: 0,
+            credit_cents: amt,
+          },
+        ],
+      });
+      if (scannedPayload) {
+        await ledgerApi.addDocumentAttachment({
+          entity_type: "JOURNAL_ENTRY",
+          entity_id: je.id,
+          file_name: scannedPayload.fileName,
+          mime_type: scannedPayload.mimeType,
+          content_base64: scannedPayload.base64,
+          notes: `Auto-posted from Smart Receipt Scanner (${je.entry_number})`,
+        });
+      }
+      setScannedDraft(null);
+      setScannedPayload(null);
+      setBanner(
+        `Posted Expense ${je.entry_number} (${formatCents(amt)}) and attached receipt.`
+      );
+      await onRefreshLedger();
+      await loadTabData();
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setScanBusy(false);
+    }
+  };
+
+  const handleCreateScannedVendorBill = async () => {
+    if (!scanExpenseAcctId) {
+      setError("Select an expense account for the vendor bill.");
+      return;
+    }
+    const amt = parseDollarsToCents(scanTotalStr);
+    if (amt <= 0) {
+      setError("Enter a valid positive total amount from the bill.");
+      return;
+    }
+    setScanBusy(true);
+    setError(null);
+    try {
+      const vendors = await ledgerApi.listVendors();
+      const vName = scanPayee.trim() || "Scanned Vendor";
+      let vendor = vendors.find(
+        (v) => v.name.toLowerCase() === vName.toLowerCase()
+      );
+      if (!vendor) {
+        vendor = await ledgerApi.createVendor({
+          name: vName,
+          company_name: vName,
+          email: "",
+          phone: "",
+          address: "",
+          terms: "Net 30",
+          tax_id: "",
+          is_1099_eligible: false,
+        });
+      }
+      const bill = await ledgerApi.createVendorBill({
+        bill_number: null,
+        vendor_id: vendor.id,
+        ref_no: scannedDraft?.doc_number || "",
+        bill_date: scanDate,
+        due_date: scanDate,
+        terms: "Net 30",
+        ap_account_id: null,
+        memo: scanMemo || `Scanned from ${scannedDraft?.file_name || "receipt"}`,
+        lines: [
+          {
+            expense_account_id: scanExpenseAcctId,
+            item_id: null,
+            item_name: null,
+            description: scanMemo || vName,
+            amount_cents: amt,
+            customer_job_id: null,
+            is_billable: false,
+            class_name: null,
+          },
+        ],
+      });
+      if (scannedPayload) {
+        await ledgerApi.addDocumentAttachment({
+          entity_type: "VENDOR_BILL",
+          entity_id: bill.id,
+          file_name: scannedPayload.fileName,
+          mime_type: scannedPayload.mimeType,
+          content_base64: scannedPayload.base64,
+          notes: `Auto-created from Smart Bill Scanner (${bill.bill_number})`,
+        });
+      }
+      setScannedDraft(null);
+      setScannedPayload(null);
+      setBanner(
+        `Created Vendor Bill ${bill.bill_number} for ${vendor.name} (${formatCents(amt)}) and attached file.`
+      );
+      await onRefreshLedger();
+      await loadTabData();
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setScanBusy(false);
+    }
+  };
+
+  const handleSaveBackupSchedule = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    try {
+      const saved = await ledgerApi.saveBackupScheduleConfig({
+        enabled: schedEnabled,
+        frequency: schedFreq,
+        target_dir: schedDir,
+        retention_count: schedRetention,
+      });
+      setBackupSchedule(saved);
+      setBanner(
+        saved.enabled
+          ? `Automated ${saved.frequency} backups enabled (keeping last ${saved.retention_count}).`
+          : "Automated scheduled backups paused."
+      );
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleRunScheduledBackupNow = async () => {
+    setError(null);
+    try {
+      const res = await ledgerApi.runScheduledBackupNow(true);
+      await loadTabData();
+      setBanner(
+        res.backup
+          ? `Scheduled backup saved: ${res.backup.file_name}${res.pruned_count > 0 ? ` (pruned ${res.pruned_count} old)` : ""}`
+          : res.reason
+      );
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
   };
 
   const handleCreateBackup = async () => {
@@ -870,7 +1136,7 @@ export const PlanningAndToolsView: React.FC<Props> = ({
       {/* TAB 5: DRAG-AND-DROP RECEIPT VAULT */}
       {subTab === "VAULT" && (
         <div className="space-y-4">
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <select
               value={vaultJeId}
               onChange={(e) => setVaultJeId(e.target.value)}
@@ -883,7 +1149,66 @@ export const PlanningAndToolsView: React.FC<Props> = ({
                 </option>
               ))}
             </select>
+            <button
+              type="button"
+              onClick={() => setShowOcrConfig((v) => !v)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-emerald-300 border border-emerald-500/30 cursor-pointer"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              Scanner OCR: {scannerSettings?.ai_provider ?? "LOCAL"}
+            </button>
           </div>
+
+          {showOcrConfig && (
+            <form
+              onSubmit={handleSaveScannerSettings}
+              className="p-4 rounded-xl border border-slate-800 bg-slate-900/80 grid grid-cols-1 sm:grid-cols-4 gap-3 items-end text-xs"
+            >
+              <div>
+                <label className="block text-[10px] text-slate-400 uppercase mb-1">
+                  Extraction Mode
+                </label>
+                <select
+                  value={ocrProvider}
+                  onChange={(e) => setOcrProvider(e.target.value)}
+                  className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-white"
+                >
+                  <option value="LOCAL">Offline PDF / Text Extractor</option>
+                  <option value="GEMINI">Google Gemini Vision API</option>
+                  <option value="OPENAI">OpenAI Vision API</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-[10px] text-slate-400 uppercase mb-1">
+                  Model Name
+                </label>
+                <input
+                  value={ocrModel}
+                  onChange={(e) => setOcrModel(e.target.value)}
+                  placeholder="gemini-2.5-flash"
+                  className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-white font-mono"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] text-slate-400 uppercase mb-1">
+                  API Key ({scannerSettings?.api_key_masked || "(none)"})
+                </label>
+                <input
+                  type="password"
+                  value={ocrApiKey}
+                  onChange={(e) => setOcrApiKey(e.target.value)}
+                  placeholder="Optional user API key..."
+                  className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-white"
+                />
+              </div>
+              <button
+                type="submit"
+                className="px-3 py-2 rounded-lg bg-emerald-500 text-slate-950 font-bold cursor-pointer"
+              >
+                Save OCR Settings
+              </button>
+            </form>
+          )}
 
           <label
             onDragOver={(e) => {
@@ -905,18 +1230,150 @@ export const PlanningAndToolsView: React.FC<Props> = ({
             <input
               type="file"
               multiple
-              accept="image/*,.pdf"
+              accept="image/*,.pdf,.txt,.csv"
               onChange={(e) => void uploadVaultFiles(e.target.files)}
               className="hidden"
             />
             <Upload className="w-7 h-7 text-sky-400 mx-auto mb-2" />
             <div className="text-sm font-bold text-white">
-              Drag &amp; Drop PDF / PNG / JPG Receipts Here
+              Drag &amp; Drop PDF / PNG / JPG / Text Receipts Here
             </div>
             <div className="text-xs text-slate-400 mt-1">
-              Or click to browse files — stored locally inside your company SQLite vault
+              Smart Scanner extracts vendor, date &amp; total automatically so you can 1-click post an Expense or Vendor Bill
             </div>
           </label>
+
+          {scannedDraft && (
+            <div className="p-4 rounded-2xl border border-emerald-500/40 bg-slate-900/90 space-y-3 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <ScanLine className="w-4 h-4 text-emerald-400" />
+                  <span className="font-bold text-white">
+                    Smart Receipt Draft — {scannedDraft.file_name}
+                  </span>
+                  <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-mono text-[10px]">
+                    {scannedDraft.extraction_method} · {scannedDraft.confidence}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setScannedDraft(null)}
+                  className="text-slate-400 hover:text-white cursor-pointer"
+                >
+                  Dismiss
+                </button>
+              </div>
+
+              {scannedDraft.warnings.map((w, idx) => (
+                <div key={idx} className="text-[11px] text-amber-300">
+                  {w}
+                </div>
+              ))}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5">
+                <div className="lg:col-span-2">
+                  <label className="block text-[10px] text-slate-400 mb-1">
+                    Payee / Vendor
+                  </label>
+                  <input
+                    value={scanPayee}
+                    onChange={(e) => setScanPayee(e.target.value)}
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] text-slate-400 mb-1">
+                    Date
+                  </label>
+                  <input
+                    type="date"
+                    value={scanDate}
+                    onChange={(e) => setScanDate(e.target.value)}
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-white font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] text-slate-400 mb-1">
+                    Total ($)
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    value={scanTotalStr}
+                    onChange={(e) => setScanTotalStr(e.target.value)}
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-emerald-300 font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] text-slate-400 mb-1">
+                    Category
+                  </label>
+                  <select
+                    value={scanExpenseAcctId}
+                    onChange={(e) => setScanExpenseAcctId(e.target.value)}
+                    className="w-full px-2 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-white"
+                  >
+                    {accounts
+                      .filter((a) => a.account.account_type === "Expense")
+                      .map((a) => (
+                        <option key={a.account.id} value={a.account.id}>
+                          {a.account.code} · {a.account.name}
+                        </option>
+                      ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[10px] text-slate-400 mb-1">
+                    Paid From (for Expense)
+                  </label>
+                  <select
+                    value={scanPaymentAcctId}
+                    onChange={(e) => setScanPaymentAcctId(e.target.value)}
+                    className="w-full px-2 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-white"
+                  >
+                    {accounts
+                      .filter(
+                        (a) =>
+                          a.account.account_subtype === "Bank" ||
+                          a.account.account_subtype === "CreditCard"
+                      )
+                      .map((a) => (
+                        <option key={a.account.id} value={a.account.id}>
+                          {a.account.name}
+                        </option>
+                      ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <input
+                  value={scanMemo}
+                  onChange={(e) => setScanMemo(e.target.value)}
+                  placeholder="Memo / line description..."
+                  className="flex-1 min-w-48 px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-slate-200"
+                />
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={scanBusy}
+                    onClick={() => void handlePostScannedExpense()}
+                    className="px-3.5 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold cursor-pointer disabled:opacity-50"
+                  >
+                    Post Expense &amp; Attach
+                  </button>
+                  <button
+                    type="button"
+                    disabled={scanBusy}
+                    onClick={() => void handleCreateScannedVendorBill()}
+                    className="px-3.5 py-1.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold cursor-pointer disabled:opacity-50"
+                  >
+                    Create Vendor Bill &amp; Attach
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
             {attachments.map((att) => (
@@ -1072,43 +1529,128 @@ export const PlanningAndToolsView: React.FC<Props> = ({
 
           <form
             onSubmit={handleSavePin}
-            className="lg:col-span-5 p-5 rounded-2xl border border-slate-800 bg-slate-900/70 space-y-4 h-fit"
+            className="lg:col-span-5 space-y-4 h-fit"
           >
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-bold text-white flex items-center gap-2">
-                <KeyRound className="w-4 h-4 text-amber-400" />
-                App Lock Screen (PIN / Password)
-              </h3>
-              <span className="text-[11px] text-slate-400">
-                {hasLockPin ? "Protected" : "Off"}
-              </span>
-            </div>
-            <p className="text-xs text-slate-400">
-              Lock access to this company file when stepping away from your computer. Leave blank and save to remove the lock.
-            </p>
-            <input
-              type="password"
-              value={newLockPin}
-              onChange={(e) => setNewLockPin(e.target.value)}
-              placeholder="New PIN / password (blank clears)..."
-              className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white"
-            />
-            <div className="flex gap-2">
-              <button
-                type="submit"
-                className="flex-1 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-xs font-bold text-white cursor-pointer"
-              >
-                Save App Lock PIN
-              </button>
-              {hasLockPin && (
+            <div className="p-5 rounded-2xl border border-slate-800 bg-slate-900/70 space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                  <Clock className="w-4 h-4 text-sky-400" />
+                  Automated Scheduled Backups
+                </h3>
+                <label className="inline-flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={schedEnabled}
+                    onChange={(e) => setSchedEnabled(e.target.checked)}
+                    className="rounded border-slate-700"
+                  />
+                  Auto-Backup
+                </label>
+              </div>
+              <p className="text-[11px] text-slate-400">
+                Save snapshots automatically to a local or cloud-synced folder (Dropbox, OneDrive, iCloud, Google Drive) with retention pruning.
+              </p>
+              <div className="grid grid-cols-2 gap-2 text-xs">
+                <div>
+                  <label className="block text-[10px] text-slate-400 mb-1">
+                    Frequency
+                  </label>
+                  <select
+                    value={schedFreq}
+                    onChange={(e) => setSchedFreq(e.target.value)}
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-white"
+                  >
+                    <option value="DAILY">Daily</option>
+                    <option value="WEEKLY">Weekly</option>
+                    <option value="ON_LAUNCH">Every Launch</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[10px] text-slate-400 mb-1">
+                    Keep Last N Backups
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={90}
+                    value={schedRetention}
+                    onChange={(e) => setSchedRetention(Number(e.target.value))}
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-white font-mono"
+                  />
+                </div>
+              </div>
+              <div className="text-xs">
+                <label className="block text-[10px] text-slate-400 mb-1">
+                  Destination Folder (Optional — blank uses default backups dir)
+                </label>
+                <input
+                  value={schedDir}
+                  onChange={(e) => setSchedDir(e.target.value)}
+                  placeholder="e.g. ~/OneDrive/LedgerBackups"
+                  className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-white font-mono"
+                />
+              </div>
+              {backupSchedule?.last_backup_at && (
+                <div className="text-[10px] text-emerald-400 font-mono">
+                  Last Auto-Backup:{" "}
+                  {backupSchedule.last_backup_at.slice(0, 19).replace("T", " ")}
+                </div>
+              )}
+              <div className="flex gap-2">
                 <button
                   type="button"
-                  onClick={onLockApp}
-                  className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-emerald-300 inline-flex items-center gap-1 cursor-pointer"
+                  onClick={(e) => void handleSaveBackupSchedule(e)}
+                  className="flex-1 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-xs font-bold text-white cursor-pointer"
                 >
-                  <Lock className="w-3.5 h-3.5" /> Lock Now
+                  Save Schedule
                 </button>
-              )}
+                <button
+                  type="button"
+                  onClick={() => void handleRunScheduledBackupNow()}
+                  className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-emerald-300 cursor-pointer"
+                >
+                  Run Now
+                </button>
+              </div>
+            </div>
+
+            <div className="p-5 rounded-2xl border border-slate-800 bg-slate-900/70 space-y-4">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                  <KeyRound className="w-4 h-4 text-amber-400" />
+                  App Lock Screen (PIN / Password)
+                </h3>
+                <span className="text-[11px] text-slate-400">
+                  {hasLockPin ? "Protected" : "Off"}
+                </span>
+              </div>
+              <p className="text-xs text-slate-400">
+                Lock access to this company file when stepping away from your computer. Leave blank and save to remove the lock.
+              </p>
+              <input
+                type="password"
+                value={newLockPin}
+                onChange={(e) => setNewLockPin(e.target.value)}
+                placeholder="New PIN / password (blank clears)..."
+                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white"
+              />
+              <div className="flex gap-2">
+                <button
+                  type="submit"
+                  className="flex-1 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-xs font-bold text-white cursor-pointer"
+                >
+                  Save App Lock PIN
+                </button>
+                {hasLockPin && (
+                  <button
+                    type="button"
+                    onClick={onLockApp}
+                    className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-emerald-300 inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Lock className="w-3.5 h-3.5" /> Lock Now
+                  </button>
+                )}
+              </div>
             </div>
           </form>
         </div>

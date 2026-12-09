@@ -1330,4 +1330,184 @@ export const ledgerApi = {
   restoreLocalBackup(backupPath: string): Promise<CompanyStatusResponse> {
     return invoke("restore_local_backup", { backupPath });
   },
+
+  // ── Full QuickBooks Compatibility Export Suite ───────────────────────────
+  validateQbExport(): Promise<import("../types/ledger").QbExportValidationReport> {
+    return invoke("validate_qb_export");
+  },
+
+  exportQboMigrationPackZip(): Promise<string> {
+    return invoke("export_qbo_migration_pack_zip");
+  },
+
+  exportCompanyQbxml(): Promise<string> {
+    return invoke("export_company_qbxml");
+  },
+
+  exportAccountToQbo(accountId: string): Promise<string> {
+    return invoke("export_account_to_qbo", { accountId });
+  },
+
+  // ── Tax & CPA-Ready Filing Pack ──────────────────────────────────────────
+  get1099FilingSummary(
+    taxYear: number
+  ): Promise<import("../types/ledger").Form1099FilingSummary> {
+    return invoke("get_1099_filing_summary", { taxYear });
+  },
+
+  export1099IrisCsv(taxYear: number): Promise<string> {
+    return invoke("export_1099_iris_csv", { taxYear });
+  },
+
+  listAccountTaxMappings(): Promise<
+    import("../types/ledger").AccountTaxMapping[]
+  > {
+    return invoke("list_account_tax_mappings");
+  },
+
+  upsertAccountTaxMapping(
+    input: import("../types/ledger").UpsertTaxMappingInput
+  ): Promise<import("../types/ledger").AccountTaxMapping> {
+    return invoke("upsert_account_tax_mapping", { input });
+  },
+
+  autoMapTaxLines(
+    taxForm: string
+  ): Promise<import("../types/ledger").AccountTaxMapping[]> {
+    return invoke("auto_map_tax_lines", { taxForm });
+  },
+
+  getTaxLineSummary(
+    startDate: string,
+    endDate: string,
+    taxForm: string
+  ): Promise<import("../types/ledger").TaxLineSummaryReport> {
+    return invoke("get_tax_line_summary", { startDate, endDate, taxForm });
+  },
+
+  exportTxf(
+    startDate: string,
+    endDate: string,
+    taxForm: string
+  ): Promise<string> {
+    return invoke("export_txf", { startDate, endDate, taxForm });
+  },
+
+  exportCpaAuditBundleZip(
+    startDate: string,
+    endDate: string
+  ): Promise<string> {
+    return invoke("export_cpa_audit_bundle_zip", { startDate, endDate });
+  },
+
+  // ── Email Settings, Outbox Log & Overdue Invoice Reminders ───────────────
+  getEmailSettings(): Promise<import("../types/ledger").EmailSettings> {
+    return invoke("get_email_settings");
+  },
+
+  saveEmailSettings(
+    input: import("../types/ledger").EmailSettings
+  ): Promise<import("../types/ledger").EmailSettings> {
+    return invoke("save_email_settings", { input });
+  },
+
+  listEmailOutboxLogs(
+    limit = 50
+  ): Promise<import("../types/ledger").EmailOutboxLogEntry[]> {
+    return invoke("list_email_outbox_logs", { limit });
+  },
+
+  recordEmailDispatch(
+    input: import("../types/ledger").RecordEmailDispatchInput
+  ): Promise<import("../types/ledger").EmailOutboxLogEntry> {
+    return invoke("record_email_dispatch", { input });
+  },
+
+  listOverdueInvoiceReminders(
+    asOfDate: string
+  ): Promise<import("../types/ledger").OverdueInvoiceReminder[]> {
+    return invoke("list_overdue_invoice_reminders", { asOfDate });
+  },
+
+  // ── Smart Receipt & Bill Scanner ─────────────────────────────────────────
+  getScannerSettings(): Promise<import("../types/ledger").ScannerSettings> {
+    return invoke("get_scanner_settings");
+  },
+
+  saveScannerSettings(
+    input: import("../types/ledger").SaveScannerSettingsInput
+  ): Promise<import("../types/ledger").ScannerSettings> {
+    return invoke("save_scanner_settings", { input });
+  },
+
+  parseReceiptContent(
+    input: import("../types/ledger").ScanReceiptInput
+  ): Promise<import("../types/ledger").ScannedReceiptDraft> {
+    return invoke("parse_receipt_content", { input });
+  },
+
+  // ── Personal Finance Power-Ups ───────────────────────────────────────────
+  createSplitTransaction(
+    input: import("../types/ledger").CreateSplitTransactionInput
+  ): Promise<JournalEntry> {
+    return invoke("create_split_transaction", { input });
+  },
+
+  getBillCalendar(
+    year: number,
+    month: number
+  ): Promise<import("../types/ledger").BillCalendarReport> {
+    return invoke("get_bill_calendar", { year, month });
+  },
+
+  listInvestmentHoldings(): Promise<
+    import("../types/ledger").InvestmentHolding[]
+  > {
+    return invoke("list_investment_holdings");
+  },
+
+  upsertInvestmentHolding(
+    input: import("../types/ledger").UpsertInvestmentHoldingInput
+  ): Promise<import("../types/ledger").InvestmentHolding> {
+    return invoke("upsert_investment_holding", { input });
+  },
+
+  deleteInvestmentHolding(id: string): Promise<void> {
+    return invoke("delete_investment_holding", { id });
+  },
+
+  recordNetWorthSnapshot(
+    snapshotDate: string
+  ): Promise<import("../types/ledger").NetWorthSnapshot> {
+    return invoke("record_net_worth_snapshot", { snapshotDate });
+  },
+
+  getNetWorthHistory(
+    months = 6
+  ): Promise<import("../types/ledger").NetWorthSnapshot[]> {
+    return invoke("get_net_worth_history", { months });
+  },
+
+  // ── Automated Scheduled Backups & App Update Checker ─────────────────────
+  getBackupScheduleConfig(): Promise<
+    import("../types/ledger").BackupScheduleConfig
+  > {
+    return invoke("get_backup_schedule_config");
+  },
+
+  saveBackupScheduleConfig(
+    input: import("../types/ledger").SaveBackupScheduleInput
+  ): Promise<import("../types/ledger").BackupScheduleConfig> {
+    return invoke("save_backup_schedule_config", { input });
+  },
+
+  runScheduledBackupNow(
+    force = false
+  ): Promise<import("../types/ledger").ScheduledBackupResult> {
+    return invoke("run_scheduled_backup_now", { force });
+  },
+
+  checkForAppUpdates(): Promise<import("../types/ledger").AppUpdateStatus> {
+    return invoke("check_for_app_updates");
+  },
 };

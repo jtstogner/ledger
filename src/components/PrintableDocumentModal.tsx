@@ -1,7 +1,13 @@
 import React, { useEffect, useState } from "react";
-import { Printer, X, FileCheck2, Building2, Mail, Package } from "lucide-react";
-import { FormTemplateConfig, formatCents } from "../types/ledger";
+import { Printer, X, FileCheck2, Building2, Mail, Package, Download, Send } from "lucide-react";
+import { EmailSettings, FormTemplateConfig, formatCents } from "../types/ledger";
 import { ledgerApi } from "../lib/api";
+import {
+  downloadEmlWithPdfAttachment,
+  downloadPrintableDocPdf,
+  generatePrintableDocPdfBytes,
+  getSuggestedPdfFilename,
+} from "../lib/pdfExport";
 
 export interface PrintableLineItem {
   item: string;
@@ -209,10 +215,19 @@ export const PrintableDocumentModal: React.FC<PrintableDocumentModalProps> = ({
   const [showWindowAddress, setShowWindowAddress] = useState(false);
   const [envelopeType, setEnvelopeType] = useState<"NO10" | "NO8_9">("NO10");
   const [showEnvelopeGuides, setShowEnvelopeGuides] = useState(true);
+  const [showEmailComposer, setShowEmailComposer] = useState(false);
+  const [emailSettings, setEmailSettings] = useState<EmailSettings | null>(null);
+  const [emailTo, setEmailTo] = useState("");
+  const [emailSubject, setEmailSubject] = useState("");
+  const [emailBody, setEmailBody] = useState("");
+  const [emailNotice, setEmailNotice] = useState<string | null>(null);
 
   useEffect(() => {
     setPackingSlipMode(false);
     setShowWindowAddress(false);
+    setShowEmailComposer(false);
+    setEmailNotice(null);
+    ledgerApi.getEmailSettings().then(setEmailSettings).catch(() => {});
     if (!doc || doc.kind !== "VOUCHER") {
       setTpl(null);
       return;
@@ -229,31 +244,105 @@ export const PrintableDocumentModal: React.FC<PrintableDocumentModalProps> = ({
   const effectiveCompanyName =
     tpl?.company_display_name?.trim() || companyName;
 
-  const handleEmailDoc = () => {
+  const buildDefaultEmailDraft = () => {
     let subject = "";
     let body = "";
+    let docType = "DOCUMENT";
+    let docNumber = "";
     if (doc.kind === "VOUCHER") {
+      docType = doc.docTypeTitle;
+      docNumber = doc.docNumber;
       subject = `${doc.docTypeTitle} #${doc.docNumber} from ${effectiveCompanyName}`;
-      body = `Hello ${doc.partyName},\n\nPlease find details for ${doc.docTypeTitle} #${doc.docNumber} dated ${doc.docDate}.\nTotal: ${formatCents(doc.totalCents)}\n\n${tpl?.footer_note || "Thank you for your business!"}`;
+      body = `Hello ${doc.partyName},\n\nPlease find attached ${doc.docTypeTitle} #${doc.docNumber} dated ${doc.docDate}.\nTotal: ${formatCents(doc.totalCents)}\n\n${tpl?.footer_note || "Thank you for your business!"}`;
     } else if (doc.kind === "CHECK") {
+      docType = "CHECK";
+      docNumber = doc.checkNumber;
       subject = `Check #${doc.checkNumber} Remittance from ${effectiveCompanyName}`;
       body = `Remittance advice for Check #${doc.checkNumber} (${formatCents(doc.amountCents)}).`;
     } else if (doc.kind === "STATEMENT") {
+      docType = "STATEMENT";
+      docNumber = doc.statementDate;
       subject = `Account Statement from ${effectiveCompanyName}`;
       body = `Hello ${doc.customerName},\n\nYour statement balance as of ${doc.statementDate} is ${formatCents(doc.totalBalanceDueCents)}.`;
     } else if (doc.kind === "TAX_941") {
+      docType = "TAX_941";
+      docNumber = `${doc.year}-Q${doc.quarter}`;
       subject = `Form 941 Q${doc.quarter} ${doc.year} Summary - ${effectiveCompanyName}`;
       body = `Form 941 Q${doc.quarter} ${doc.year}\nTotal Wages: ${formatCents(doc.totalWagesCents)}\nTotal Taxes: ${formatCents(doc.totalTaxesCents)}`;
     } else if (doc.kind === "TAX_W2") {
+      docType = "TAX_W2";
+      docNumber = `${doc.year}-${doc.employeeName}`;
       subject = `${doc.year} Form W-2 Summary for ${doc.employeeName} - ${effectiveCompanyName}`;
       body = `Hello ${doc.employeeName},\n\nYour ${doc.year} Form W-2 Box 1 wages: ${formatCents(doc.box1WagesCents)}.`;
     } else {
+      docType = "TAX_1099";
+      docNumber = `${doc.taxYear}-${doc.vendorName}`;
       subject = `${doc.taxYear} Form 1099-NEC Summary for ${doc.vendorName} - ${effectiveCompanyName}`;
       body = `Hello ${doc.vendorName},\n\nYour ${doc.taxYear} Form 1099-NEC Box 1 nonemployee compensation: ${formatCents(doc.nonemployeeCompCents)}.`;
     }
-    window.open(
-      `mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`
+    return { subject, body, docType, docNumber };
+  };
+
+  const handleToggleEmailComposer = () => {
+    if (!showEmailComposer) {
+      const draft = buildDefaultEmailDraft();
+      setEmailSubject(draft.subject);
+      setEmailBody(draft.body);
+      setEmailNotice(null);
+    }
+    setShowEmailComposer((v) => !v);
+  };
+
+  const handleDownloadPdf = () => {
+    downloadPrintableDocPdf(doc, effectiveCompanyName, companyLegalName);
+  };
+
+  const handleDownloadEmlWithPdf = async () => {
+    const draft = buildDefaultEmailDraft();
+    const pdfBytes = generatePrintableDocPdfBytes(
+      doc,
+      effectiveCompanyName,
+      companyLegalName
     );
+    const pdfFilename = getSuggestedPdfFilename(doc);
+    downloadEmlWithPdfAttachment({
+      fromName: emailSettings?.sender_name || effectiveCompanyName,
+      fromEmail: emailSettings?.sender_email || "billing@company.local",
+      toEmail: emailTo.trim(),
+      subject: emailSubject || draft.subject,
+      body: emailBody || draft.body,
+      pdfFilename,
+      pdfBytes,
+    });
+    await ledgerApi
+      .recordEmailDispatch({
+        doc_type: draft.docType,
+        doc_number: draft.docNumber,
+        recipient_email: emailTo.trim() || "(unsaved recipient)",
+        subject: emailSubject || draft.subject,
+        delivery_method: "EML_WITH_PDF",
+      })
+      .catch(() => {});
+    setEmailNotice(`Downloaded ${pdfFilename.replace(".pdf", ".eml")} with PDF attached.`);
+  };
+
+  const handleOpenMailto = async () => {
+    const draft = buildDefaultEmailDraft();
+    const subj = emailSubject || draft.subject;
+    const body = emailBody || draft.body;
+    window.open(
+      `mailto:${encodeURIComponent(emailTo.trim())}?subject=${encodeURIComponent(subj)}&body=${encodeURIComponent(body)}`
+    );
+    await ledgerApi
+      .recordEmailDispatch({
+        doc_type: draft.docType,
+        doc_number: draft.docNumber,
+        recipient_email: emailTo.trim() || "(mail client)",
+        subject: subj,
+        delivery_method: "MAILTO",
+      })
+      .catch(() => {});
+    setEmailNotice("Opened system mail client and recorded outbox log.");
   };
 
   return (
@@ -358,11 +447,23 @@ export const PrintableDocumentModal: React.FC<PrintableDocumentModalProps> = ({
             )}
             <button
               type="button"
-              onClick={handleEmailDoc}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold cursor-pointer"
+              onClick={handleToggleEmailComposer}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold cursor-pointer ${
+                showEmailComposer
+                  ? "bg-sky-500 text-slate-950"
+                  : "bg-sky-600 hover:bg-sky-500 text-white"
+              }`}
             >
               <Mail className="w-3.5 h-3.5" />
-              Email
+              Email / .EML
+            </button>
+            <button
+              type="button"
+              onClick={handleDownloadPdf}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-semibold cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Download PDF
             </button>
             <button
               type="button"
@@ -370,7 +471,7 @@ export const PrintableDocumentModal: React.FC<PrintableDocumentModalProps> = ({
               className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shadow-xs cursor-pointer"
             >
               <Printer className="w-3.5 h-3.5" />
-              Print / Save PDF
+              Print
             </button>
             <button
               type="button"
@@ -382,6 +483,72 @@ export const PrintableDocumentModal: React.FC<PrintableDocumentModalProps> = ({
             </button>
           </div>
         </div>
+
+        {/* Inline Email / .EML Composer */}
+        {showEmailComposer && (
+          <div className="p-4 bg-slate-900 border-b border-slate-700 text-xs text-slate-100 space-y-2.5 print:hidden">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-[10px] text-slate-400 uppercase mb-1">
+                  Recipient Email
+                </label>
+                <input
+                  type="email"
+                  value={emailTo}
+                  onChange={(e) => setEmailTo(e.target.value)}
+                  placeholder="client@example.com"
+                  className="w-full px-2.5 py-1.5 rounded bg-slate-950 border border-slate-700 text-slate-100"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] text-slate-400 uppercase mb-1">
+                  Subject
+                </label>
+                <input
+                  type="text"
+                  value={emailSubject}
+                  onChange={(e) => setEmailSubject(e.target.value)}
+                  className="w-full px-2.5 py-1.5 rounded bg-slate-950 border border-slate-700 text-slate-100"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="block text-[10px] text-slate-400 uppercase mb-1">
+                Message Body
+              </label>
+              <textarea
+                rows={3}
+                value={emailBody}
+                onChange={(e) => setEmailBody(e.target.value)}
+                className="w-full px-2.5 py-1.5 rounded bg-slate-950 border border-slate-700 text-slate-100"
+              />
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-[11px] text-emerald-400">
+                {emailNotice ||
+                  "Downloads a ready-to-send .EML draft with the vector PDF already attached (opens in Outlook / Apple Mail / Thunderbird)."}
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleDownloadEmlWithPdf}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  Download .EML (PDF Attached)
+                </button>
+                <button
+                  type="button"
+                  onClick={handleOpenMailto}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-sky-600 hover:bg-sky-500 text-white font-semibold cursor-pointer"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  Open Mail App
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Printable Paper Sheet */}
         <div className="p-6 max-h-[84vh] overflow-auto bg-slate-200/70 dark:bg-slate-950/80">

@@ -2793,6 +2793,286 @@ export interface LocalBackupEntry {
   created_at: string;
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Suites 1–6: QB Export Suite, Tax/CPA Pack, Email, Scanner, Personal Power, Automation
+// ─────────────────────────────────────────────────────────────────────────────
+
+export interface QbExportValidationReport {
+  accounts_count: number;
+  customers_count: number;
+  vendors_count: number;
+  employees_count: number;
+  items_count: number;
+  classes_count: number;
+  journal_entries_count: number;
+  invoices_count: number;
+  bills_count: number;
+  estimates_count: number;
+  purchase_orders_count: number;
+  is_balanced: boolean;
+  trial_balance_diff_cents: number;
+  errors: string[];
+  warnings: string[];
+}
+
+export interface Form1099VendorRow {
+  vendor_id: string;
+  vendor_name: string;
+  company_name: string;
+  email: string;
+  address: string;
+  tax_id: string;
+  total_paid_cents: number;
+  meets_threshold: boolean;
+  missing_tax_id: boolean;
+  missing_address: boolean;
+}
+
+export interface Form1099FilingSummary {
+  tax_year: number;
+  threshold_cents: number;
+  eligible_vendors: Form1099VendorRow[];
+  reportable_count: number;
+  total_reportable_cents: number;
+  warning_count: number;
+}
+
+export interface AccountTaxMapping {
+  account_id: string;
+  account_code: string;
+  account_name: string;
+  account_subtype: string;
+  tax_form: string;
+  tax_line_code: string;
+  tax_line_label: string;
+  txf_code: number;
+}
+
+export interface UpsertTaxMappingInput {
+  account_id: string;
+  tax_form: string;
+  tax_line_code: string;
+  tax_line_label: string;
+  txf_code: number;
+}
+
+export interface TaxLineSummaryRow {
+  tax_form: string;
+  tax_line_code: string;
+  tax_line_label: string;
+  txf_code: number;
+  account_count: number;
+  total_cents: number;
+}
+
+export interface TaxLineSummaryReport {
+  start_date: string;
+  end_date: string;
+  tax_form: string;
+  rows: TaxLineSummaryRow[];
+  total_income_cents: number;
+  total_deductions_cents: number;
+  estimated_taxable_cents: number;
+}
+
+export interface EmailSettings {
+  sender_name: string;
+  sender_email: string;
+  reply_to: string;
+  default_invoice_subject: string;
+  default_invoice_body: string;
+  default_reminder_subject: string;
+  default_reminder_body: string;
+}
+
+export interface EmailOutboxLogEntry {
+  id: string;
+  doc_type: string;
+  doc_number: string;
+  recipient_email: string;
+  subject: string;
+  delivery_method: string;
+  status: string;
+  sent_at: string;
+}
+
+export interface RecordEmailDispatchInput {
+  doc_type: string;
+  doc_number: string;
+  recipient_email: string;
+  subject: string;
+  delivery_method: string;
+}
+
+export interface OverdueInvoiceReminder {
+  invoice_id: string;
+  invoice_number: string;
+  customer_id: string;
+  customer_name: string;
+  customer_email: string;
+  invoice_date: string;
+  due_date: string;
+  days_overdue: number;
+  balance_due_cents: number;
+  suggested_subject: string;
+  suggested_body: string;
+}
+
+export interface ScannerSettings {
+  ai_provider: string;
+  model_name: string;
+  has_api_key: boolean;
+  api_key_masked: string;
+}
+
+export interface SaveScannerSettingsInput {
+  ai_provider: string;
+  api_key: string;
+  clear_api_key: boolean;
+  model_name: string;
+}
+
+export interface ScanReceiptInput {
+  file_name: string;
+  mime_type: string;
+  content_base64: string;
+  use_ai_if_configured: boolean;
+}
+
+export interface ScannedReceiptDraft {
+  file_name: string;
+  extraction_method: string;
+  confidence: string;
+  vendor_or_payee: string;
+  transaction_date: string;
+  doc_number: string;
+  subtotal_cents: number;
+  tax_cents: number;
+  total_cents: number;
+  suggested_account_id: string | null;
+  suggested_account_name: string | null;
+  memo: string;
+  raw_text_excerpt: string;
+  warnings: string[];
+}
+
+export interface SplitLineInput {
+  category_account_id: string;
+  description: string;
+  amount_cents: number;
+}
+
+export interface CreateSplitTransactionInput {
+  entry_date: string;
+  payee: string;
+  memo: string;
+  direction: string;
+  payment_account_id: string;
+  splits: SplitLineInput[];
+}
+
+export interface CalendarScheduledItem {
+  day: number;
+  date: string;
+  item_kind: string;
+  title: string;
+  direction: string;
+  amount_cents: number;
+}
+
+export interface BillCalendarDay {
+  day: number;
+  date: string;
+  inflow_cents: number;
+  outflow_cents: number;
+  net_change_cents: number;
+  projected_cash_cents: number;
+  items: CalendarScheduledItem[];
+}
+
+export interface BillCalendarReport {
+  year: number;
+  month: number;
+  month_label: string;
+  starting_cash_cents: number;
+  total_scheduled_inflow_cents: number;
+  total_scheduled_outflow_cents: number;
+  projected_ending_cash_cents: number;
+  days: BillCalendarDay[];
+}
+
+export interface InvestmentHolding {
+  id: string;
+  account_id: string | null;
+  account_name: string | null;
+  symbol: string;
+  name: string;
+  asset_class: string;
+  shares_micros: number;
+  cost_basis_cents: number;
+  current_price_cents: number;
+  manual_value_cents: number;
+  market_value_cents: number;
+  unrealized_gain_cents: number;
+  last_updated_date: string;
+  notes: string;
+  created_at: string;
+}
+
+export interface UpsertInvestmentHoldingInput {
+  id?: string | null;
+  account_id?: string | null;
+  symbol: string;
+  name: string;
+  asset_class: string;
+  shares_micros: number;
+  cost_basis_cents: number;
+  current_price_cents: number;
+  manual_value_cents: number;
+  notes: string;
+}
+
+export interface NetWorthSnapshot {
+  snapshot_date: string;
+  total_assets_cents: number;
+  total_liabilities_cents: number;
+  investment_value_cents: number;
+  net_worth_cents: number;
+}
+
+export interface BackupScheduleConfig {
+  enabled: boolean;
+  frequency: string;
+  target_dir: string;
+  retention_count: number;
+  last_backup_at: string | null;
+}
+
+export interface SaveBackupScheduleInput {
+  enabled: boolean;
+  frequency: string;
+  target_dir: string;
+  retention_count: number;
+}
+
+export interface ScheduledBackupResult {
+  ran: boolean;
+  reason: string;
+  backup: LocalBackupEntry | null;
+  pruned_count: number;
+}
+
+export interface AppUpdateStatus {
+  current_version: string;
+  latest_version: string;
+  update_available: boolean;
+  release_url: string;
+  release_notes: string;
+  download_url: string;
+  checked_offline: boolean;
+  error_message: string | null;
+}
+
 /**
  * Returns the user's current local date formatted as YYYY-MM-DD for HTML date inputs.
  */

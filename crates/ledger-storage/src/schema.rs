@@ -998,6 +998,81 @@ CREATE TABLE IF NOT EXISTS app_lock_config (
     pin_hash TEXT NOT NULL DEFAULT '',
     updated_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS account_tax_mappings (
+    account_id TEXT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+    tax_form TEXT NOT NULL,
+    tax_line_code TEXT NOT NULL,
+    tax_line_label TEXT NOT NULL,
+    txf_code INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS email_settings (
+    id TEXT PRIMARY KEY,
+    sender_name TEXT NOT NULL DEFAULT '',
+    sender_email TEXT NOT NULL DEFAULT '',
+    reply_to TEXT NOT NULL DEFAULT '',
+    default_invoice_subject TEXT NOT NULL DEFAULT '',
+    default_invoice_body TEXT NOT NULL DEFAULT '',
+    default_reminder_subject TEXT NOT NULL DEFAULT '',
+    default_reminder_body TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS email_outbox_log (
+    id TEXT PRIMARY KEY,
+    doc_type TEXT NOT NULL,
+    doc_number TEXT NOT NULL,
+    recipient_email TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    delivery_method TEXT NOT NULL,
+    status TEXT NOT NULL,
+    sent_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS scanner_settings (
+    id TEXT PRIMARY KEY,
+    ai_provider TEXT NOT NULL DEFAULT 'LOCAL',
+    api_key TEXT NOT NULL DEFAULT '',
+    model_name TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS investment_holdings (
+    id TEXT PRIMARY KEY,
+    account_id TEXT REFERENCES accounts(id) ON DELETE SET NULL,
+    symbol TEXT NOT NULL,
+    name TEXT NOT NULL,
+    asset_class TEXT NOT NULL DEFAULT 'EQUITY',
+    shares_micros INTEGER NOT NULL DEFAULT 0,
+    cost_basis_cents INTEGER NOT NULL DEFAULT 0,
+    current_price_cents INTEGER NOT NULL DEFAULT 0,
+    manual_value_cents INTEGER NOT NULL DEFAULT 0,
+    last_updated_date TEXT NOT NULL,
+    notes TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS net_worth_snapshots (
+    id TEXT PRIMARY KEY,
+    snapshot_date TEXT NOT NULL UNIQUE,
+    total_assets_cents INTEGER NOT NULL DEFAULT 0,
+    total_liabilities_cents INTEGER NOT NULL DEFAULT 0,
+    investment_value_cents INTEGER NOT NULL DEFAULT 0,
+    net_worth_cents INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS backup_schedule_config (
+    id TEXT PRIMARY KEY,
+    enabled INTEGER NOT NULL DEFAULT 0,
+    frequency TEXT NOT NULL DEFAULT 'DAILY',
+    target_dir TEXT NOT NULL DEFAULT '',
+    retention_count INTEGER NOT NULL DEFAULT 10,
+    last_backup_at TEXT,
+    updated_at TEXT NOT NULL
+);
 "#;
 
 pub const DUCKDB_SCHEMA_DDL: &str = r#"

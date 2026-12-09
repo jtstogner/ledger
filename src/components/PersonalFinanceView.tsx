@@ -6,22 +6,29 @@ import {
   ArrowUpRight,
   BarChart3,
   Briefcase,
+  Calendar,
   CalendarClock,
   CheckCircle2,
   CreditCard,
   Landmark,
+  LineChart,
   PieChart,
   Plus,
   RefreshCw,
   ScrollText,
+  Split,
+  Trash2,
   TrendingUp,
   Wallet,
 } from "lucide-react";
 import {
   AccountWithBalance,
+  BillCalendarReport,
   CompanyMetadata,
+  InvestmentHolding,
   JournalEntry,
   MemorizedTransaction,
+  NetWorthSnapshot,
   ProfitAndLossReport,
   formatCents,
   parseDollarsToCents,
@@ -73,6 +80,34 @@ export const PersonalFinanceView: React.FC<Props> = ({
   const [saving, setSaving] = useState(false);
   const [banner, setBanner] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [personalTab, setPersonalTab] = useState<
+    "OVERVIEW" | "CALENDAR" | "INVESTMENTS"
+  >("OVERVIEW");
+  const [splitMode, setSplitMode] = useState(false);
+  const [splitLines, setSplitLines] = useState<
+    { categoryId: string; description: string; amountStr: string }[]
+  >([
+    { categoryId: "", description: "", amountStr: "" },
+    { categoryId: "", description: "", amountStr: "" },
+  ]);
+
+  // Calendar state
+  const [calYear, setCalYear] = useState(() => new Date().getFullYear());
+  const [calMonth, setCalMonth] = useState(() => new Date().getMonth() + 1);
+  const [billCalendar, setBillCalendar] = useState<BillCalendarReport | null>(
+    null
+  );
+
+  // Investments & Net Worth state
+  const [holdings, setHoldings] = useState<InvestmentHolding[]>([]);
+  const [nwHistory, setNwHistory] = useState<NetWorthSnapshot[]>([]);
+  const [holdSymbol, setHoldSymbol] = useState("");
+  const [holdName, setHoldName] = useState("");
+  const [holdClass, setHoldClass] = useState("EQUITY");
+  const [holdSharesStr, setHoldSharesStr] = useState("10");
+  const [holdPriceStr, setHoldPriceStr] = useState("100.00");
+  const [holdBasisStr, setHoldBasisStr] = useState("900.00");
+  const [holdManualStr, setHoldManualStr] = useState("");
 
   const monthRange = useMemo(() => {
     const now = new Date();
@@ -89,7 +124,7 @@ export const PersonalFinanceView: React.FC<Props> = ({
 
   const loadPersonalWidgets = useCallback(async () => {
     try {
-      const [report, memList] = await Promise.all([
+      const [report, memList, hList, nwList] = await Promise.all([
         ledgerApi.getProfitAndLoss(
           monthRange.start,
           monthRange.end,
@@ -97,13 +132,30 @@ export const PersonalFinanceView: React.FC<Props> = ({
           "Sqlite"
         ),
         ledgerApi.listMemorizedTransactions(),
+        ledgerApi.listInvestmentHoldings(),
+        ledgerApi.getNetWorthHistory(6),
       ]);
       setPnl(report);
       setMemorized(memList.filter((m) => m.is_active));
+      setHoldings(hList);
+      setNwHistory(nwList);
     } catch {
       // keep existing widget state if backend call fails
     }
   }, [monthRange.end, monthRange.start]);
+
+  const loadCalendar = useCallback(async () => {
+    try {
+      const cal = await ledgerApi.getBillCalendar(calYear, calMonth);
+      setBillCalendar(cal);
+    } catch {
+      // ignore
+    }
+  }, [calYear, calMonth]);
+
+  useEffect(() => {
+    void loadCalendar();
+  }, [loadCalendar, entries.length]);
 
   useEffect(() => {
     void loadPersonalWidgets();
@@ -348,25 +400,100 @@ export const PersonalFinanceView: React.FC<Props> = ({
 
     setSaving(true);
     try {
-      await ledgerApi.createJournalEntry({
-        entry_number: null,
-        entry_date: txDate,
-        memo,
-        post_immediately: true,
-        source_type: sourceType,
-        lines,
-      });
-      setTxPayee("");
-      setTxAmountStr("");
-      setBanner(
-        `Saved ${txMode.toLowerCase()}: "${memo}" (${formatCents(amountCents)}).`
-      );
+      if (splitMode && txMode !== "TRANSFER") {
+        const cleanSplits = splitLines
+          .map((s) => ({
+            category_account_id: s.categoryId || categoryAcctId,
+            description: s.description.trim() || txPayee.trim() || "Split Item",
+            amount_cents: parseDollarsToCents(s.amountStr),
+          }))
+          .filter((s) => s.amount_cents > 0 && s.category_account_id);
+        if (cleanSplits.length === 0) {
+          setError("Enter at least one split line with an amount > $0.00.");
+          setSaving(false);
+          return;
+        }
+        await ledgerApi.createSplitTransaction({
+          entry_date: txDate,
+          payee: txPayee.trim() || "Split Entry",
+          memo: txPayee.trim() || "Split Entry",
+          direction: txMode === "INCOME" ? "INFLOW" : "OUTFLOW",
+          payment_account_id: paymentAcctId,
+          splits: cleanSplits,
+        });
+        const splitTotal = cleanSplits.reduce((a, s) => a + s.amount_cents, 0);
+        setTxPayee("");
+        setSplitLines([
+          { categoryId: "", description: "", amountStr: "" },
+          { categoryId: "", description: "", amountStr: "" },
+        ]);
+        setBanner(
+          `Saved ${cleanSplits.length}-line split ${txMode.toLowerCase()} (${formatCents(splitTotal)}).`
+        );
+      } else {
+        await ledgerApi.createJournalEntry({
+          entry_number: null,
+          entry_date: txDate,
+          memo,
+          post_immediately: true,
+          source_type: sourceType,
+          lines,
+        });
+        setTxPayee("");
+        setTxAmountStr("");
+        setBanner(
+          `Saved ${txMode.toLowerCase()}: "${memo}" (${formatCents(amountCents)}).`
+        );
+      }
       await onRefresh();
       await loadPersonalWidgets();
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleSaveHolding = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    if (!holdName.trim()) {
+      setError("Enter an investment or property holding name.");
+      return;
+    }
+    try {
+      const sharesMicros = Math.round((Number(holdSharesStr) || 0) * 1_000_000);
+      await ledgerApi.upsertInvestmentHolding({
+        id: null,
+        account_id: null,
+        symbol: holdSymbol.trim() || "ASSET",
+        name: holdName.trim(),
+        asset_class: holdClass,
+        shares_micros: sharesMicros,
+        cost_basis_cents: parseDollarsToCents(holdBasisStr || "0"),
+        current_price_cents: parseDollarsToCents(holdPriceStr || "0"),
+        manual_value_cents: holdManualStr.trim()
+          ? parseDollarsToCents(holdManualStr)
+          : 0,
+        notes: "",
+      });
+      setHoldSymbol("");
+      setHoldName("");
+      setHoldManualStr("");
+      await loadPersonalWidgets();
+      setBanner("Saved investment holding.");
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleSnapshotNetWorth = async () => {
+    try {
+      await ledgerApi.recordNetWorthSnapshot(todayIsoDate());
+      await loadPersonalWidgets();
+      setBanner("Recorded today's Net Worth snapshot.");
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : String(err));
     }
   };
 
@@ -409,7 +536,33 @@ export const PersonalFinanceView: React.FC<Props> = ({
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex p-1 rounded-xl bg-slate-950 border border-slate-800 text-xs font-semibold mr-1">
+            {(
+              [
+                { id: "OVERVIEW", label: "Overview", icon: Wallet },
+                { id: "CALENDAR", label: "Bills Calendar", icon: Calendar },
+                { id: "INVESTMENTS", label: "Investments & Net Worth", icon: LineChart },
+              ] as const
+            ).map((t) => {
+              const Icon = t.icon;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setPersonalTab(t.id)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg cursor-pointer transition ${
+                    personalTab === t.id
+                      ? "bg-violet-500 text-white"
+                      : "text-slate-400 hover:text-slate-200"
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5" />
+                  {t.label}
+                </button>
+              );
+            })}
+          </div>
           <button
             type="button"
             onClick={() =>
@@ -433,6 +586,369 @@ export const PersonalFinanceView: React.FC<Props> = ({
         </div>
       </div>
 
+      {personalTab === "CALENDAR" && billCalendar && (
+        <div className="rounded-2xl border border-slate-800 bg-slate-900/75 p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-bold text-white flex items-center gap-2">
+                <Calendar className="w-4 h-4 text-sky-400" />
+                Bills &amp; Subscriptions Calendar — {billCalendar.month_label}
+              </h2>
+              <p className="text-xs text-slate-400">
+                Recurring paychecks, subscriptions &amp; open bills with projected daily cash balance
+              </p>
+            </div>
+            <div className="flex items-center gap-2 text-xs">
+              <button
+                type="button"
+                onClick={() => {
+                  if (calMonth === 1) {
+                    setCalYear((y) => y - 1);
+                    setCalMonth(12);
+                  } else {
+                    setCalMonth((m) => m - 1);
+                  }
+                }}
+                className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 cursor-pointer"
+              >
+                ← Prev
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (calMonth === 12) {
+                    setCalYear((y) => y + 1);
+                    setCalMonth(1);
+                  } else {
+                    setCalMonth((m) => m + 1);
+                  }
+                }}
+                className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 cursor-pointer"
+              >
+                Next →
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+            <div className="p-3 rounded-xl bg-slate-950 border border-slate-800">
+              <div className="text-slate-400">Starting Bank Cash</div>
+              <div className="text-base font-mono font-bold text-white">
+                {formatCents(billCalendar.starting_cash_cents)}
+              </div>
+            </div>
+            <div className="p-3 rounded-xl bg-slate-950 border border-slate-800">
+              <div className="text-slate-400">Scheduled Inflows</div>
+              <div className="text-base font-mono font-bold text-emerald-400">
+                +{formatCents(billCalendar.total_scheduled_inflow_cents)}
+              </div>
+            </div>
+            <div className="p-3 rounded-xl bg-slate-950 border border-slate-800">
+              <div className="text-slate-400">Scheduled Outflows</div>
+              <div className="text-base font-mono font-bold text-rose-400">
+                -{formatCents(billCalendar.total_scheduled_outflow_cents)}
+              </div>
+            </div>
+            <div className="p-3 rounded-xl bg-slate-950 border border-slate-800">
+              <div className="text-slate-400">Projected Month-End Cash</div>
+              <div className="text-base font-mono font-bold text-sky-300">
+                {formatCents(billCalendar.projected_ending_cash_cents)}
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
+            {billCalendar.days.map((d) => (
+              <div
+                key={d.day}
+                className={`p-2.5 rounded-xl border min-h-28 flex flex-col justify-between text-[11px] ${
+                  d.items.length > 0
+                    ? "border-violet-500/35 bg-slate-950/90"
+                    : "border-slate-800/70 bg-slate-950/40"
+                }`}
+              >
+                <div>
+                  <div className="flex items-center justify-between font-mono mb-1.5">
+                    <span className="font-bold text-slate-200">Day {d.day}</span>
+                    <span className="text-[10px] text-slate-400">
+                      {formatCents(d.projected_cash_cents)}
+                    </span>
+                  </div>
+                  <div className="space-y-1">
+                    {d.items.map((it, idx) => (
+                      <div
+                        key={idx}
+                        className={`px-1.5 py-0.5 rounded text-[10px] truncate ${
+                          it.direction === "INFLOW"
+                            ? "bg-emerald-500/15 text-emerald-300"
+                            : "bg-rose-500/15 text-rose-300"
+                        }`}
+                        title={`${it.title}: ${formatCents(it.amount_cents)}`}
+                      >
+                        {it.direction === "INFLOW" ? "+" : "-"}
+                        {formatCents(it.amount_cents)} {it.title}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {personalTab === "INVESTMENTS" && (
+        <div className="space-y-6">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            {/* Net Worth History SVG Chart */}
+            <div className="lg:col-span-7 p-5 rounded-2xl border border-slate-800 bg-slate-900/75 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-bold text-white flex items-center gap-2">
+                    <LineChart className="w-4 h-4 text-emerald-400" />
+                    6-Month Net Worth History
+                  </h2>
+                  <p className="text-xs text-slate-400">
+                    Ledger Assets + Portfolio Holdings minus Credit Cards &amp; Loans
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleSnapshotNetWorth()}
+                  className="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold cursor-pointer"
+                >
+                  Save Today&apos;s Snapshot
+                </button>
+              </div>
+
+              {nwHistory.length > 0 && (() => {
+                const vals = nwHistory.map((p) => p.net_worth_cents);
+                const minV = Math.min(...vals, 0);
+                const maxV = Math.max(...vals, 100);
+                const span = Math.max(maxV - minV, 1);
+                const pts = nwHistory
+                  .map((p, idx) => {
+                    const x =
+                      nwHistory.length === 1
+                        ? 240
+                        : 24 + (idx * 432) / (nwHistory.length - 1);
+                    const y = 135 - ((p.net_worth_cents - minV) / span) * 110;
+                    return `${x.toFixed(1)},${y.toFixed(1)}`;
+                  })
+                  .join(" ");
+                return (
+                  <div className="p-3 rounded-xl bg-slate-950 border border-slate-800">
+                    <svg viewBox="0 0 480 160" className="w-full h-44">
+                      <polyline
+                        fill="none"
+                        stroke="#10b981"
+                        strokeWidth="3"
+                        strokeLinejoin="round"
+                        points={pts}
+                      />
+                      {nwHistory.map((p, idx) => {
+                        const x =
+                          nwHistory.length === 1
+                            ? 240
+                            : 24 + (idx * 432) / (nwHistory.length - 1);
+                        const y = 135 - ((p.net_worth_cents - minV) / span) * 110;
+                        return (
+                          <g key={p.snapshot_date}>
+                            <circle cx={x} cy={y} r="4.5" fill="#34d399" />
+                            <text
+                              x={x}
+                              y={154}
+                              textAnchor="middle"
+                              fontSize="9"
+                              fill="#94a3b8"
+                            >
+                              {p.snapshot_date.slice(0, 7)}
+                            </text>
+                          </g>
+                        );
+                      })}
+                    </svg>
+                  </div>
+                );
+              })()}
+            </div>
+
+            {/* Add Investment / Property Holding Form */}
+            <form
+              onSubmit={handleSaveHolding}
+              className="lg:col-span-5 p-5 rounded-2xl border border-slate-800 bg-slate-900/75 space-y-3 text-xs"
+            >
+              <h3 className="text-sm font-bold text-white">
+                Add Investment / Property Holding
+              </h3>
+              <div className="grid grid-cols-2 gap-2.5">
+                <input
+                  value={holdSymbol}
+                  onChange={(e) => setHoldSymbol(e.target.value)}
+                  placeholder="Ticker / Code (VTI, 401K)"
+                  className="px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-white font-mono"
+                />
+                <select
+                  value={holdClass}
+                  onChange={(e) => setHoldClass(e.target.value)}
+                  className="px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-white"
+                >
+                  <option value="EQUITY">Stock / ETF</option>
+                  <option value="RETIREMENT">401(k) / IRA</option>
+                  <option value="BOND">Bond / Treasury</option>
+                  <option value="REAL_ESTATE">Real Estate</option>
+                  <option value="CRYPTO">Crypto / Alt</option>
+                </select>
+              </div>
+              <input
+                value={holdName}
+                onChange={(e) => setHoldName(e.target.value)}
+                placeholder="Holding Name (e.g., Vanguard Total Market ETF)"
+                className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-white"
+              />
+              <div className="grid grid-cols-3 gap-2">
+                <div>
+                  <label className="block text-[10px] text-slate-400 mb-1">
+                    Shares
+                  </label>
+                  <input
+                    type="number"
+                    step="0.001"
+                    value={holdSharesStr}
+                    onChange={(e) => setHoldSharesStr(e.target.value)}
+                    className="w-full px-2 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-white font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] text-slate-400 mb-1">
+                    Price ($)
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    value={holdPriceStr}
+                    onChange={(e) => setHoldPriceStr(e.target.value)}
+                    className="w-full px-2 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-white font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] text-slate-400 mb-1">
+                    Cost Basis ($)
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    value={holdBasisStr}
+                    onChange={(e) => setHoldBasisStr(e.target.value)}
+                    className="w-full px-2 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-white font-mono"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-[10px] text-slate-400 mb-1">
+                  Or Direct Valuation ($) (optional override for property/401k)
+                </label>
+                <input
+                  type="number"
+                  step="0.01"
+                  value={holdManualStr}
+                  onChange={(e) => setHoldManualStr(e.target.value)}
+                  placeholder="Leave blank to use Shares × Price"
+                  className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-white font-mono"
+                />
+              </div>
+              <button
+                type="submit"
+                className="w-full py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-white font-bold cursor-pointer"
+              >
+                Save Holding
+              </button>
+            </form>
+          </div>
+
+          <div className="rounded-2xl border border-slate-800 bg-slate-900/75 overflow-hidden">
+            <div className="px-4 py-3 bg-slate-950 border-b border-slate-800 flex items-center justify-between text-xs">
+              <span className="font-bold text-white">
+                Tracked Holdings ({holdings.length})
+              </span>
+              <span className="font-mono font-bold text-emerald-400">
+                Total Portfolio:{" "}
+                {formatCents(
+                  holdings.reduce((s, h) => s + h.market_value_cents, 0)
+                )}
+              </span>
+            </div>
+            <table className="w-full text-xs">
+              <thead className="bg-slate-950/60 text-slate-400 text-[10px] uppercase">
+                <tr>
+                  <th className="px-3 py-2 text-left">Symbol</th>
+                  <th className="px-3 py-2 text-left">Name</th>
+                  <th className="px-3 py-2 text-left">Class</th>
+                  <th className="px-3 py-2 text-right">Shares</th>
+                  <th className="px-3 py-2 text-right">Cost Basis</th>
+                  <th className="px-3 py-2 text-right">Market Value</th>
+                  <th className="px-3 py-2 text-right">Gain / Loss</th>
+                  <th className="px-3 py-2 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/70">
+                {holdings.length === 0 ? (
+                  <tr>
+                    <td colSpan={8} className="py-6 text-center text-slate-500">
+                      No holdings added yet. Add ETFs, 401(k)s, or real estate above to include them in Net Worth tracking.
+                    </td>
+                  </tr>
+                ) : (
+                  holdings.map((h) => (
+                    <tr key={h.id}>
+                      <td className="px-3 py-2 font-mono font-bold text-violet-300">
+                        {h.symbol}
+                      </td>
+                      <td className="px-3 py-2 text-slate-100">{h.name}</td>
+                      <td className="px-3 py-2 text-slate-400">{h.asset_class}</td>
+                      <td className="px-3 py-2 text-right font-mono">
+                        {(h.shares_micros / 1_000_000).toFixed(2)}
+                      </td>
+                      <td className="px-3 py-2 text-right font-mono text-slate-400">
+                        {formatCents(h.cost_basis_cents)}
+                      </td>
+                      <td className="px-3 py-2 text-right font-mono font-bold text-white">
+                        {formatCents(h.market_value_cents)}
+                      </td>
+                      <td
+                        className={`px-3 py-2 text-right font-mono font-semibold ${
+                          h.unrealized_gain_cents >= 0
+                            ? "text-emerald-400"
+                            : "text-rose-400"
+                        }`}
+                      >
+                        {h.unrealized_gain_cents >= 0 ? "+" : ""}
+                        {formatCents(h.unrealized_gain_cents)}
+                      </td>
+                      <td className="px-3 py-2 text-right">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void ledgerApi
+                              .deleteInvestmentHolding(h.id)
+                              .then(loadPersonalWidgets)
+                          }
+                          className="p-1 rounded bg-slate-800 hover:bg-rose-500/20 text-rose-400 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {personalTab === "OVERVIEW" && (
+      <>
       {/* 4 KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         <div className="p-4 rounded-2xl border border-slate-800 bg-slate-900/70">
@@ -517,7 +1033,22 @@ export const PersonalFinanceView: React.FC<Props> = ({
               Record everyday spending, paychecks, or transfers without debits &amp; credits
             </p>
           </div>
-          <div className="inline-flex p-1 rounded-xl bg-slate-950 border border-slate-800 text-xs font-semibold">
+              <div className="flex items-center gap-2">
+                {txMode !== "TRANSFER" && (
+                  <button
+                    type="button"
+                    onClick={() => setSplitMode((v) => !v)}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer transition ${
+                      splitMode
+                        ? "bg-amber-500 text-slate-950 border-amber-400"
+                        : "bg-slate-950 text-slate-300 border-slate-800 hover:bg-slate-800"
+                    }`}
+                  >
+                    <Split className="w-3.5 h-3.5" />
+                    {splitMode ? "Single Category" : "Split Transaction"}
+                  </button>
+                )}
+                <div className="inline-flex p-1 rounded-xl bg-slate-950 border border-slate-800 text-xs font-semibold">
             {(
               [
                 { id: "EXPENSE", label: "Expense", icon: ArrowUpRight },
@@ -546,7 +1077,8 @@ export const PersonalFinanceView: React.FC<Props> = ({
                 </button>
               );
             })}
-          </div>
+                </div>
+              </div>
         </div>
 
         {(banner || error) && (
@@ -647,7 +1179,8 @@ export const PersonalFinanceView: React.FC<Props> = ({
               <select
                 value={categoryAcctId}
                 onChange={(e) => setCategoryAcctId(e.target.value)}
-                className="flex-1 min-w-0 px-2.5 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-100"
+                disabled={splitMode && txMode !== "TRANSFER"}
+                className="flex-1 min-w-0 px-2.5 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-100 disabled:opacity-40"
               >
                 {categoryOptions.map((a) => (
                   <option key={a.account.id} value={a.account.id}>
@@ -660,11 +1193,91 @@ export const PersonalFinanceView: React.FC<Props> = ({
                 disabled={saving}
                 className="px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 disabled:opacity-50 text-xs font-bold text-white cursor-pointer shrink-0"
               >
-                {saving ? "Saving..." : "Save"}
+                {saving ? "Saving..." : splitMode ? "Save Split" : "Save"}
               </button>
             </div>
           </div>
         </div>
+
+        {splitMode && txMode !== "TRANSFER" && (
+          <div className="p-3 rounded-xl bg-slate-950/90 border border-slate-800 space-y-2 text-xs">
+            <div className="flex items-center justify-between">
+              <span className="font-bold text-amber-300">
+                Category Splits ({splitLines.length} lines · Total:{" "}
+                {formatCents(
+                  splitLines.reduce(
+                    (s, l) => s + parseDollarsToCents(l.amountStr),
+                    0
+                  )
+                )}
+                )
+              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  setSplitLines((prev) => [
+                    ...prev,
+                    { categoryId: "", description: "", amountStr: "" },
+                  ])
+                }
+                className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-emerald-300 font-semibold cursor-pointer"
+              >
+                + Add Split Line
+              </button>
+            </div>
+            {splitLines.map((sl, idx) => (
+              <div key={idx} className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+                <select
+                  value={sl.categoryId || categoryAcctId}
+                  onChange={(e) => {
+                    const next = [...splitLines];
+                    next[idx].categoryId = e.target.value;
+                    setSplitLines(next);
+                  }}
+                  className="sm:col-span-5 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-slate-100"
+                >
+                  {categoryOptions.map((a) => (
+                    <option key={a.account.id} value={a.account.id}>
+                      {a.account.name}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  value={sl.description}
+                  onChange={(e) => {
+                    const next = [...splitLines];
+                    next[idx].description = e.target.value;
+                    setSplitLines(next);
+                  }}
+                  placeholder="Line note (e.g., Groceries / Home)"
+                  className="sm:col-span-4 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-slate-100"
+                />
+                <input
+                  type="number"
+                  step="0.01"
+                  value={sl.amountStr}
+                  onChange={(e) => {
+                    const next = [...splitLines];
+                    next[idx].amountStr = e.target.value;
+                    setSplitLines(next);
+                  }}
+                  placeholder="0.00"
+                  className="sm:col-span-2 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-800 font-mono text-emerald-300"
+                />
+                <button
+                  type="button"
+                  onClick={() =>
+                    splitLines.length > 2 &&
+                    setSplitLines((prev) => prev.filter((_, i) => i !== idx))
+                  }
+                  className="sm:col-span-1 px-2 py-1.5 rounded bg-slate-800 hover:bg-rose-500/20 text-rose-400 cursor-pointer"
+                >
+                  ×
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
       </form>
 
       {/* Main Two-Column Dashboard */}
@@ -1006,6 +1619,8 @@ export const PersonalFinanceView: React.FC<Props> = ({
           </div>
         </div>
       </div>
+      </>
+      )}
     </div>
   );
 };
