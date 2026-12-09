@@ -101,4 +101,10 @@ if ($sig.Status -eq "NotSigned" -or $null -eq $sig.SignerCertificate) {
     throw "Post-sign verification failed: '$resolvedTarget' is not signed (Status: $($sig.Status))."
 }
 
-Write-Host "Signed '$([IO.Path]::GetFileName($resolvedTarget))' | Subject: $($sig.SignerCertificate.Subject) | Thumbprint: $($sig.SignerCertificate.Thumbprint) | Status: $($sig.Status)"
+$fileName = [IO.Path]::GetFileName($resolvedTarget)
+if (-not [string]::IsNullOrWhiteSpace($env:WINDOWS_SIGN_LOG)) {
+    "$fileName|$($sig.SignerCertificate.Thumbprint)|$resolvedTarget" |
+        Out-File -FilePath $env:WINDOWS_SIGN_LOG -Append -Encoding utf8NoBOM
+}
+
+Write-Host "Signed '$fileName' | Subject: $($sig.SignerCertificate.Subject) | Thumbprint: $($sig.SignerCertificate.Thumbprint) | Status: $($sig.Status)"

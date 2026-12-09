@@ -116,6 +116,11 @@ jobs:
             }
           }
           "WINDOWS_PFX_PATH=$pfxPath" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          $signLogPath = Join-Path $env:RUNNER_TEMP "signed-files.log"
+          if (Test-Path -LiteralPath $signLogPath) {
+            Remove-Item -LiteralPath $signLogPath -Force
+          }
+          "WINDOWS_SIGN_LOG=$signLogPath" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           $scriptPath = (Resolve-Path "scripts/sign-windows.ps1").Path
           $confPath = "src-tauri/tauri.conf.json"
           $conf = Get-Content -Path $confPath -Raw | ConvertFrom-Json -AsHashtable
@@ -170,7 +175,6 @@ jobs:
         run: |
           $expectedThumbprint = "${{ steps.win_sign.outputs.thumbprint }}"
           $isTag = "${{ startsWith(github.ref, 'refs/tags/v') }}" -eq "true"
-          $appExes = Get-ChildItem -Path "target" -Recurse -Filter "ledger-desktop.exe" | Where-Object { $_.FullName -match 'release[\\/]ledger-desktop\.exe$' }
           $installers = Get-ChildItem -Path "target" -Recurse -Include *.exe,*.msi | Where-Object { $_.FullName -match 'bundle[\\/](nsis|msi)[\\/]' }
           if (-not $installers -or $installers.Count -eq 0) {
             throw "No Windows installer files (.exe/.msi) found under target/**/release/bundle/{nsis,msi}/ to verify."
@@ -192,16 +196,25 @@ jobs:
               }
             }
           }
-          $allToVerify = @($appExes) + @($installers) | Where-Object { $null -ne $_ }
-          foreach ($file in $allToVerify) {
+          foreach ($file in $installers) {
             $sig = Get-AuthenticodeSignature -FilePath $file.FullName
-            Write-Host "Verified file: $($file.Name) | Status: $($sig.Status) | Subject: $($sig.SignerCertificate.Subject) | Thumbprint: $($sig.SignerCertificate.Thumbprint)"
+            Write-Host "Verified installer: $($file.Name) | Status: $($sig.Status) | Subject: $($sig.SignerCertificate.Subject) | Thumbprint: $($sig.SignerCertificate.Thumbprint)"
             if ($sig.Status -eq 'NotSigned' -or $null -eq $sig.SignerCertificate) {
-              throw "Windows binary/installer $($file.Name) is NOT signed (Status: $($sig.Status))."
+              throw "Windows installer $($file.Name) is NOT signed (Status: $($sig.Status))."
             }
             if ($sig.SignerCertificate.Thumbprint -ne $expectedThumbprint) {
-              throw "Windows binary/installer $($file.Name) thumbprint mismatch: expected $expectedThumbprint, got $($sig.SignerCertificate.Thumbprint)."
+              throw "Windows installer $($file.Name) thumbprint mismatch: expected $expectedThumbprint, got $($sig.SignerCertificate.Thumbprint)."
             }
+          }
+          $signLogPath = $env:WINDOWS_SIGN_LOG
+          if ([string]::IsNullOrWhiteSpace($signLogPath) -or -not (Test-Path -LiteralPath $signLogPath)) {
+            throw "Windows signing log file '$signLogPath' is missing; cannot prove inner binaries were signed."
+          }
+          $signLogLines = Get-Content -LiteralPath $signLogPath
+          Write-Host "Files signed during bundle build:`n$($signLogLines -join "`n")"
+          $expectedPattern = "^ledger-desktop\.exe\|$([regex]::Escape($expectedThumbprint))\|"
+          if (-not ($signLogLines | Where-Object { $_ -imatch $expectedPattern })) {
+            throw "Signing log does not show ledger-desktop.exe signed with thumbprint $expectedThumbprint."
           }
 
       - name: Clean up Windows code signing certificate
@@ -210,7 +223,8 @@ jobs:
         run: |
           $candidates = @(
             (Join-Path $env:RUNNER_TEMP "codesign.pfx"),
-            $env:WINDOWS_PFX_PATH
+            $env:WINDOWS_PFX_PATH,
+            $env:WINDOWS_SIGN_LOG
           ) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -Unique
           foreach ($p in $candidates) {
             if (Test-Path -LiteralPath $p) {
