@@ -144,6 +144,21 @@ npm run tauri build
 
 ---
 
+## Windows Code-Signing Certificate
+
+Windows installers can be verified with Not Rocket Science's self-signed code-signing certificate ([`deploy/not-rocket-science-codesign.cer`](deploy/not-rocket-science-codesign.cer), SHA-1 `4C:CA:33:BA:92:EF:A2:6E:55:68:2E:00:BE:56:0E:21:5C:ED:7E:E6`) — also attached directly to each GitHub Release. Installing the public `.cer` file prevents Windows SmartScreen / UAC from showing an *Unknown publisher* warning:
+
+1. Download `not-rocket-science-codesign.cer` from the release assets (or [`deploy/not-rocket-science-codesign.cer`](deploy/not-rocket-science-codesign.cer)).
+2. Double-click the `.cer` file → **Install Certificate…** → select **Local Machine** → **Place all certificates in the following store** → browse to **Trusted Root Certification Authorities** → **Finish**.
+
+Or install it in one line from an elevated PowerShell prompt:
+
+```powershell
+Import-Certificate -FilePath .\not-rocket-science-codesign.cer -CertStoreLocation Cert:\LocalMachine\Root
+```
+
+---
+
 ## License
 
 MIT

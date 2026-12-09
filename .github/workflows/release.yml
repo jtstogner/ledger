@@ -11,6 +11,8 @@ permissions:
 
 jobs:
   build-tauri:
+    permissions:
+      contents: write
     strategy:
       fail-fast: false
       matrix:
@@ -80,6 +82,44 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
+      - name: Configure Windows code signing certificate
+        id: win_sign
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:WINDOWS_CERTIFICATE)) {
+            Write-Host "No WINDOWS_CERTIFICATE secret set; building unsigned Windows installers."
+            "sign_args=" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+            exit 0
+          }
+          $pfxPath = Join-Path $env:RUNNER_TEMP "codesign.pfx"
+          try {
+            $bytes = [Convert]::FromBase64String(($env:WINDOWS_CERTIFICATE -replace '\s+', ''))
+            [IO.File]::WriteAllBytes($pfxPath, $bytes)
+            $secPwd = ConvertTo-SecureString -String $env:WINDOWS_CERTIFICATE_PASSWORD -AsPlainText -Force
+            $cert = Import-PfxCertificate -FilePath $pfxPath -CertStoreLocation Cert:\CurrentUser\My -Password $secPwd -Exportable:$false
+            $signConf = @{
+              bundle = @{
+                windows = @{
+                  certificateThumbprint = $cert.Thumbprint
+                  digestAlgorithm = "sha256"
+                  timestampUrl = "http://timestamp.digicert.com"
+                  tsp = $true
+                }
+              }
+            } | ConvertTo-Json -Depth 5
+            $signConf | Out-File -FilePath "src-tauri/tauri.sign.conf.json" -Encoding utf8
+            Write-Host "Imported Windows code-signing certificate ($($cert.Subject), thumbprint $($cert.Thumbprint))."
+            "sign_args=--config src-tauri/tauri.sign.conf.json" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          } finally {
+            if (Test-Path $pfxPath) {
+              Remove-Item $pfxPath -Force
+            }
+          }
+
       - name: Build Tauri bundles
         uses: tauri-apps/tauri-action@v0
         env:
@@ -93,7 +133,7 @@ jobs:
           # APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           # APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         with:
-          args: ${{ matrix.args }}
+          args: ${{ matrix.args }} ${{ steps.win_sign.outputs.sign_args }}
           includeDebug: false
           # Creates a draft release on tag pushes; on manual workflow_dispatch, artifacts are uploaded below
           releaseId: ${{ startsWith(github.ref, 'refs/tags/v') && '' || '' }}
@@ -102,7 +142,16 @@ jobs:
           releaseDraft: true
           prerelease: false
 
+      - name: Attach Windows public certificate to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') && matrix.artifact_name == 'ledger-windows-x64'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload "${{ github.ref_name }}" deploy/not-rocket-science-codesign.cer --clobber
+
       - name: Upload build artifacts
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact_name }}
@@ -114,5 +163,7 @@ jobs:
             target/**/release/bundle/appimage/*.AppImage
             target/**/release/bundle/dmg/*.dmg
             target/**/release/bundle/macos/*.app
+            target/**/release/bundle/macos/*.app.tar.gz
+            deploy/not-rocket-science-codesign.cer
           if-no-files-found: warn
 

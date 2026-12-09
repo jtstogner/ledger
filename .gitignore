@@ -21,3 +21,13 @@ Cargo.lock
 .idea/
 .vscode/
 
+# Signing certificates & private keys
+certs/
+*.pfx
+*.p12
+*.key
+*.pem
+*.cer
+!deploy/not-rocket-science-codesign.cer
+src-tauri/tauri.sign.conf.json
+
