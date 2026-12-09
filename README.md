@@ -136,7 +136,7 @@ npm run desktop
 # 4. Build frontend production bundle only
 npm run build
 
-# 5. Build native desktop installers (.deb / .rpm / .AppImage / .exe / .msi)
+# 5. Build native desktop installers (.dmg / .app / .deb / .rpm / .AppImage / .exe / .msi)
 npm run tauri build
 ```
 
