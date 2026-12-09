@@ -64,7 +64,7 @@ export const CompanySettingsModal: React.FC<Props> = ({
   const [currencyCode, setCurrencyCode] = useState(company.currency_code);
   const [fyMonth, setFyMonth] = useState(company.fiscal_year_start_month);
   const [template, setTemplate] = useState<ChartTemplate>("ServiceBusiness");
-  const [seedSamples, setSeedSamples] = useState(true);
+  const [seedSamples, setSeedSamples] = useState(false);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {

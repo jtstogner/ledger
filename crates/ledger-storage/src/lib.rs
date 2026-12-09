@@ -1072,6 +1072,7 @@ impl LedgerStorage {
         self.seed_sample_banking_data()?;
         self.seed_sample_operations_data()?;
         self.seed_sample_commercial_data()?;
+        self.ensure_enterprise_sample_data_seeded()?;
 
         Ok(())
     }
@@ -3659,6 +3660,117 @@ mod tests {
             .unwrap();
         assert!(tb_sqlite.is_balanced);
         assert_eq!(tb_sqlite.rows, tb_duckdb.rows);
+    }
+
+    #[test]
+    fn test_new_company_without_sample_data_stays_clean() {
+        let mut storage = LedgerStorage::open_in_memory().unwrap();
+        storage
+            .init_company(InitCompanyInput {
+                name: "Clean Startup LLC".to_string(),
+                legal_name: "Clean Startup LLC".to_string(),
+                currency_code: "USD".to_string(),
+                fiscal_year_start_month: 1,
+                template: ChartTemplate::ServiceBusiness,
+                seed_sample_data: false,
+            })
+            .unwrap();
+
+        // Chart of Accounts template should exist, while all operational & transactional tables are empty.
+        assert!(!storage.list_accounts_with_balances(false, None).unwrap().is_empty());
+        assert!(storage.list_journal_entries(None, None).unwrap().is_empty());
+        assert!(storage.list_customers().unwrap().is_empty());
+        assert!(storage.list_vendors().unwrap().is_empty());
+        assert!(storage.list_items().unwrap().is_empty());
+        assert!(storage.list_invoices(None, None).unwrap().is_empty());
+        assert!(storage.list_vendor_bills(None, None).unwrap().is_empty());
+        assert!(storage.list_bank_feed_rules().unwrap().is_empty());
+        assert!(storage.list_bank_feed_items(None).unwrap().is_empty());
+        assert!(storage.list_memorized_transactions().unwrap().is_empty());
+        assert!(storage.list_estimates().unwrap().is_empty());
+        assert!(storage.list_sales_receipts().unwrap().is_empty());
+        assert!(storage.list_credit_memos().unwrap().is_empty());
+        assert!(storage.list_purchase_orders().unwrap().is_empty());
+        assert!(storage.list_vendor_credits().unwrap().is_empty());
+        assert!(storage.list_employees().unwrap().is_empty());
+        assert!(storage.list_fixed_assets().unwrap().is_empty());
+        assert!(storage.list_sales_orders().unwrap().is_empty());
+        assert!(storage.list_price_levels().unwrap().is_empty());
+        assert!(storage.list_currency_rates().unwrap().is_empty());
+
+        let pnl_class = storage
+            .get_profit_and_loss_by_class("2026-01-01", "2026-12-31", ReportEngine::Sqlite)
+            .unwrap();
+        assert_eq!(pnl_class.total_net_income_cents, 0);
+        let job_prof = storage
+            .get_job_profitability_report("2026-01-01", "2026-12-31", ReportEngine::Sqlite)
+            .unwrap();
+        assert!(job_prof.rows.is_empty());
+        let payroll = storage
+            .get_payroll_summary_report("2026-01-01", "2026-12-31")
+            .unwrap();
+        assert!(payroll.paychecks.is_empty());
+
+        // Adding real user records must not trigger retroactive sample seeding on subsequent reads.
+        let customer = storage
+            .create_customer(ledger_core::NewCustomerInput {
+                name: "Real Client Co".to_string(),
+                company_name: "Real Client Co".to_string(),
+                parent_id: None,
+                email: "ap@realclient.example".to_string(),
+                phone: "555-0100".to_string(),
+                billing_address: "100 Main St".to_string(),
+                terms: "Net 30".to_string(),
+                credit_limit_cents: 0,
+            })
+            .unwrap();
+        let _vendor = storage
+            .create_vendor(ledger_core::NewVendorInput {
+                name: "Real Supplier LLC".to_string(),
+                company_name: "Real Supplier LLC".to_string(),
+                email: "billing@realsupplier.example".to_string(),
+                phone: "555-0200".to_string(),
+                address: "200 Oak Ave".to_string(),
+                terms: "Net 30".to_string(),
+                tax_id: "".to_string(),
+                is_1099_eligible: false,
+            })
+            .unwrap();
+        let _invoice = storage
+            .create_invoice(ledger_core::NewInvoiceInput {
+                invoice_number: None,
+                customer_id: customer.id,
+                invoice_date: "2026-11-01".to_string(),
+                due_date: "2026-12-01".to_string(),
+                terms: "Net 30".to_string(),
+                ar_account_id: None,
+                memo: "Real engagement".to_string(),
+                customer_message: "Thank you".to_string(),
+                tax_rate_bps: 0,
+                post_immediately: true,
+                lines: vec![ledger_core::NewInvoiceLineInput {
+                    item_id: None,
+                    item_name: "Consulting".to_string(),
+                    description: "Initial retainer".to_string(),
+                    quantity_hundredths: 100,
+                    unit_price_cents: 150_000,
+                    amount_cents: 150_000,
+                    income_account_id: None,
+                    class_name: None,
+                    is_taxable: false,
+                }],
+            })
+            .unwrap();
+
+        assert_eq!(storage.list_invoices(None, None).unwrap().len(), 1);
+        assert!(storage.list_estimates().unwrap().is_empty());
+        assert!(storage.list_sales_receipts().unwrap().is_empty());
+        assert!(storage.list_credit_memos().unwrap().is_empty());
+        assert!(storage.list_purchase_orders().unwrap().is_empty());
+        assert!(storage.list_vendor_credits().unwrap().is_empty());
+        assert!(storage.list_employees().unwrap().is_empty());
+        assert!(storage.list_fixed_assets().unwrap().is_empty());
+        assert!(storage.list_sales_orders().unwrap().is_empty());
     }
 }
 

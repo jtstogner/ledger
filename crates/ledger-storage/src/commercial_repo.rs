@@ -305,8 +305,6 @@ impl LedgerStorage {
     // =========================================================================
 
     pub fn list_estimates(&mut self) -> LedgerResult<Vec<Estimate>> {
-        let _ = self.ensure_phase8_sample_data_seeded();
-
         let mut stmt = self
             .sqlite
             .prepare(
@@ -616,8 +614,6 @@ impl LedgerStorage {
     // =========================================================================
 
     pub fn list_sales_receipts(&mut self) -> LedgerResult<Vec<SalesReceipt>> {
-        let _ = self.ensure_phase8_sample_data_seeded();
-
         let mut stmt = self
             .sqlite
             .prepare(
@@ -932,8 +928,6 @@ impl LedgerStorage {
     // =========================================================================
 
     pub fn list_credit_memos(&mut self) -> LedgerResult<Vec<CreditMemo>> {
-        let _ = self.ensure_phase8_sample_data_seeded();
-
         let mut stmt = self
             .sqlite
             .prepare(
@@ -1345,8 +1339,6 @@ impl LedgerStorage {
     // =========================================================================
 
     pub fn list_purchase_orders(&mut self) -> LedgerResult<Vec<PurchaseOrder>> {
-        let _ = self.ensure_phase8_sample_data_seeded();
-
         let mut stmt = self
             .sqlite
             .prepare(
@@ -1675,8 +1667,6 @@ impl LedgerStorage {
     // =========================================================================
 
     pub fn list_vendor_credits(&mut self) -> LedgerResult<Vec<VendorCredit>> {
-        let _ = self.ensure_phase8_sample_data_seeded();
-
         let mut stmt = self
             .sqlite
             .prepare(
@@ -2062,7 +2052,6 @@ impl LedgerStorage {
     ) -> LedgerResult<ProfitAndLossByClassReport> {
         validate_iso_date(start_date)?;
         validate_iso_date(end_date)?;
-        let _ = self.ensure_phase8_sample_data_seeded();
         let started = Instant::now();
 
         let classes = self.list_classes()?;
@@ -2409,7 +2398,6 @@ impl LedgerStorage {
     ) -> LedgerResult<JobProfitabilityReport> {
         validate_iso_date(start_date)?;
         validate_iso_date(end_date)?;
-        let _ = self.ensure_phase8_sample_data_seeded();
         let started = Instant::now();
 
         let customers = self.list_customers()?;

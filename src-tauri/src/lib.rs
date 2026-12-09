@@ -206,29 +206,12 @@ fn ensure_secondary_sample_company(companies_dir: &Path) {
                 template: ChartTemplate::RetailBusiness,
                 seed_sample_data: true,
             });
-            let _ = storage.seed_sample_banking_data();
-            let _ = storage.seed_sample_operations_data();
         }
     }
 }
 
 fn ensure_default_company(storage: &mut LedgerStorage) -> Result<CompanyMetadata, String> {
     if let Some(meta) = storage.get_company_metadata().map_err(|e| e.to_string())? {
-        if storage
-            .list_bank_feed_rules()
-            .map(|r| r.is_empty())
-            .unwrap_or(false)
-        {
-            let _ = storage.seed_sample_banking_data();
-        }
-        if storage
-            .list_memorized_transactions()
-            .map(|r| r.is_empty())
-            .unwrap_or(false)
-        {
-            let _ = storage.seed_sample_operations_data();
-        }
-        let _ = storage.ensure_phase8_sample_data_seeded();
         return Ok(meta);
     }
 
@@ -387,16 +370,10 @@ fn create_new_company_file(
         counter += 1;
     }
 
-    let seed_extra = input.seed_sample_data;
     let mut new_storage = LedgerStorage::open(&candidate).map_err(|e| e.to_string())?;
     let company = new_storage
         .init_company(input)
         .map_err(|e| e.to_string())?;
-
-    if seed_extra {
-        let _ = new_storage.seed_sample_banking_data();
-        let _ = new_storage.seed_sample_operations_data();
-    }
 
     {
         let mut storage_guard = state

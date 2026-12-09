@@ -81,7 +81,6 @@ export const CompanySplashScreen: React.FC<CompanySplashScreenProps> = ({
   const [newFiscalMonth, setNewFiscalMonth] = useState<number>(1);
   const [newTemplate, setNewTemplate] =
     useState<ChartTemplate>("ServiceBusiness");
-  const [newSeedSamples, setNewSeedSamples] = useState<boolean>(false);
 
   // Open Custom Path or Restore QuickBooks Backup into New Company
   const [customDbPath, setCustomDbPath] = useState("");
@@ -142,7 +141,7 @@ export const CompanySplashScreen: React.FC<CompanySplashScreenProps> = ({
         currency_code: newCurrency,
         fiscal_year_start_month: newFiscalMonth,
         template: newTemplate,
-        seed_sample_data: newSeedSamples,
+        seed_sample_data: false,
       };
       await ledgerApi.createNewCompanyFile(
         input,
@@ -778,18 +777,10 @@ export const CompanySplashScreen: React.FC<CompanySplashScreenProps> = ({
                 </div>
 
                 <div className="flex items-center pt-5">
-                  <label className="inline-flex items-center gap-2.5 text-xs text-slate-300 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={newSeedSamples}
-                      onChange={(e) => setNewSeedSamples(e.target.checked)}
-                      className="rounded border-slate-700"
-                    />
-                    <span>
-                      Seed sample customers, vendors, invoices, bills &amp;
-                      inventory for testing
-                    </span>
-                  </label>
+                  <p className="text-xs text-slate-400">
+                    Starts with a clean Chart of Accounts and zero sample
+                    transactions — ready for your real data.
+                  </p>
                 </div>
               </div>
 

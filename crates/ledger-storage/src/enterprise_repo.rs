@@ -264,8 +264,6 @@ impl LedgerStorage {
     // =========================================================================
 
     pub fn list_employees(&mut self) -> LedgerResult<Vec<Employee>> {
-        let _ = self.ensure_enterprise_sample_data_seeded();
-
         let mut stmt = self
             .sqlite
             .prepare(
@@ -636,7 +634,6 @@ impl LedgerStorage {
         start_date: &str,
         end_date: &str,
     ) -> LedgerResult<PayrollSummaryReport> {
-        let _ = self.ensure_enterprise_sample_data_seeded();
         validate_iso_date(start_date)?;
         validate_iso_date(end_date)?;
 
@@ -1009,8 +1006,6 @@ impl LedgerStorage {
     // =========================================================================
 
     pub fn list_sales_orders(&mut self) -> LedgerResult<Vec<SalesOrder>> {
-        let _ = self.ensure_enterprise_sample_data_seeded();
-
         let mut stmt = self
             .sqlite
             .prepare(
@@ -1879,8 +1874,6 @@ impl LedgerStorage {
     }
 
     pub fn list_price_levels(&mut self) -> LedgerResult<Vec<PriceLevel>> {
-        let _ = self.ensure_enterprise_sample_data_seeded();
-
         let mut stmt = self
             .sqlite
             .prepare(
@@ -1945,8 +1938,6 @@ impl LedgerStorage {
     // =========================================================================
 
     pub fn list_fixed_assets(&mut self) -> LedgerResult<Vec<FixedAsset>> {
-        let _ = self.ensure_enterprise_sample_data_seeded();
-
         let mut stmt = self
             .sqlite
             .prepare(
@@ -2172,8 +2163,6 @@ impl LedgerStorage {
     }
 
     pub fn list_currency_rates(&mut self) -> LedgerResult<Vec<CurrencyExchangeRate>> {
-        let _ = self.ensure_enterprise_sample_data_seeded();
-
         let mut stmt = self
             .sqlite
             .prepare(
