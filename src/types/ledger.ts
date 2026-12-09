@@ -3076,6 +3076,7 @@ export interface AppUpdateStatus {
   cert_asset_name: string;
   cert_download_url: string;
   installer_kind: string;
+  installed_bundle_type: string;
   can_auto_install: boolean;
 }
 

@@ -39,8 +39,8 @@ use ledger_storage::analytics_suite::{
     TaggedEntrySummary, TransactionTag, UpsertFinancialGoalInput,
 };
 use ledger_storage::automation_repo::{
-    download_release_file, sanitize_asset_filename, validate_github_release_url,
-    UpdateInstallProgress, UpdateInstallResult,
+    check_github_latest_release_for_bundle, download_release_file, sanitize_asset_filename,
+    validate_github_release_url, UpdateInstallProgress, UpdateInstallResult,
 };
 use ledger_storage::bank_sync::{
     BankSyncAccountLink, BankSyncConnectionSummary, BankSyncRunResult, ConnectPlaidInput,
@@ -56,7 +56,7 @@ use ledger_storage::enterprise_parity::{
     PostFxRevaluationInput,
 };
 use ledger_storage::{
-    check_github_latest_release, is_backup_due, AccountTaxMapping, AppUpdateStatus, AuditLogEntry,
+    is_backup_due, AccountTaxMapping, AppUpdateStatus, AuditLogEntry,
     BackupScheduleConfig, BillCalendarReport, CreateSplitTransactionInput, EmailOutboxLogEntry,
     EmailSettings, Form1099FilingSummary, InitCompanyInput, InvestmentHolding, LedgerStorage,
     NetWorthSnapshot, OverdueInvoiceReminder, QbExportValidationReport, QbImportCommitResult,
@@ -69,6 +69,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::Mutex;
+use tauri::utils::config::BundleType;
 use tauri::{AppHandle, Emitter, State};
 
 pub struct AppState {
@@ -3630,11 +3631,26 @@ fn run_scheduled_backup_now(
     })
 }
 
+fn detect_installed_bundle_hint() -> Option<&'static str> {
+    match tauri::utils::platform::bundle_type() {
+        Some(BundleType::Deb) => Some("deb"),
+        Some(BundleType::Rpm) => Some("rpm"),
+        Some(BundleType::AppImage) => Some("appimage"),
+        Some(BundleType::Msi) => Some("msi"),
+        Some(BundleType::Nsis) => Some("nsis"),
+        Some(BundleType::Dmg | BundleType::App) => Some("dmg"),
+        None => None,
+    }
+}
+
 #[tauri::command]
 async fn check_for_app_updates() -> Result<AppUpdateStatus, String> {
-    tauri::async_runtime::spawn_blocking(|| check_github_latest_release(env!("CARGO_PKG_VERSION")))
-        .await
-        .map_err(|e| format!("Failed checking updates: {e}"))
+    let bundle_hint = detect_installed_bundle_hint();
+    tauri::async_runtime::spawn_blocking(move || {
+        check_github_latest_release_for_bundle(env!("CARGO_PKG_VERSION"), bundle_hint)
+    })
+    .await
+    .map_err(|e| format!("Failed checking updates: {e}"))
 }
 
 fn emit_update_progress(

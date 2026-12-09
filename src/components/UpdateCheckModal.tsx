@@ -29,6 +29,15 @@ interface Props {
   onClose: () => void;
 }
 
+const BUNDLE_TYPE_LABELS: Record<string, string> = {
+  deb: ".deb",
+  rpm: ".rpm",
+  appimage: "AppImage",
+  msi: ".msi",
+  nsis: "NSIS setup",
+  dmg: ".dmg",
+};
+
 function formatBytesMb(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
@@ -218,6 +227,14 @@ export const UpdateCheckModal: React.FC<Props> = ({
                         {status.asset_name}
                       </span>
                     )}
+                    {status.installed_bundle_type &&
+                      status.installed_bundle_type !== "auto" && (
+                        <span className="px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-[10px] font-medium text-emerald-300">
+                          Installed format:{" "}
+                          {BUNDLE_TYPE_LABELS[status.installed_bundle_type] ??
+                            status.installed_bundle_type}
+                        </span>
+                      )}
                     {status.cert_asset_name && (
                       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-sky-500/15 border border-sky-500/30 text-[10px] font-medium text-sky-300">
                         <ShieldCheck className="w-3 h-3" />

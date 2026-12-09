@@ -45,6 +45,8 @@ pub struct AppUpdateStatus {
     #[serde(default)]
     pub installer_kind: String,
     #[serde(default)]
+    pub installed_bundle_type: String,
+    #[serde(default)]
     pub can_auto_install: bool,
 }
 
@@ -91,6 +93,25 @@ pub fn detect_linux_preferred_exts(
         &[".rpm", ".AppImage", ".deb"]
     } else {
         &[".AppImage", ".deb", ".rpm"]
+    }
+}
+
+pub fn preferred_exts_for_bundle_hint(
+    bundle_hint: Option<&str>,
+    target_os: &str,
+) -> &'static [&'static str] {
+    match bundle_hint {
+        Some("deb") => &[".deb", ".AppImage", ".rpm"],
+        Some("rpm") => &[".rpm", ".AppImage", ".deb"],
+        Some("appimage") => &[".AppImage", ".deb", ".rpm"],
+        Some("msi") => &[".msi", ".exe"],
+        Some("nsis") => &[".exe", ".msi"],
+        Some("dmg") => &[".dmg", ".app.tar.gz"],
+        _ => match target_os {
+            "windows" => &[".exe", ".msi"],
+            "macos" => &[".dmg", ".app.tar.gz"],
+            _ => runtime_linux_preferred_exts(),
+        },
     }
 }
 
@@ -320,7 +341,12 @@ fn fetch_github_json(url: &str) -> Result<Value, String> {
         .map_err(|e| format!("Invalid JSON from GitHub: {e}"))
 }
 
-fn build_status_from_release_json(release: &Value, current_version: &str, release_page: &str) -> AppUpdateStatus {
+fn build_status_from_release_json(
+    release: &Value,
+    current_version: &str,
+    release_page: &str,
+    bundle_hint: Option<&str>,
+) -> AppUpdateStatus {
     let tag = release["tag_name"]
         .as_str()
         .unwrap_or(current_version)
@@ -341,18 +367,11 @@ fn build_status_from_release_json(release: &Value, current_version: &str, releas
         .take(1200)
         .collect::<String>();
 
+    let preferred_exts = preferred_exts_for_bundle_hint(bundle_hint, std::env::consts::OS);
     let assets = release["assets"].as_array();
     let (asset_name, download_url) = assets
         .and_then(|arr| {
-            if std::env::consts::OS == "linux" {
-                select_best_asset_with_exts(
-                    arr,
-                    runtime_linux_preferred_exts(),
-                    std::env::consts::ARCH,
-                )
-            } else {
-                select_best_asset_for_platform(arr, std::env::consts::OS, std::env::consts::ARCH)
-            }
+            select_best_asset_with_exts(arr, preferred_exts, std::env::consts::ARCH)
         })
         .unwrap_or_else(|| (String::new(), html_url.clone()));
 
@@ -377,12 +396,21 @@ fn build_status_from_release_json(release: &Value, current_version: &str, releas
         cert_asset_name,
         cert_download_url,
         installer_kind: installer_kind.to_string(),
+        installed_bundle_type: bundle_hint.unwrap_or("auto").to_string(),
         can_auto_install,
     }
 }
 
 pub fn check_github_latest_release(current_version: &str) -> AppUpdateStatus {
+    check_github_latest_release_for_bundle(current_version, None)
+}
+
+pub fn check_github_latest_release_for_bundle(
+    current_version: &str,
+    bundle_hint: Option<&str>,
+) -> AppUpdateStatus {
     let release_page = "https://github.com/jtstogner/ledger/releases".to_string();
+    let installed_bundle_type = bundle_hint.unwrap_or("auto").to_string();
     let offline_fallback = |msg: String| AppUpdateStatus {
         current_version: current_version.to_string(),
         latest_version: current_version.to_string(),
@@ -397,13 +425,14 @@ pub fn check_github_latest_release(current_version: &str) -> AppUpdateStatus {
         cert_asset_name: String::new(),
         cert_download_url: String::new(),
         installer_kind: "manual".to_string(),
+        installed_bundle_type: installed_bundle_type.clone(),
         can_auto_install: false,
     };
 
     // 1. Standard GitHub /releases/latest
     if let Ok(json) = fetch_github_json("https://api.github.com/repos/jtstogner/ledger/releases/latest") {
         if json["tag_name"].as_str().is_some() {
-            return build_status_from_release_json(&json, current_version, &release_page);
+            return build_status_from_release_json(&json, current_version, &release_page, bundle_hint);
         }
     }
 
@@ -415,7 +444,7 @@ pub fn check_github_latest_release(current_version: &str) -> AppUpdateStatus {
             .iter()
             .find(|r| !r["draft"].as_bool().unwrap_or(false) && r["tag_name"].as_str().is_some())
         {
-            return build_status_from_release_json(rel, current_version, &release_page);
+            return build_status_from_release_json(rel, current_version, &release_page, bundle_hint);
         }
     }
 
@@ -443,6 +472,7 @@ pub fn check_github_latest_release(current_version: &str) -> AppUpdateStatus {
                     cert_asset_name: String::new(),
                     cert_download_url: String::new(),
                     installer_kind: "manual".to_string(),
+                    installed_bundle_type: installed_bundle_type.clone(),
                     can_auto_install: false,
                 };
             }
@@ -460,6 +490,7 @@ pub fn check_github_latest_release(current_version: &str) -> AppUpdateStatus {
                 cert_asset_name: String::new(),
                 cert_download_url: String::new(),
                 installer_kind: "manual".to_string(),
+                installed_bundle_type,
                 can_auto_install: false,
             }
         }
@@ -665,5 +696,50 @@ mod tests {
         assert!(sanitize_asset_filename("../evil.exe").is_err());
         assert!(sanitize_asset_filename("a/b.deb").is_err());
         assert!(sanitize_asset_filename("").is_err());
+
+        assert_eq!(
+            select_best_asset_with_exts(
+                &linux_assets,
+                preferred_exts_for_bundle_hint(Some("deb"), "linux"),
+                "x86_64"
+            ).unwrap().0,
+            "Ledger_0.9.0_amd64.deb"
+        );
+        assert_eq!(
+            select_best_asset_with_exts(
+                &linux_assets,
+                preferred_exts_for_bundle_hint(Some("rpm"), "linux"),
+                "x86_64"
+            ).unwrap().0,
+            "Ledger-0.9.0-1.x86_64.rpm"
+        );
+        assert_eq!(
+            select_best_asset_with_exts(
+                &linux_assets,
+                preferred_exts_for_bundle_hint(Some("appimage"), "linux"),
+                "x86_64"
+            ).unwrap().0,
+            "Ledger_0.9.0_amd64.AppImage"
+        );
+        let win_assets = vec![
+            serde_json::json!({"name": "Ledger_0.10.0_x64-setup.exe", "browser_download_url": "https://github.com/jtstogner/ledger/releases/download/v0.10.0/Ledger_0.10.0_x64-setup.exe"}),
+            serde_json::json!({"name": "Ledger_0.10.0_x64_en-US.msi", "browser_download_url": "https://github.com/jtstogner/ledger/releases/download/v0.10.0/Ledger_0.10.0_x64_en-US.msi"}),
+        ];
+        assert_eq!(
+            select_best_asset_with_exts(
+                &win_assets,
+                preferred_exts_for_bundle_hint(Some("msi"), "windows"),
+                "x86_64"
+            ).unwrap().0,
+            "Ledger_0.10.0_x64_en-US.msi"
+        );
+        assert_eq!(
+            select_best_asset_with_exts(
+                &win_assets,
+                preferred_exts_for_bundle_hint(Some("nsis"), "windows"),
+                "x86_64"
+            ).unwrap().0,
+            "Ledger_0.10.0_x64-setup.exe"
+        );
     }
 }
