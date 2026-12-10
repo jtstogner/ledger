@@ -75,7 +75,31 @@ use tauri::{AppHandle, Emitter, State};
 pub struct AppState {
     pub storage: Mutex<LedgerStorage>,
     pub db_path: Mutex<PathBuf>,
-    pub companies_dir: PathBuf,
+    pub preferences_dir: PathBuf,
+    pub companies_dir: Mutex<PathBuf>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AppStoragePreferences {
+    pub preferences_dir: String,
+    pub companies_dir: String,
+    pub default_companies_dir: String,
+    pub active_db_path: String,
+    pub log_file_path: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct PersistedStoragePrefs {
+    pub companies_dir: Option<String>,
+    pub last_active_db_path: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MoveCompanyFileResult {
+    pub old_path: String,
+    pub new_path: String,
+    pub was_active: bool,
+    pub message: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -114,8 +138,145 @@ fn sanitize_company_slug(raw: &str) -> String {
     }
 }
 
-fn read_registry_paths(companies_dir: &Path) -> Vec<PathBuf> {
-    let reg_path = companies_dir.join("registry.json");
+fn resolve_ledger_preferences_dir() -> PathBuf {
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(appdata) = std::env::var_os("APPDATA").filter(|v| !v.is_empty()) {
+            return PathBuf::from(appdata).join("Ledger");
+        }
+        if let Some(local) = std::env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty()) {
+            return PathBuf::from(local).join("Ledger");
+        }
+        if let Some(profile) = std::env::var_os("USERPROFILE").filter(|v| !v.is_empty()) {
+            return PathBuf::from(profile).join(".config").join("ledger");
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(home) = std::env::var_os("HOME").filter(|v| !v.is_empty()) {
+            return PathBuf::from(home)
+                .join("Library")
+                .join("Application Support")
+                .join("Ledger");
+        }
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
+            return PathBuf::from(xdg).join("ledger");
+        }
+        if let Some(home) = std::env::var_os("HOME").filter(|v| !v.is_empty()) {
+            return PathBuf::from(home).join(".config").join("ledger");
+        }
+    }
+
+    std::env::temp_dir().join("ledger-config")
+}
+
+fn resolve_log_file_path(prefs_dir: &Path) -> PathBuf {
+    prefs_dir.join("logs").join("ledger.log")
+}
+
+fn append_app_log(prefs_dir: &Path, level: &str, message: &str) {
+    let log_path = resolve_log_file_path(prefs_dir);
+    if let Some(parent) = log_path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Ok(meta) = std::fs::metadata(&log_path) {
+        if meta.len() >= 2 * 1024 * 1024 {
+            let rotated = log_path.with_extension("log.1");
+            let _ = std::fs::remove_file(&rotated);
+            let _ = std::fs::rename(&log_path, rotated);
+        }
+    }
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&log_path)
+    {
+        use std::io::Write;
+        let ts = chrono::Utc::now().to_rfc3339();
+        let _ = writeln!(file, "[{ts}] [{level}] {message}");
+    }
+}
+
+fn show_fatal_startup_dialog(title: &str, message: &str) {
+    #[cfg(target_os = "windows")]
+    {
+        let _ = std::process::Command::new("powershell.exe")
+            .env("LEDGER_ERR_TITLE", title)
+            .env("LEDGER_ERR_MSG", message)
+            .args([
+                "-NoProfile",
+                "-STA",
+                "-Command",
+                "Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.MessageBox]::Show($env:LEDGER_ERR_MSG, $env:LEDGER_ERR_TITLE, [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null",
+            ])
+            .status();
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        eprintln!("{title}: {message}");
+    }
+}
+
+fn install_panic_hook(prefs_dir: PathBuf) {
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let payload = if let Some(s) = info.payload().downcast_ref::<&str>() {
+            (*s).to_string()
+        } else if let Some(s) = info.payload().downcast_ref::<String>() {
+            s.clone()
+        } else {
+            "Unknown panic".to_string()
+        };
+        let location = info
+            .location()
+            .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()))
+            .unwrap_or_else(|| "unknown location".to_string());
+        let msg = format!("Unhandled panic at {location}: {payload}");
+        append_app_log(&prefs_dir, "PANIC", &msg);
+        let log_path = resolve_log_file_path(&prefs_dir);
+        show_fatal_startup_dialog(
+            "Ledger Startup / Runtime Error",
+            &format!(
+                "Ledger encountered an unexpected error:\n\n{msg}\n\nDiagnostics log:\n{}",
+                log_path.display()
+            ),
+        );
+        default_hook(info);
+    }));
+}
+
+fn current_companies_dir(state: &State<'_, AppState>) -> Result<PathBuf, String> {
+    state
+        .companies_dir
+        .lock()
+        .map(|g| g.clone())
+        .map_err(|_| "Failed to lock companies_dir mutex".to_string())
+}
+
+fn read_storage_prefs(prefs_dir: &Path) -> PersistedStoragePrefs {
+    let prefs_path = prefs_dir.join("storage-prefs.json");
+    if let Ok(raw) = std::fs::read_to_string(prefs_path) {
+        if let Ok(parsed) = serde_json::from_str::<PersistedStoragePrefs>(&raw) {
+            return parsed;
+        }
+    }
+    PersistedStoragePrefs::default()
+}
+
+fn save_storage_prefs(prefs_dir: &Path, prefs: &PersistedStoragePrefs) -> Result<(), String> {
+    std::fs::create_dir_all(prefs_dir).map_err(|e| e.to_string())?;
+    let prefs_path = prefs_dir.join("storage-prefs.json");
+    let json = serde_json::to_string_pretty(prefs).map_err(|e| e.to_string())?;
+    std::fs::write(prefs_path, json).map_err(|e| e.to_string())
+}
+
+fn read_registry_paths(prefs_dir: &Path) -> Vec<PathBuf> {
+    let reg_path = prefs_dir.join("registry.json");
     if let Ok(raw) = std::fs::read_to_string(&reg_path) {
         if let Ok(list) = serde_json::from_str::<Vec<String>>(&raw) {
             return list.into_iter().map(PathBuf::from).collect();
@@ -124,16 +285,16 @@ fn read_registry_paths(companies_dir: &Path) -> Vec<PathBuf> {
     Vec::new()
 }
 
-fn save_registry_path(companies_dir: &Path, target: &Path) {
-    let _ = std::fs::create_dir_all(companies_dir);
-    let mut paths = read_registry_paths(companies_dir);
+fn save_registry_path(prefs_dir: &Path, target: &Path) {
+    let _ = std::fs::create_dir_all(prefs_dir);
+    let mut paths = read_registry_paths(prefs_dir);
     let canonical_target = std::fs::canonicalize(target).unwrap_or_else(|_| target.to_path_buf());
     let already = paths.iter().any(|p| {
         std::fs::canonicalize(p).unwrap_or_else(|_| p.clone()) == canonical_target
     });
     if !already {
         paths.push(target.to_path_buf());
-        let reg_path = companies_dir.join("registry.json");
+        let reg_path = prefs_dir.join("registry.json");
         let serialized: Vec<String> = paths
             .into_iter()
             .map(|p| p.display().to_string())
@@ -144,30 +305,73 @@ fn save_registry_path(companies_dir: &Path, target: &Path) {
     }
 }
 
-fn remove_registry_path(companies_dir: &Path, target: &Path) {
+fn remove_registry_path(prefs_dir: &Path, target: &Path) {
     let canonical_target = std::fs::canonicalize(target).unwrap_or_else(|_| target.to_path_buf());
-    let paths: Vec<String> = read_registry_paths(companies_dir)
+    let paths: Vec<String> = read_registry_paths(prefs_dir)
         .into_iter()
         .filter(|p| std::fs::canonicalize(p).unwrap_or_else(|_| p.clone()) != canonical_target)
         .map(|p| p.display().to_string())
         .collect();
-    let reg_path = companies_dir.join("registry.json");
+    let reg_path = prefs_dir.join("registry.json");
     if let Ok(json) = serde_json::to_string_pretty(&paths) {
         let _ = std::fs::write(reg_path, json);
     }
 }
 
-fn discover_company_db_paths(companies_dir: &Path, active_path: &Path) -> Vec<PathBuf> {
+fn discover_legacy_db_paths_once(prefs_dir: &Path) {
+    if prefs_dir.join("registry.json").exists() {
+        return;
+    }
+    let mut legacy_roots: Vec<PathBuf> = Vec::new();
+    if let Ok(cwd) = std::env::current_dir() {
+        legacy_roots.push(cwd);
+    }
+    if let Some(home) = std::env::var_os("HOME").filter(|v| !v.is_empty()) {
+        legacy_roots.push(PathBuf::from(home));
+    }
+    if let Some(profile) = std::env::var_os("USERPROFILE").filter(|v| !v.is_empty()) {
+        let profile_dir = PathBuf::from(profile);
+        legacy_roots.push(profile_dir.join("Downloads"));
+        legacy_roots.push(profile_dir);
+    }
+
+    let prefs_canon = std::fs::canonicalize(prefs_dir).unwrap_or_else(|_| prefs_dir.to_path_buf());
+    for root in legacy_roots {
+        let root_canon = std::fs::canonicalize(&root).unwrap_or_else(|_| root.clone());
+        if root_canon == prefs_canon {
+            continue;
+        }
+        let legacy_default = root.join("company.ledger.db");
+        if legacy_default.is_file() {
+            save_registry_path(prefs_dir, &legacy_default);
+        }
+        let legacy_companies = root.join("companies");
+        if legacy_companies.is_dir() {
+            if let Ok(entries) = std::fs::read_dir(&legacy_companies) {
+                for entry in entries.flatten() {
+                    let p = entry.path();
+                    if p.is_file()
+                        && p.file_name()
+                            .and_then(|s| s.to_str())
+                            .map(|s| s.ends_with(".db"))
+                            .unwrap_or(false)
+                    {
+                        save_registry_path(prefs_dir, &p);
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn discover_company_db_paths(
+    prefs_dir: &Path,
+    companies_dir: &Path,
+    active_path: &Path,
+) -> Vec<PathBuf> {
     let _ = std::fs::create_dir_all(companies_dir);
     let mut candidates: Vec<PathBuf> = Vec::new();
     candidates.push(active_path.to_path_buf());
-
-    if let Some(parent) = companies_dir.parent() {
-        let root_default = parent.join("company.ledger.db");
-        if root_default.exists() {
-            candidates.push(root_default);
-        }
-    }
 
     if let Ok(entries) = std::fs::read_dir(companies_dir) {
         for entry in entries.flatten() {
@@ -184,7 +388,7 @@ fn discover_company_db_paths(companies_dir: &Path, active_path: &Path) -> Vec<Pa
         }
     }
 
-    for reg_path in read_registry_paths(companies_dir) {
+    for reg_path in read_registry_paths(prefs_dir) {
         if reg_path.exists() && reg_path.is_file() {
             candidates.push(reg_path);
         }
@@ -202,6 +406,52 @@ fn discover_company_db_paths(companies_dir: &Path, active_path: &Path) -> Vec<Pa
         }
     }
     unique
+}
+
+fn remove_sqlite_file_and_sidecars(path: &Path) {
+    let _ = std::fs::remove_file(path);
+    let wal = PathBuf::from(format!("{}-wal", path.display()));
+    let shm = PathBuf::from(format!("{}-shm", path.display()));
+    let _ = std::fs::remove_file(wal);
+    let _ = std::fs::remove_file(shm);
+}
+
+fn sanitize_target_db_filename(name: &str) -> Result<String, String> {
+    let trimmed = name.trim();
+    if trimmed.is_empty()
+        || trimmed.contains('\0')
+        || trimmed.contains("..")
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+    {
+        return Err(format!("Invalid ledger filename: '{name}'"));
+    }
+    if trimmed.to_ascii_lowercase().ends_with(".db") {
+        Ok(trimmed.to_string())
+    } else {
+        Ok(format!("{trimmed}.ledger.db"))
+    }
+}
+
+fn move_inactive_db_file(src: &Path, dest: &Path) -> Result<(), String> {
+    if !src.exists() || !src.is_file() {
+        return Err(format!("Source database does not exist: {}", src.display()));
+    }
+    if dest.exists() {
+        return Err(format!(
+            "Destination file already exists: {}",
+            dest.display()
+        ));
+    }
+    if let Some(parent) = dest.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    {
+        let storage = LedgerStorage::open(src).map_err(|e| e.to_string())?;
+        storage.vacuum_backup_to(dest).map_err(|e| e.to_string())?;
+    }
+    remove_sqlite_file_and_sidecars(src);
+    Ok(())
 }
 
 fn ensure_secondary_sample_company(companies_dir: &Path) {
@@ -266,7 +516,8 @@ fn list_company_files(state: State<'_, AppState>) -> Result<Vec<CompanyFileEntry
     let active_canon =
         std::fs::canonicalize(&active_path).unwrap_or_else(|_| active_path.clone());
 
-    let paths = discover_company_db_paths(&state.companies_dir, &active_path);
+    let companies_dir = current_companies_dir(&state)?;
+    let paths = discover_company_db_paths(&state.preferences_dir, &companies_dir, &active_path);
     let mut results = Vec::new();
 
     for path in paths {
@@ -348,7 +599,10 @@ fn switch_company_file(
         *path_guard = target.clone();
     }
 
-    save_registry_path(&state.companies_dir, &target);
+    save_registry_path(&state.preferences_dir, &target);
+    let mut prefs = read_storage_prefs(&state.preferences_dir);
+    prefs.last_active_db_path = Some(target.display().to_string());
+    let _ = save_storage_prefs(&state.preferences_dir, &prefs);
 
     Ok(CompanyStatusResponse {
         db_path: target.display().to_string(),
@@ -360,9 +614,18 @@ fn switch_company_file(
 fn create_new_company_file(
     state: State<'_, AppState>,
     file_slug: Option<String>,
+    target_dir: Option<String>,
     input: InitCompanyInput,
 ) -> Result<CompanyStatusResponse, String> {
-    let _ = std::fs::create_dir_all(&state.companies_dir);
+    let base_dir = match target_dir
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(custom) => PathBuf::from(custom),
+        None => current_companies_dir(&state)?,
+    };
+    std::fs::create_dir_all(&base_dir).map_err(|e| e.to_string())?;
     let base_slug = sanitize_company_slug(
         file_slug
             .as_deref()
@@ -370,14 +633,10 @@ fn create_new_company_file(
             .unwrap_or(&input.name),
     );
 
-    let mut candidate = state
-        .companies_dir
-        .join(format!("{}.ledger.db", base_slug));
+    let mut candidate = base_dir.join(format!("{}.ledger.db", base_slug));
     let mut counter = 2usize;
     while candidate.exists() {
-        candidate = state
-            .companies_dir
-            .join(format!("{}_{}.ledger.db", base_slug, counter));
+        candidate = base_dir.join(format!("{}_{}.ledger.db", base_slug, counter));
         counter += 1;
     }
 
@@ -401,7 +660,10 @@ fn create_new_company_file(
         *path_guard = candidate.clone();
     }
 
-    save_registry_path(&state.companies_dir, &candidate);
+    save_registry_path(&state.preferences_dir, &candidate);
+    let mut prefs = read_storage_prefs(&state.preferences_dir);
+    prefs.last_active_db_path = Some(candidate.display().to_string());
+    let _ = save_storage_prefs(&state.preferences_dir, &prefs);
 
     Ok(CompanyStatusResponse {
         db_path: candidate.display().to_string(),
@@ -429,14 +691,359 @@ fn delete_company_file(state: State<'_, AppState>, db_path: String) -> Result<()
     }
 
     if target.exists() {
-        std::fs::remove_file(&target).map_err(|e| e.to_string())?;
-        let wal = PathBuf::from(format!("{}-wal", target.display()));
-        let shm = PathBuf::from(format!("{}-shm", target.display()));
-        let _ = std::fs::remove_file(wal);
-        let _ = std::fs::remove_file(shm);
+        remove_sqlite_file_and_sidecars(&target);
+        if target.exists() {
+            return Err(format!("Failed deleting company file: {}", target.display()));
+        }
     }
-    remove_registry_path(&state.companies_dir, &target);
+    remove_registry_path(&state.preferences_dir, &target);
     Ok(())
+}
+
+fn build_storage_preferences_response(state: &State<'_, AppState>) -> Result<AppStoragePreferences, String> {
+    let companies_dir = current_companies_dir(state)?;
+    let active_path = state
+        .db_path
+        .lock()
+        .map_err(|_| "Failed to lock db_path mutex".to_string())?
+        .clone();
+    let default_companies_dir = state.preferences_dir.join("companies");
+    Ok(AppStoragePreferences {
+        preferences_dir: state.preferences_dir.display().to_string(),
+        companies_dir: companies_dir.display().to_string(),
+        default_companies_dir: default_companies_dir.display().to_string(),
+        active_db_path: active_path.display().to_string(),
+        log_file_path: resolve_log_file_path(&state.preferences_dir)
+            .display()
+            .to_string(),
+    })
+}
+
+#[tauri::command]
+fn open_path_in_file_manager(path: String) -> Result<(), String> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return Err("Path cannot be empty.".to_string());
+    }
+    let raw_target = PathBuf::from(trimmed);
+    let target = if raw_target.is_dir() {
+        raw_target
+    } else if raw_target.is_file() {
+        raw_target
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or(raw_target)
+    } else if let Some(parent) = raw_target.parent().filter(|p| p.exists()) {
+        parent.to_path_buf()
+    } else {
+        return Err(format!("Path does not exist: {}", raw_target.display()));
+    };
+
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("explorer.exe")
+            .arg(&target)
+            .spawn()
+            .map_err(|e| format!("Failed opening Explorer: {e}"))?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(&target)
+            .spawn()
+            .map_err(|e| format!("Failed opening Finder: {e}"))?;
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(&target)
+            .spawn()
+            .map_err(|e| format!("Failed opening file manager: {e}"))?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn get_storage_preferences(state: State<'_, AppState>) -> Result<AppStoragePreferences, String> {
+    build_storage_preferences_response(&state)
+}
+
+fn move_single_company_db(
+    state: &State<'_, AppState>,
+    source: &Path,
+    dest: &Path,
+) -> Result<MoveCompanyFileResult, String> {
+    if !source.exists() || !source.is_file() {
+        return Err(format!("Ledger file does not exist: {}", source.display()));
+    }
+    if let Some(parent) = dest.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("Failed creating destination folder: {e}"))?;
+    }
+
+    let source_canon = std::fs::canonicalize(source).unwrap_or_else(|_| source.to_path_buf());
+    let dest_parent_canon = dest
+        .parent()
+        .and_then(|p| std::fs::canonicalize(p).ok())
+        .unwrap_or_else(|| dest.parent().unwrap_or(Path::new(".")).to_path_buf());
+    let dest_file_name = dest
+        .file_name()
+        .ok_or_else(|| "Destination path must include a filename.".to_string())?;
+    let dest_canon = dest_parent_canon.join(dest_file_name);
+
+    if source_canon == dest_canon {
+        return Err("Source and destination paths are the same location.".to_string());
+    }
+    if dest.exists() {
+        return Err(format!(
+            "A ledger file already exists at destination: {}",
+            dest.display()
+        ));
+    }
+
+    let current_active = state
+        .db_path
+        .lock()
+        .map_err(|_| "Failed to lock db_path mutex".to_string())?
+        .clone();
+    let active_canon = std::fs::canonicalize(&current_active).unwrap_or(current_active);
+    let is_active = source_canon == active_canon;
+
+    if is_active {
+        let mut storage_guard = state
+            .storage
+            .lock()
+            .map_err(|_| "Failed to lock storage mutex".to_string())?;
+        let mut path_guard = state
+            .db_path
+            .lock()
+            .map_err(|_| "Failed to lock db_path mutex".to_string())?;
+
+        storage_guard
+            .vacuum_backup_to(dest)
+            .map_err(|e| format!("Failed copying active ledger database: {e}"))?;
+        let new_storage = LedgerStorage::open(dest)
+            .map_err(|e| format!("Failed opening moved ledger database: {e}"))?;
+
+        *storage_guard = new_storage;
+        remove_sqlite_file_and_sidecars(source);
+        *path_guard = dest.to_path_buf();
+
+        remove_registry_path(&state.preferences_dir, source);
+        save_registry_path(&state.preferences_dir, dest);
+        let mut prefs = read_storage_prefs(&state.preferences_dir);
+        prefs.last_active_db_path = Some(dest.display().to_string());
+        save_storage_prefs(&state.preferences_dir, &prefs)?;
+
+        Ok(MoveCompanyFileResult {
+            old_path: source.display().to_string(),
+            new_path: dest.display().to_string(),
+            was_active: true,
+            message: format!("Moved active ledger file to {}", dest.display()),
+        })
+    } else {
+        move_inactive_db_file(source, dest)?;
+        remove_registry_path(&state.preferences_dir, source);
+        save_registry_path(&state.preferences_dir, dest);
+        Ok(MoveCompanyFileResult {
+            old_path: source.display().to_string(),
+            new_path: dest.display().to_string(),
+            was_active: false,
+            message: format!("Moved ledger file to {}", dest.display()),
+        })
+    }
+}
+
+#[tauri::command]
+fn move_company_file(
+    state: State<'_, AppState>,
+    source_db_path: String,
+    destination_dir: String,
+    new_file_name: Option<String>,
+) -> Result<MoveCompanyFileResult, String> {
+    let source = PathBuf::from(source_db_path.trim());
+    let dest_dir_trimmed = destination_dir.trim();
+    if dest_dir_trimmed.is_empty() {
+        return Err("Destination folder path cannot be empty.".to_string());
+    }
+    let dest_dir = PathBuf::from(dest_dir_trimmed);
+    let target_name = match new_file_name.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(custom) => sanitize_target_db_filename(custom)?,
+        None => source
+            .file_name()
+            .and_then(|s| s.to_str())
+            .map(ToString::to_string)
+            .ok_or_else(|| "Unable to read source filename.".to_string())?,
+    };
+    let dest = dest_dir.join(target_name);
+    move_single_company_db(&state, &source, &dest)
+}
+
+#[tauri::command]
+fn set_default_companies_dir(
+    state: State<'_, AppState>,
+    new_dir: String,
+    move_existing_files: bool,
+) -> Result<AppStoragePreferences, String> {
+    let trimmed = new_dir.trim();
+    if trimmed.is_empty() {
+        return Err("Default ledger folder path cannot be empty.".to_string());
+    }
+    let new_path = PathBuf::from(trimmed);
+    std::fs::create_dir_all(&new_path)
+        .map_err(|e| format!("Failed creating folder {}: {e}", new_path.display()))?;
+
+    let old_path = current_companies_dir(&state)?;
+    let old_canon = std::fs::canonicalize(&old_path).unwrap_or_else(|_| old_path.clone());
+    let new_canon = std::fs::canonicalize(&new_path).unwrap_or_else(|_| new_path.clone());
+
+    if move_existing_files && old_canon != new_canon && old_path.exists() {
+        let mut to_move: Vec<(PathBuf, PathBuf)> = Vec::new();
+        if let Ok(entries) = std::fs::read_dir(&old_path) {
+            for entry in entries.flatten() {
+                let src = entry.path();
+                if src.is_file() {
+                    if let Some(name) = src.file_name().and_then(|s| s.to_str()) {
+                        if name.ends_with(".db") {
+                            let dest = new_path.join(name);
+                            if dest.exists() {
+                                return Err(format!(
+                                    "Cannot move {}: a file already exists at {}",
+                                    name,
+                                    dest.display()
+                                ));
+                            }
+                            to_move.push((src, dest));
+                        }
+                    }
+                }
+            }
+        }
+        for (src, dest) in to_move {
+            move_single_company_db(&state, &src, &dest)?;
+        }
+    }
+
+    {
+        let mut guard = state
+            .companies_dir
+            .lock()
+            .map_err(|_| "Failed to lock companies_dir mutex".to_string())?;
+        *guard = new_path.clone();
+    }
+
+    let mut prefs = read_storage_prefs(&state.preferences_dir);
+    prefs.companies_dir = Some(new_path.display().to_string());
+    save_storage_prefs(&state.preferences_dir, &prefs)?;
+
+    build_storage_preferences_response(&state)
+}
+
+#[tauri::command]
+async fn pick_directory(
+    initial_dir: Option<String>,
+    title: Option<String>,
+) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || -> Result<Option<String>, String> {
+        let prompt = title
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("Select Folder for Ledger Databases")
+            .to_string();
+        let initial = initial_dir
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && Path::new(s).exists())
+            .unwrap_or("")
+            .to_string();
+
+        #[cfg(target_os = "windows")]
+        {
+            let out = std::process::Command::new("powershell.exe")
+                .env("LEDGER_PICK_DIR", &initial)
+                .env("LEDGER_PICK_TITLE", &prompt)
+                .args([
+                    "-NoProfile",
+                    "-STA",
+                    "-Command",
+                    "Add-Type -AssemblyName System.Windows.Forms; $dlg = New-Object System.Windows.Forms.FolderBrowserDialog; $dlg.Description = $env:LEDGER_PICK_TITLE; $dlg.UseDescriptionForTitle = $true; if (-not [string]::IsNullOrWhiteSpace($env:LEDGER_PICK_DIR)) { $dlg.SelectedPath = $env:LEDGER_PICK_DIR }; if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $dlg.SelectedPath }",
+                ])
+                .output()
+                .map_err(|e| format!("Failed opening Windows folder picker: {e}"))?;
+            let chosen = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            return Ok(if chosen.is_empty() { None } else { Some(chosen) });
+        }
+
+        #[cfg(target_os = "macos")]
+        {
+            let out = std::process::Command::new("osascript")
+                .args([
+                    "-e",
+                    &format!(
+                        "POSIX path of (choose folder with prompt \"{}\")",
+                        prompt.replace('"', "\\\"")
+                    ),
+                ])
+                .output()
+                .map_err(|e| format!("Failed opening macOS folder picker: {e}"))?;
+            if !out.status.success() {
+                return Ok(None);
+            }
+            let chosen = String::from_utf8_lossy(&out.stdout)
+                .trim()
+                .trim_end_matches('/')
+                .to_string();
+            return Ok(if chosen.is_empty() { None } else { Some(chosen) });
+        }
+
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            let has_zenity = Path::new("/usr/bin/zenity").exists()
+                || std::process::Command::new("zenity")
+                    .arg("--version")
+                    .output()
+                    .map(|o| o.status.success())
+                    .unwrap_or(false);
+            if has_zenity {
+                let mut cmd = std::process::Command::new("zenity");
+                cmd.args(["--file-selection", "--directory", "--title", &prompt]);
+                if !initial.is_empty() {
+                    cmd.arg(format!("--filename={}/", initial.trim_end_matches('/')));
+                }
+                let out = cmd
+                    .output()
+                    .map_err(|e| format!("Failed opening folder picker: {e}"))?;
+                if !out.status.success() {
+                    return Ok(None);
+                }
+                let chosen = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                return Ok(if chosen.is_empty() { None } else { Some(chosen) });
+            }
+
+            let has_kdialog = Path::new("/usr/bin/kdialog").exists()
+                || std::process::Command::new("kdialog")
+                    .arg("--version")
+                    .output()
+                    .map(|o| o.status.success())
+                    .unwrap_or(false);
+            if has_kdialog {
+                let start_arg = if initial.is_empty() { "." } else { &initial };
+                let out = std::process::Command::new("kdialog")
+                    .args(["--getexistingdirectory", start_arg, "--title", &prompt])
+                    .output()
+                    .map_err(|e| format!("Failed opening kdialog folder picker: {e}"))?;
+                if !out.status.success() {
+                    return Ok(None);
+                }
+                let chosen = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                return Ok(if chosen.is_empty() { None } else { Some(chosen) });
+            }
+
+            Err("No system folder dialog (zenity or kdialog) is installed. Enter the folder path manually.".to_string())
+        }
+    })
+    .await
+    .map_err(|e| format!("Folder picker task failed: {e}"))?
 }
 
 #[tauri::command]
@@ -3039,7 +3646,7 @@ fn create_local_backup(
     state: State<'_, AppState>,
     label: Option<String>,
 ) -> Result<LocalBackupEntry, String> {
-    let backups_dir = state.companies_dir.join("backups");
+    let backups_dir = current_companies_dir(&state)?.join("backups");
     std::fs::create_dir_all(&backups_dir).map_err(|e| e.to_string())?;
 
     let active_name = {
@@ -3081,7 +3688,7 @@ fn create_local_backup(
 
 #[tauri::command]
 fn list_local_backups(state: State<'_, AppState>) -> Result<Vec<LocalBackupEntry>, String> {
-    let backups_dir = state.companies_dir.join("backups");
+    let backups_dir = current_companies_dir(&state)?.join("backups");
     if !backups_dir.exists() {
         return Ok(Vec::new());
     }
@@ -3118,7 +3725,7 @@ fn restore_local_backup(
     state: State<'_, AppState>,
     backup_path: String,
 ) -> Result<CompanyStatusResponse, String> {
-    let backups_dir = state.companies_dir.join("backups");
+    let backups_dir = current_companies_dir(&state)?.join("backups");
     std::fs::create_dir_all(&backups_dir).map_err(|e| e.to_string())?;
     let canon_dir = std::fs::canonicalize(&backups_dir).map_err(|e| e.to_string())?;
     let canon_src = std::fs::canonicalize(backup_path.trim()).map_err(|e| e.to_string())?;
@@ -3572,7 +4179,7 @@ fn run_scheduled_backup_now(
     }
 
     let dest_dir = if cfg.target_dir.trim().is_empty() {
-        state.companies_dir.join("backups")
+        current_companies_dir(&state)?.join("backups")
     } else {
         PathBuf::from(cfg.target_dir.trim())
     };
@@ -4288,24 +4895,125 @@ fn get_os_theme(window: tauri::Window) -> String {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let base_dir = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    let companies_dir = base_dir.join("companies");
-    let _ = std::fs::create_dir_all(&companies_dir);
+    let preferences_dir = resolve_ledger_preferences_dir();
+    let _ = std::fs::create_dir_all(&preferences_dir);
+    install_panic_hook(preferences_dir.clone());
 
-    let db_path = std::env::var("LEDGER_DB_PATH")
+    let startup_cwd = std::env::current_dir()
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|_| "<unknown>".to_string());
+    append_app_log(
+        &preferences_dir,
+        "INFO",
+        &format!(
+            "Starting Ledger v{} (pid={}, os={}, arch={}, cwd={}, prefs={})",
+            env!("CARGO_PKG_VERSION"),
+            std::process::id(),
+            std::env::consts::OS,
+            std::env::consts::ARCH,
+            startup_cwd,
+            preferences_dir.display()
+        ),
+    );
+
+    discover_legacy_db_paths_once(&preferences_dir);
+    let _ = std::env::set_current_dir(&preferences_dir);
+
+    let mut prefs = read_storage_prefs(&preferences_dir);
+    let default_companies_dir = preferences_dir.join("companies");
+    let _ = std::fs::create_dir_all(&default_companies_dir);
+    let mut companies_dir = prefs
+        .companies_dir
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
         .map(PathBuf::from)
-        .unwrap_or_else(|_| base_dir.join("company.ledger.db"));
+        .unwrap_or_else(|| default_companies_dir.clone());
+    if std::fs::create_dir_all(&companies_dir).is_err() {
+        append_app_log(
+            &preferences_dir,
+            "WARN",
+            &format!(
+                "Could not create configured companies directory {}; falling back to {}",
+                companies_dir.display(),
+                default_companies_dir.display()
+            ),
+        );
+        companies_dir = default_companies_dir.clone();
+        let _ = std::fs::create_dir_all(&companies_dir);
+    }
 
-    let mut storage =
-        LedgerStorage::open(&db_path).expect("Failed to open local Ledger SQLite/DuckDB database");
+    let requested_db_path = std::env::var("LEDGER_DB_PATH")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| {
+            prefs
+                .last_active_db_path
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(PathBuf::from)
+                .filter(|p| p.is_file())
+        })
+        .unwrap_or_else(|| companies_dir.join("company.ledger.db"));
+
+    let fallback_db_path = default_companies_dir.join("company.ledger.db");
+    let (db_path, mut storage) = match LedgerStorage::open(&requested_db_path) {
+        Ok(s) => (requested_db_path, s),
+        Err(first_err) => {
+            append_app_log(
+                &preferences_dir,
+                "WARN",
+                &format!(
+                    "Failed opening {}: {}; falling back to {}",
+                    requested_db_path.display(),
+                    first_err,
+                    fallback_db_path.display()
+                ),
+            );
+            match LedgerStorage::open(&fallback_db_path) {
+                Ok(s) => (fallback_db_path, s),
+                Err(fallback_err) => {
+                    let msg = format!(
+                        "Failed opening Ledger database.\nRequested: {} ({})\nFallback: {} ({})",
+                        requested_db_path.display(),
+                        first_err,
+                        fallback_db_path.display(),
+                        fallback_err
+                    );
+                    append_app_log(&preferences_dir, "ERROR", &msg);
+                    let log_path = resolve_log_file_path(&preferences_dir);
+                    show_fatal_startup_dialog(
+                        "Ledger Database Error",
+                        &format!("{msg}\n\nDiagnostics log:\n{}", log_path.display()),
+                    );
+                    std::process::exit(1);
+                }
+            }
+        }
+    };
+
+    append_app_log(
+        &preferences_dir,
+        "INFO",
+        &format!("Opened database at {}", db_path.display()),
+    );
+
     let _ = ensure_default_company(&mut storage);
     ensure_secondary_sample_company(&companies_dir);
+    save_registry_path(&preferences_dir, &db_path);
+    prefs.last_active_db_path = Some(db_path.display().to_string());
+    let _ = save_storage_prefs(&preferences_dir, &prefs);
 
-    tauri::Builder::default()
+    let prefs_for_error = preferences_dir.clone();
+    let app_result = tauri::Builder::default()
         .manage(AppState {
             storage: Mutex::new(storage),
             db_path: Mutex::new(db_path),
-            companies_dir,
+            preferences_dir,
+            companies_dir: Mutex::new(companies_dir),
         })
         .invoke_handler(tauri::generate_handler![
             get_company_status,
@@ -4313,6 +5021,11 @@ pub fn run() {
             switch_company_file,
             create_new_company_file,
             delete_company_file,
+            get_storage_preferences,
+            move_company_file,
+            set_default_companies_dir,
+            pick_directory,
+            open_path_in_file_manager,
             init_company,
             seed_sample_transactions,
             update_closing_date,
@@ -4550,8 +5263,77 @@ pub fn run() {
             generate_sample_qb_file,
             list_audit_logs,
             get_os_theme,
-        ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        ]);
+
+    if let Err(err) = app_result.run(tauri::generate_context!()) {
+        let msg = format!("Tauri application exited with error: {err}");
+        append_app_log(&prefs_for_error, "ERROR", &msg);
+        let log_path = resolve_log_file_path(&prefs_for_error);
+        show_fatal_startup_dialog(
+            "Ledger Window / Runtime Error",
+            &format!("{msg}\n\nDiagnostics log:\n{}", log_path.display()),
+        );
+        std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preferences_dir_and_move_inactive_db_file_work() {
+        let pref_dir = resolve_ledger_preferences_dir();
+        let tail = pref_dir
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        assert_eq!(tail, "ledger");
+        assert!(!pref_dir.to_string_lossy().to_ascii_lowercase().contains("downloads"));
+
+        assert_eq!(sanitize_target_db_filename("acme").unwrap(), "acme.ledger.db");
+        assert_eq!(sanitize_target_db_filename("acme.db").unwrap(), "acme.db");
+        assert!(sanitize_target_db_filename("../acme.db").is_err());
+        assert!(sanitize_target_db_filename("sub/acme.db").is_err());
+
+        let temp_root = std::env::temp_dir().join(format!(
+            "ledger_move_test_{}_{}",
+            std::process::id(),
+            chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default()
+        ));
+        let src = temp_root.join("source").join("demo.ledger.db");
+        let dest = temp_root.join("moved").join("demo.ledger.db");
+
+        {
+            let mut s = LedgerStorage::open(&src).unwrap();
+            s.init_company(InitCompanyInput {
+                name: "Move Test Co".to_string(),
+                legal_name: "Move Test Co LLC".to_string(),
+                currency_code: "USD".to_string(),
+                fiscal_year_start_month: 1,
+                template: ChartTemplate::ServiceBusiness,
+                seed_sample_data: false,
+            })
+            .unwrap();
+        }
+        assert!(src.exists());
+
+        move_inactive_db_file(&src, &dest).unwrap();
+        assert!(!src.exists());
+        assert!(dest.exists());
+
+        let moved_storage = LedgerStorage::open(&dest).unwrap();
+        let meta = moved_storage.get_company_metadata().unwrap().unwrap();
+        assert_eq!(meta.name, "Move Test Co");
+
+        append_app_log(&temp_root, "INFO", "Startup log test line");
+        let log_file = resolve_log_file_path(&temp_root);
+        assert!(log_file.is_file());
+        let log_contents = std::fs::read_to_string(&log_file).unwrap();
+        assert!(log_contents.contains("[INFO] Startup log test line"));
+
+        let _ = std::fs::remove_dir_all(&temp_root);
+    }
 }
 

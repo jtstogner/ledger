@@ -3,6 +3,8 @@ import {
   Building2,
   CheckCircle2,
   Database,
+  Folder,
+  FolderInput,
   FolderOpen,
   HardDrive,
   Lock,
@@ -20,6 +22,7 @@ import {
   Zap,
 } from "lucide-react";
 import {
+  AppStoragePreferences,
   ChartTemplate,
   CompanyFileEntry,
   InitCompanyInput,
@@ -60,6 +63,15 @@ export const CompanySplashScreen: React.FC<CompanySplashScreenProps> = ({
   const [loading, setLoading] = useState<boolean>(true);
   const [busy, setBusy] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [storagePrefs, setStoragePrefs] =
+    useState<AppStoragePreferences | null>(null);
+  const [defaultDirPanelOpen, setDefaultDirPanelOpen] = useState(false);
+  const [defaultDirInput, setDefaultDirInput] = useState("");
+  const [moveExistingOnDirChange, setMoveExistingOnDirChange] = useState(true);
+  const [movePanelOpen, setMovePanelOpen] = useState(false);
+  const [moveDestDir, setMoveDestDir] = useState("");
+  const [moveNewFileName, setMoveNewFileName] = useState("");
 
   const filteredCompanies = companies.filter((c) => {
     const q = companySearch.trim().toLowerCase();
@@ -77,6 +89,7 @@ export const CompanySplashScreen: React.FC<CompanySplashScreenProps> = ({
   const [newName, setNewName] = useState("");
   const [newLegalName, setNewLegalName] = useState("");
   const [newFileSlug, setNewFileSlug] = useState("");
+  const [newTargetDir, setNewTargetDir] = useState("");
   const [newCurrency, setNewCurrency] = useState("USD");
   const [newFiscalMonth, setNewFiscalMonth] = useState<number>(1);
   const [newTemplate, setNewTemplate] =
@@ -92,8 +105,16 @@ export const CompanySplashScreen: React.FC<CompanySplashScreenProps> = ({
     setLoading(true);
     setError(null);
     try {
-      const list = await ledgerApi.listCompanyFiles();
+      const [list, prefs] = await Promise.all([
+        ledgerApi.listCompanyFiles(),
+        ledgerApi.getStoragePreferences().catch(() => null),
+      ]);
       setCompanies(list);
+      if (prefs) {
+        setStoragePrefs(prefs);
+        setDefaultDirInput((prev) => prev || prefs.companies_dir);
+        setNewTargetDir((prev) => prev || prefs.companies_dir);
+      }
       setSelectedDbPath((prev) => {
         if (prev && list.some((c) => c.db_path === prev)) return prev;
         const active = list.find((c) => c.is_active);
@@ -145,7 +166,8 @@ export const CompanySplashScreen: React.FC<CompanySplashScreenProps> = ({
       };
       await ledgerApi.createNewCompanyFile(
         input,
-        newFileSlug.trim() || undefined
+        newFileSlug.trim() || undefined,
+        newTargetDir.trim() || undefined
       );
       await onCompanyOpened(
         newTemplate === "PersonalFinance" ? "PERSONAL" : "BUSINESS"
@@ -241,8 +263,80 @@ export const CompanySplashScreen: React.FC<CompanySplashScreenProps> = ({
     }
     setBusy(true);
     setError(null);
+    setNotice(null);
     try {
       await ledgerApi.deleteCompanyFile(entry.db_path);
+      await loadCompanies();
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleBrowseFolder = async (
+    initialDir: string | undefined,
+    title: string,
+    onPicked: (dir: string) => void
+  ) => {
+    setError(null);
+    try {
+      const chosen = await ledgerApi.pickDirectory(initialDir, title);
+      if (chosen) {
+        onPicked(chosen);
+      }
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleSaveDefaultFolder = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!defaultDirInput.trim()) {
+      setError("Please specify a default ledger folder.");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const updated = await ledgerApi.setDefaultCompaniesDir(
+        defaultDirInput.trim(),
+        moveExistingOnDirChange
+      );
+      setStoragePrefs(updated);
+      setDefaultDirInput(updated.companies_dir);
+      setNewTargetDir(updated.companies_dir);
+      setDefaultDirPanelOpen(false);
+      setNotice(`Default ledger folder updated to ${updated.companies_dir}`);
+      await loadCompanies();
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleMoveCompanyFile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedCompany) return;
+    if (!moveDestDir.trim()) {
+      setError("Please choose a destination folder.");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await ledgerApi.moveCompanyFile(
+        selectedCompany.db_path,
+        moveDestDir.trim(),
+        moveNewFileName.trim() || undefined
+      );
+      setMovePanelOpen(false);
+      setMoveNewFileName("");
+      setSelectedDbPath(res.new_path);
+      setNotice(res.message);
       await loadCompanies();
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : String(err));
@@ -357,6 +451,19 @@ export const CompanySplashScreen: React.FC<CompanySplashScreenProps> = ({
           {error && (
             <div className="mx-6 mt-4 p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300">
               {error}
+            </div>
+          )}
+
+          {notice && (
+            <div className="mx-6 mt-4 p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-300 flex items-center justify-between gap-2">
+              <span>{notice}</span>
+              <button
+                type="button"
+                onClick={() => setNotice(null)}
+                className="text-emerald-400 hover:text-emerald-200 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
             </div>
           )}
 
@@ -504,32 +611,188 @@ export const CompanySplashScreen: React.FC<CompanySplashScreenProps> = ({
                   </div>
                 </div>
 
-                {/* QuickBooks "Location:" Path Bar at Bottom of Table */}
+                {/* QuickBooks "Location:" Path Bar + Default Storage Folder */}
                 {selectedCompany && (
-                  <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between gap-3">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <HardDrive className="w-4 h-4 text-sky-400 shrink-0" />
-                      <div className="min-w-0">
-                        <div className="text-[10px] uppercase tracking-wider text-slate-500 font-semibold">
-                          Location on Disk
+                  <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-3">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <HardDrive className="w-4 h-4 text-sky-400 shrink-0" />
+                        <div className="min-w-0">
+                          <div className="text-[10px] uppercase tracking-wider text-slate-500 font-semibold">
+                            Location on Disk
+                          </div>
+                          <div className="text-xs font-mono text-slate-300 truncate">
+                            {selectedCompany.db_path}
+                          </div>
                         </div>
-                        <div className="text-xs font-mono text-slate-300 truncate">
-                          {selectedCompany.db_path}
-                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => {
+                            const dir = selectedCompany.db_path.replace(
+                              /[\\/][^\\/]+$/,
+                              ""
+                            );
+                            setMoveDestDir(
+                              storagePrefs?.companies_dir || dir
+                            );
+                            setMoveNewFileName(selectedCompany.file_name);
+                            setMovePanelOpen((prev) => !prev);
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/30 text-[11px] text-sky-300 cursor-pointer"
+                          title="Move this ledger database to another folder"
+                        >
+                          <FolderInput className="w-3.5 h-3.5" />
+                          Move to Folder...
+                        </button>
+                        {!selectedCompany.is_active && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() =>
+                              void handleDeleteCompany(selectedCompany)
+                            }
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 text-[11px] text-rose-300 cursor-pointer"
+                            title="Delete this company file from disk"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            Delete
+                          </button>
+                        )}
                       </div>
                     </div>
 
-                    {!selectedCompany.is_active && (
+                    {movePanelOpen && (
+                      <form
+                        onSubmit={handleMoveCompanyFile}
+                        className="pt-2.5 border-t border-slate-800 space-y-2"
+                      >
+                        <div className="grid grid-cols-1 md:grid-cols-12 gap-2">
+                          <div className="md:col-span-7 flex gap-1.5">
+                            <input
+                              type="text"
+                              value={moveDestDir}
+                              onChange={(e) => setMoveDestDir(e.target.value)}
+                              placeholder="Destination folder path..."
+                              className="flex-1 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-[11px] font-mono text-white"
+                            />
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void handleBrowseFolder(
+                                  moveDestDir || storagePrefs?.companies_dir,
+                                  "Select Destination Folder for Ledger File",
+                                  (dir) => setMoveDestDir(dir)
+                                )
+                              }
+                              className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-200 shrink-0 cursor-pointer"
+                            >
+                              Browse...
+                            </button>
+                          </div>
+                          <div className="md:col-span-3">
+                            <input
+                              type="text"
+                              value={moveNewFileName}
+                              onChange={(e) =>
+                                setMoveNewFileName(e.target.value)
+                              }
+                              placeholder="Optional filename.ledger.db"
+                              className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-[11px] font-mono text-white"
+                            />
+                          </div>
+                          <div className="md:col-span-2 flex gap-1.5 justify-end">
+                            <button
+                              type="submit"
+                              disabled={busy}
+                              className="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-[11px] cursor-pointer"
+                            >
+                              Move File
+                            </button>
+                          </div>
+                        </div>
+                      </form>
+                    )}
+                  </div>
+                )}
+
+                {storagePrefs && (
+                  <div className="p-3 rounded-xl bg-slate-950/70 border border-slate-800/80 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <Folder className="w-4 h-4 text-emerald-400 shrink-0" />
+                        <div className="min-w-0">
+                          <div className="text-[10px] uppercase tracking-wider text-slate-500 font-semibold">
+                            Default Storage Folder (Preferences)
+                          </div>
+                          <div className="text-[11px] font-mono text-slate-300 truncate">
+                            {storagePrefs.companies_dir}
+                          </div>
+                        </div>
+                      </div>
                       <button
                         type="button"
                         disabled={busy}
-                        onClick={() => void handleDeleteCompany(selectedCompany)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 text-[11px] text-rose-300 shrink-0 cursor-pointer"
-                        title="Delete this company file from disk"
+                        onClick={() => {
+                          setDefaultDirInput(storagePrefs.companies_dir);
+                          setDefaultDirPanelOpen((prev) => !prev);
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-200 shrink-0 cursor-pointer"
                       >
-                        <Trash2 className="w-3.5 h-3.5" />
-                        Delete
+                        Change Folder...
                       </button>
+                    </div>
+
+                    {defaultDirPanelOpen && (
+                      <form
+                        onSubmit={handleSaveDefaultFolder}
+                        className="pt-2 border-t border-slate-800 space-y-2"
+                      >
+                        <div className="flex gap-1.5">
+                          <input
+                            type="text"
+                            value={defaultDirInput}
+                            onChange={(e) =>
+                              setDefaultDirInput(e.target.value)
+                            }
+                            placeholder="Default ledger storage folder..."
+                            className="flex-1 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-[11px] font-mono text-white"
+                          />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void handleBrowseFolder(
+                                defaultDirInput || storagePrefs.companies_dir,
+                                "Choose Default Ledger Storage Folder",
+                                (dir) => setDefaultDirInput(dir)
+                              )
+                            }
+                            className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-200 cursor-pointer"
+                          >
+                            Browse...
+                          </button>
+                          <button
+                            type="submit"
+                            disabled={busy}
+                            className="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-[11px] cursor-pointer"
+                          >
+                            Save Folder
+                          </button>
+                        </div>
+                        <label className="flex items-center gap-2 text-[11px] text-slate-400 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={moveExistingOnDirChange}
+                            onChange={(e) =>
+                              setMoveExistingOnDirChange(e.target.checked)
+                            }
+                          />
+                          Move existing ledger files from current default folder
+                        </label>
+                      </form>
                     )}
                   </div>
                 )}
@@ -658,9 +921,13 @@ export const CompanySplashScreen: React.FC<CompanySplashScreenProps> = ({
                     QuickBooks Express Start — Create New Company File
                   </h2>
                   <p className="text-xs text-slate-400">
-                    Creates a dedicated `.ledger.db` database inside the{" "}
-                    <code className="text-emerald-300">./companies/</code>{" "}
-                    directory with your chosen Chart of Accounts.
+                    Creates a dedicated `.ledger.db` database inside{" "}
+                    <code className="text-emerald-300 font-mono">
+                      {newTargetDir ||
+                        storagePrefs?.companies_dir ||
+                        "your preferences folder"}
+                    </code>{" "}
+                    with your chosen Chart of Accounts.
                   </p>
                 </div>
               </div>
@@ -776,11 +1043,34 @@ export const CompanySplashScreen: React.FC<CompanySplashScreenProps> = ({
                   />
                 </div>
 
-                <div className="flex items-center pt-5">
-                  <p className="text-xs text-slate-400">
-                    Starts with a clean Chart of Accounts and zero sample
-                    transactions — ready for your real data.
-                  </p>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">
+                    Save in Folder (Defaults to Preferences Folder)
+                  </label>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={newTargetDir}
+                      onChange={(e) => setNewTargetDir(e.target.value)}
+                      placeholder={
+                        storagePrefs?.companies_dir || "Default preferences folder"
+                      }
+                      className="flex-1 px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono text-white"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void handleBrowseFolder(
+                          newTargetDir || storagePrefs?.companies_dir,
+                          "Select Folder for New Company Database",
+                          (dir) => setNewTargetDir(dir)
+                        )
+                      }
+                      className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200 shrink-0 cursor-pointer"
+                    >
+                      Browse...
+                    </button>
+                  </div>
                 </div>
               </div>
 

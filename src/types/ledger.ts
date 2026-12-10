@@ -3099,6 +3099,21 @@ export interface UpdateInstallResult {
   message: string;
 }
 
+export interface AppStoragePreferences {
+  preferences_dir: string;
+  companies_dir: string;
+  default_companies_dir: string;
+  active_db_path: string;
+  log_file_path: string;
+}
+
+export interface MoveCompanyFileResult {
+  old_path: string;
+  new_path: string;
+  was_active: boolean;
+  message: string;
+}
+
 /**
  * Returns the user's current local date formatted as YYYY-MM-DD for HTML date inputs.
  */

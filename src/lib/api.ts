@@ -153,12 +153,54 @@ export const ledgerApi = {
 
   createNewCompanyFile(
     input: InitCompanyInput,
-    fileSlug?: string
+    fileSlug?: string,
+    targetDir?: string
   ): Promise<CompanyStatusResponse> {
     return invoke("create_new_company_file", {
       fileSlug: fileSlug ?? null,
+      targetDir: targetDir ?? null,
       input,
     });
+  },
+
+  getStoragePreferences(): Promise<import("../types/ledger").AppStoragePreferences> {
+    return invoke("get_storage_preferences");
+  },
+
+  setDefaultCompaniesDir(
+    newDir: string,
+    moveExistingFiles: boolean
+  ): Promise<import("../types/ledger").AppStoragePreferences> {
+    return invoke("set_default_companies_dir", {
+      newDir,
+      moveExistingFiles,
+    });
+  },
+
+  moveCompanyFile(
+    sourceDbPath: string,
+    destinationDir: string,
+    newFileName?: string
+  ): Promise<import("../types/ledger").MoveCompanyFileResult> {
+    return invoke("move_company_file", {
+      sourceDbPath,
+      destinationDir,
+      newFileName: newFileName ?? null,
+    });
+  },
+
+  pickDirectory(
+    initialDir?: string,
+    title?: string
+  ): Promise<string | null> {
+    return invoke("pick_directory", {
+      initialDir: initialDir ?? null,
+      title: title ?? null,
+    });
+  },
+
+  openPathInFileManager(path: string): Promise<void> {
+    return invoke("open_path_in_file_manager", { path });
   },
 
   deleteCompanyFile(dbPath: string): Promise<void> {

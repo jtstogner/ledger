@@ -2,6 +2,8 @@ import React, { useEffect, useState } from "react";
 import {
   Building2,
   Download,
+  FolderInput,
+  HardDrive,
   Lock,
   Mail,
   RefreshCw,
@@ -13,6 +15,7 @@ import {
   X,
 } from "lucide-react";
 import {
+  AppStoragePreferences,
   AppUpdateStatus,
   AuditLogEntry,
   ChartTemplate,
@@ -44,6 +47,7 @@ interface Props {
     tab: "COA" | "JOURNAL" | "REGISTER" | "REPORTS" | "HOME" | "QB_IMPORT"
   ) => void;
   onOpenUpdateModal?: () => void;
+  onStorageChanged?: () => Promise<void>;
 }
 
 export const CompanySettingsModal: React.FC<Props> = ({
@@ -57,6 +61,7 @@ export const CompanySettingsModal: React.FC<Props> = ({
   onImportCommitted,
   onNavigateAfterImport,
   onOpenUpdateModal,
+  onStorageChanged,
 }) => {
   const [tab, setTab] = useState<SettingsTab>(initialTab);
   useEffect(() => {
@@ -81,8 +86,25 @@ export const CompanySettingsModal: React.FC<Props> = ({
   const [autoPromptUpdates, setAutoPromptUpdates] = useState<boolean>(
     () => localStorage.getItem("ledger_auto_prompt_updates") !== "false"
   );
+  const [storagePrefs, setStoragePrefs] =
+    useState<AppStoragePreferences | null>(null);
+  const [moveDestDir, setMoveDestDir] = useState("");
+  const [defaultDirInput, setDefaultDirInput] = useState("");
+  const [moveExistingOnDirChange, setMoveExistingOnDirChange] = useState(true);
+  const [storageMessage, setStorageMessage] = useState<string | null>(null);
+  const [storageError, setStorageError] = useState<string | null>(null);
 
   useEffect(() => {
+    if (tab === "SETTINGS") {
+      ledgerApi
+        .getStoragePreferences()
+        .then((prefs) => {
+          setStoragePrefs(prefs);
+          setDefaultDirInput(prefs.companies_dir);
+          setMoveDestDir((prev) => prev || prefs.companies_dir);
+        })
+        .catch(() => {});
+    }
     if (tab === "AUDIT") {
       ledgerApi.listAuditLogs(100).then(setAuditLogs);
     }
@@ -120,6 +142,69 @@ export const CompanySettingsModal: React.FC<Props> = ({
     try {
       await onUpdateClosingDate(closingDate.trim() || null);
       onClose();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleBrowseDir = async (
+    initial: string | undefined,
+    title: string,
+    onPicked: (dir: string) => void
+  ) => {
+    setStorageError(null);
+    try {
+      const chosen = await ledgerApi.pickDirectory(initial, title);
+      if (chosen) onPicked(chosen);
+    } catch (err: unknown) {
+      setStorageError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleMoveActiveLedger = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!moveDestDir.trim()) {
+      setStorageError("Enter a destination folder path first.");
+      return;
+    }
+    setSaving(true);
+    setStorageError(null);
+    setStorageMessage(null);
+    try {
+      const res = await ledgerApi.moveCompanyFile(dbPath, moveDestDir.trim());
+      setStorageMessage(res.message);
+      const updated = await ledgerApi.getStoragePreferences().catch(() => null);
+      if (updated) setStoragePrefs(updated);
+      if (onStorageChanged) await onStorageChanged();
+    } catch (err: unknown) {
+      setStorageError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSaveDefaultFolder = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!defaultDirInput.trim()) {
+      setStorageError("Enter a default ledger folder path first.");
+      return;
+    }
+    setSaving(true);
+    setStorageError(null);
+    setStorageMessage(null);
+    try {
+      const updated = await ledgerApi.setDefaultCompaniesDir(
+        defaultDirInput.trim(),
+        moveExistingOnDirChange
+      );
+      setStoragePrefs(updated);
+      setDefaultDirInput(updated.companies_dir);
+      setStorageMessage(
+        `Default ledger folder updated to ${updated.companies_dir}`
+      );
+      if (onStorageChanged) await onStorageChanged();
+    } catch (err: unknown) {
+      setStorageError(err instanceof Error ? err.message : String(err));
     } finally {
       setSaving(false);
     }
@@ -263,6 +348,157 @@ export const CompanySettingsModal: React.FC<Props> = ({
                 </button>
               </div>
             </form>
+
+            <div className="p-4 rounded-xl bg-slate-950/70 border border-slate-800 space-y-4">
+              <div className="flex items-center gap-2 text-sm font-semibold text-slate-100">
+                <HardDrive className="w-4 h-4 text-sky-400" />
+                Ledger File Location &amp; Preferences Folder
+              </div>
+
+              {storageError && (
+                <div className="p-2.5 rounded-lg bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300">
+                  {storageError}
+                </div>
+              )}
+              {storageMessage && (
+                <div className="p-2.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-300">
+                  {storageMessage}
+                </div>
+              )}
+
+              <div className="text-xs text-slate-400 space-y-1">
+                <div>
+                  <span className="text-slate-300 font-semibold">
+                    Active Ledger File:{" "}
+                  </span>
+                  <span className="font-mono text-slate-200 break-all">
+                    {dbPath}
+                  </span>
+                </div>
+                {storagePrefs && (
+                  <>
+                    <div>
+                      <span className="text-slate-300 font-semibold">
+                        Preferences Folder:{" "}
+                      </span>
+                      <span className="font-mono text-slate-400 break-all">
+                        {storagePrefs.preferences_dir}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                      <div className="min-w-0">
+                        <span className="text-slate-300 font-semibold">
+                          Diagnostics Log:{" "}
+                        </span>
+                        <span className="font-mono text-slate-400 break-all">
+                          {storagePrefs.log_file_path}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setStorageError(null);
+                          void ledgerApi
+                            .openPathInFileManager(storagePrefs.log_file_path)
+                            .catch((err: unknown) =>
+                              setStorageError(
+                                err instanceof Error ? err.message : String(err)
+                              )
+                            );
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-200 shrink-0 cursor-pointer"
+                      >
+                        Open Logs Folder
+                      </button>
+                    </div>
+                  </>
+                )}
+              </div>
+
+              <form onSubmit={handleMoveActiveLedger} className="space-y-2">
+                <label className="block text-xs font-medium text-slate-300">
+                  Move Active Ledger File to Another Folder
+                </label>
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="text"
+                    value={moveDestDir}
+                    onChange={(e) => setMoveDestDir(e.target.value)}
+                    placeholder="Destination folder path..."
+                    className="flex-1 min-w-[220px] px-3 py-1.5 bg-slate-900 border border-slate-800 rounded-lg text-xs font-mono text-slate-100"
+                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void handleBrowseDir(
+                        moveDestDir || storagePrefs?.companies_dir,
+                        "Select Destination Folder for Active Ledger",
+                        (dir) => setMoveDestDir(dir)
+                      )
+                    }
+                    className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-200 cursor-pointer"
+                  >
+                    Browse...
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={saving}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+                  >
+                    <FolderInput className="w-3.5 h-3.5" />
+                    Move Ledger File
+                  </button>
+                </div>
+              </form>
+
+              <form
+                onSubmit={handleSaveDefaultFolder}
+                className="pt-3 border-t border-slate-800 space-y-2"
+              >
+                <label className="block text-xs font-medium text-slate-300">
+                  Default Storage Folder for New Companies &amp; Backups
+                </label>
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="text"
+                    value={defaultDirInput}
+                    onChange={(e) => setDefaultDirInput(e.target.value)}
+                    placeholder="Default storage folder..."
+                    className="flex-1 min-w-[220px] px-3 py-1.5 bg-slate-900 border border-slate-800 rounded-lg text-xs font-mono text-slate-100"
+                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void handleBrowseDir(
+                        defaultDirInput || storagePrefs?.companies_dir,
+                        "Choose Default Ledger Storage Folder",
+                        (dir) => setDefaultDirInput(dir)
+                      )
+                    }
+                    className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-200 cursor-pointer"
+                  >
+                    Browse...
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={saving}
+                    className="px-3.5 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-semibold cursor-pointer disabled:opacity-50"
+                  >
+                    Save Default Folder
+                  </button>
+                </div>
+                <label className="flex items-center gap-2 text-xs text-slate-400 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={moveExistingOnDirChange}
+                    onChange={(e) =>
+                      setMoveExistingOnDirChange(e.target.checked)
+                    }
+                  />
+                  Also move existing ledger files from current default folder
+                </label>
+              </form>
+            </div>
 
             <div className="p-4 rounded-xl bg-slate-950/70 border border-slate-800 flex items-center justify-between">
               <div>

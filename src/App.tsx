@@ -1745,6 +1745,7 @@ export const App: React.FC = () => {
             setUpdateModalOpen(true);
             void runUpdateCheck(true);
           }}
+          onStorageChanged={refreshAll}
         />
       )}
 
