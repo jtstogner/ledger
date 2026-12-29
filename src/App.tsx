@@ -3,6 +3,8 @@ import {
   ArrowLeftRight,
   BarChart3,
   BookOpen,
+  Bot,
+  Briefcase,
   Building2,
   Columns2,
   Database,
@@ -81,6 +83,12 @@ import {
   SettingsTab,
 } from "./components/CompanySettingsModal";
 import { UpdateCheckModal } from "./components/UpdateCheckModal";
+import { AiAgentCopilotView } from "./components/AiAgentCopilotView";
+import {
+  QbPowerSubTab,
+  QbPowerSuiteView,
+} from "./components/QbPowerSuiteView";
+import { QuickZoomReportModal } from "./components/QuickZoomReportModal";
 
 export type NavSection =
   | "HOME"
@@ -95,6 +103,8 @@ export type NavSection =
   | "REPORTS"
   | "DASHBOARDS"
   | "PLANNING"
+  | "AI_AGENTS"
+  | "POWER_SUITE"
   | "QB_IMPORT";
 
 const NAV_METADATA: Record<
@@ -150,6 +160,15 @@ const NAV_METADATA: Record<
     title: "Forecasting, Goals, Smart Alerts, Tags, Receipt Vault & Backups",
     shortLabel: "Forecast & Vault",
   },
+  AI_AGENTS: {
+    title: "AI Accounting Agents & Copilot",
+    shortLabel: "AI Agents",
+  },
+  POWER_SUITE: {
+    title:
+      "QB Power Suite — Centers, Batch Enter, CDR, Payroll, Loans, Warehouses & RBAC",
+    shortLabel: "QB Power Suite",
+  },
   QB_IMPORT: {
     title: "QuickBooks File Import, Staging & Migration Wizard",
     shortLabel: "QuickBooks Import / Export",
@@ -176,6 +195,15 @@ export const App: React.FC = () => {
   const [reportSubTab, setReportSubTab] = useState<ReportSubTab>("PNL");
   const [planningSubTab, setPlanningSubTab] =
     useState<PlanningSubTab>("FORECAST");
+  const [powerSuiteInitialTab, setPowerSuiteInitialTab] =
+    useState<QbPowerSubTab>("CENTERS");
+  const [quickZoom, setQuickZoom] = useState<{
+    open: boolean;
+    accountId: string | null;
+    accountLabel?: string;
+    dateFrom?: string;
+    dateTo?: string;
+  }>({ open: false, accountId: null });
   const [company, setCompany] = useState<CompanyMetadata | null>(null);
   const [dbPath, setDbPath] = useState<string>("");
   const [accounts, setAccounts] = useState<AccountWithBalance[]>([]);
@@ -232,7 +260,8 @@ export const App: React.FC = () => {
           curr === "CUSTOMERS_AR" ||
           curr === "VENDORS_AP" ||
           curr === "ITEMS_LIST" ||
-          curr === "JOURNAL_ENTRIES"
+          curr === "JOURNAL_ENTRIES" ||
+          curr === "POWER_SUITE"
             ? "HOME"
             : curr
         );
@@ -240,7 +269,8 @@ export const App: React.FC = () => {
           curr === "CUSTOMERS_AR" ||
           curr === "VENDORS_AP" ||
           curr === "ITEMS_LIST" ||
-          curr === "JOURNAL_ENTRIES"
+          curr === "JOURNAL_ENTRIES" ||
+          curr === "POWER_SUITE"
             ? null
             : curr
         );
@@ -380,6 +410,24 @@ export const App: React.FC = () => {
     openNavWindow("JOURNAL_ENTRIES");
   };
 
+  const handleQuickZoomAccount = useCallback(
+    (
+      accountId: string,
+      accountLabel?: string,
+      dateFrom?: string,
+      dateTo?: string
+    ) => {
+      setQuickZoom({
+        open: true,
+        accountId,
+        accountLabel,
+        dateFrom,
+        dateTo,
+      });
+    },
+    []
+  );
+
   const handleWorkflowNavigate = useCallback(
     (
       tab:
@@ -395,6 +443,8 @@ export const App: React.FC = () => {
         | "REPORTS"
         | "DASHBOARDS"
         | "PLANNING"
+        | "AI_AGENTS"
+        | "POWER_SUITE"
         | "QB_IMPORT",
       options?: {
         accountId?: string;
@@ -404,6 +454,7 @@ export const App: React.FC = () => {
         bankingSubTab?: BankingSubTab;
         opsSubTab?: CompanyOpsSubTab;
         planningSubTab?: PlanningSubTab;
+        powerSuiteTab?: QbPowerSubTab;
         journalPresetMemo?: string;
         journalPresetSource?: string;
       }
@@ -429,6 +480,9 @@ export const App: React.FC = () => {
       if (options?.planningSubTab) {
         setPlanningSubTab(options.planningSubTab);
       }
+      if (options?.powerSuiteTab) {
+        setPowerSuiteInitialTab(options.powerSuiteTab);
+      }
       if (tab === "QB_IMPORT") {
         openSettingsTab("QB_IMPORT_EXPORT");
         return;
@@ -446,6 +500,8 @@ export const App: React.FC = () => {
         REPORTS: "REPORTS",
         DASHBOARDS: "DASHBOARDS",
         PLANNING: "PLANNING",
+        AI_AGENTS: "AI_AGENTS",
+        POWER_SUITE: "POWER_SUITE",
       };
       openNavWindow(map[tab]);
     },
@@ -677,6 +733,7 @@ export const App: React.FC = () => {
     "REPORTS",
     "DASHBOARDS",
     "PLANNING",
+    "AI_AGENTS",
     "QB_IMPORT",
   ];
   const visibleOpenWindows =
@@ -1134,6 +1191,67 @@ export const App: React.FC = () => {
                       Forecast, Goals &amp; Vault
                     </span>
                   </button>
+
+                  <button
+                    onClick={() => openNavWindow("AI_AGENTS")}
+                    className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                      activeNav === "AI_AGENTS"
+                        ? "bg-emerald-500 text-slate-950 shadow-sm"
+                        : "text-slate-300 hover:bg-slate-800/80"
+                    }`}
+                  >
+                    <span className="flex items-center gap-2">
+                      <Bot
+                        className={`w-3.5 h-3.5 ${
+                          activeNav === "AI_AGENTS"
+                            ? "text-slate-950"
+                            : "text-violet-400"
+                        }`}
+                      />
+                      AI Agents &amp; Copilot
+                    </span>
+                    <span
+                      className={`text-[9px] font-mono px-1.5 py-0.5 rounded ${
+                        activeNav === "AI_AGENTS"
+                          ? "bg-slate-950/20 text-slate-950"
+                          : "bg-violet-500/15 text-violet-400"
+                      }`}
+                    >
+                      AI
+                    </span>
+                  </button>
+
+                  {viewMode === "BUSINESS" && (
+                    <button
+                      onClick={() => openNavWindow("POWER_SUITE")}
+                      title="Centers, Payroll, Loans, Warehouses, Cleanup & RBAC"
+                      className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                        activeNav === "POWER_SUITE"
+                          ? "bg-emerald-500 text-slate-950 shadow-sm"
+                          : "text-slate-300 hover:bg-slate-800/80"
+                      }`}
+                    >
+                      <span className="flex items-center gap-2 truncate">
+                        <Briefcase
+                          className={`w-3.5 h-3.5 shrink-0 ${
+                            activeNav === "POWER_SUITE"
+                              ? "text-slate-950"
+                              : "text-amber-400"
+                          }`}
+                        />
+                        <span className="truncate">QB Power Suite</span>
+                      </span>
+                      <span
+                        className={`text-[9px] font-mono px-1.5 py-0.5 rounded shrink-0 ${
+                          activeNav === "POWER_SUITE"
+                            ? "bg-slate-950/20 text-slate-950"
+                            : "bg-amber-500/15 text-amber-400"
+                        }`}
+                      >
+                        Pro
+                      </span>
+                    </button>
+                  )}
 
                   {/* Compact QuickBooks "View Balances" Mini-Panel */}
                   <div className="pt-3 mt-2 border-t border-slate-800/80">
@@ -1604,6 +1722,7 @@ export const App: React.FC = () => {
                     initialSubTab={reportSubTab}
                     onOpenRegister={handleOpenRegister}
                     onInspectJournalEntry={handleInspectJournalEntry}
+                    onQuickZoomAccount={handleQuickZoomAccount}
                   />
                 )}
 
@@ -1624,6 +1743,24 @@ export const App: React.FC = () => {
                     onNavigateTab={handleWorkflowNavigate}
                     onLockApp={() => void handleLockApp()}
                     onRefreshLedger={refreshAll}
+                  />
+                )}
+
+                {section === "AI_AGENTS" && (
+                  <AiAgentCopilotView
+                    accounts={accounts}
+                    onDataChanged={refreshAll}
+                  />
+                )}
+
+                {section === "POWER_SUITE" && (
+                  <QbPowerSuiteView
+                    accounts={accounts}
+                    initialTab={powerSuiteInitialTab}
+                    onDataChanged={refreshAll}
+                    onQuickZoomAccount={(accountId, accountLabel) =>
+                      handleQuickZoomAccount(accountId, accountLabel)
+                    }
                   />
                 )}
 
@@ -1802,6 +1939,23 @@ export const App: React.FC = () => {
         isLocked={appLocked}
         companyName={company?.name ?? "Ledger Desktop"}
         onUnlocked={() => setAppLocked(false)}
+      />
+
+      <QuickZoomReportModal
+        isOpen={quickZoom.open}
+        accountId={quickZoom.accountId}
+        accountLabel={quickZoom.accountLabel}
+        dateFrom={quickZoom.dateFrom}
+        dateTo={quickZoom.dateTo}
+        onClose={() => setQuickZoom((prev) => ({ ...prev, open: false }))}
+        onOpenRegister={(accountId) => {
+          setQuickZoom((prev) => ({ ...prev, open: false }));
+          handleOpenRegister(accountId);
+        }}
+        onInspectJournalEntry={(entryId) => {
+          setQuickZoom((prev) => ({ ...prev, open: false }));
+          handleInspectJournalEntry(entryId);
+        }}
       />
 
       <UpdateCheckModal

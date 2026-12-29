@@ -13,10 +13,14 @@ pub mod entities_repo;
 pub mod extended_reports;
 pub mod forms_repo;
 pub mod internal_archive;
+pub mod llm_agent;
 pub mod operations_repo;
 pub mod parity_workflows;
 pub mod personal_power_repo;
+pub mod qb_centers_cleanup;
+pub mod qb_enterprise_inv_rbac;
 pub mod qb_export;
+pub mod qb_payroll_loans;
 pub mod qb_roundtrip;
 pub mod qb_xlsx_zip;
 pub mod qbb_crypto;
@@ -34,11 +38,40 @@ pub use automation_repo::{
 pub use internal_archive::{
     LedgerArchiveImportResult, LedgerArchivePreview, LedgerExportFilter,
 };
+pub use llm_agent::{
+    execute_prepared_connection_test, execute_prepared_list_llm_models, execute_prepared_llm_call,
+    is_local_endpoint_url, parse_provider_models_response, redact_pii, AgentChatInput,
+    AgentChatResponse, AgentCustomPrompt, AgentMessageRecord, AgentProposal, AgentSessionSummary,
+    ListLlmModelsInput, ListLlmModelsResult, LlmConnectionTestResult, LlmModelOption,
+    LlmProviderConfigSummary, MonthEndAuditFinding, MonthEndAuditReport, PreparedAgentChatTurn,
+    PreparedBankFeedCategorization, PreparedConnectionTest, PreparedListLlmModels,
+    PreparedLlmCall, PreparedReceiptVisionExtraction, SaveAgentPromptInput,
+    SaveLlmProviderConfigInput,
+};
 pub use personal_power_repo::{
     BillCalendarDay, BillCalendarReport, CalendarScheduledItem, CreateSplitTransactionInput,
     InvestmentHolding, NetWorthSnapshot, SplitLineInput, UpsertInvestmentHoldingInput,
 };
+pub use qb_centers_cleanup::{
+    BatchEnterInput, BatchEnterResult, BatchEnterRow, BulkCleanupResult, CdrCheckItem,
+    ClientDataReviewReport, ComparativeFinancialReport, ComparativeReportRow, CustomReportTemplate,
+    EntityCenterDossier, EntityCenterTxnRow, EntityCrmNote, NewEntityCrmNoteInput,
+    QuickZoomDrilldownReport, QuickZoomLine, SaveCustomReportTemplateInput, VoidedDeletedRow,
+};
+pub use qb_enterprise_inv_rbac::{
+    LandedCostAllocationLine, LandedCostInput, LandedCostRecord, ReorderPoGenerationResult,
+    ReorderPoLineSummary, RoleModulePermission, SaveRolePermissionInput, SetWarehouseStockInput,
+    UpsertWarehouseInput, WarehouseRecord, WarehouseStockMatrix, WarehouseStockRow,
+    WarehouseTransferInput, WarehouseTransferRecord,
+};
 pub use qb_export::QbExportValidationReport;
+pub use qb_payroll_loans::{
+    calculate_payroll_withholding, AmortizationRow, Compliance1099Report, Compliance1099VendorRow,
+    Form940Summary, Form941Summary, LoanPaymentRecord, LoanRecord, NachaBatchInput,
+    NachaEntryInput, NewLoanInput, PayrollCalcInput, PayrollTaxBreakdown, PayrollTaxRunRecord,
+    RecordLoanPaymentInput, RunFullPayrollInput, VendorW9Input, VendorW9Record, W2EmployeeSummary,
+    W2W3SummaryReport,
+};
 pub use qb_roundtrip::{
     build_account_full_name_map, sanitize_qb_desktop_name, QbDuplicateMatch, QbDuplicateReport,
     QbExportScope,

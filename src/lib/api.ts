@@ -58,6 +58,8 @@ import {
   ItemReceipt,
   JobProfitabilityReport,
   JournalEntry,
+  ListLlmModelsInput,
+  ListLlmModelsResult,
   MarkChecksPrintedInput,
   MemorizedReport,
   MemorizedTransaction,
@@ -1714,5 +1716,373 @@ export const ledgerApi = {
       dateFrom: dateFrom ?? null,
       dateTo: dateTo ?? null,
     });
+  },
+
+  // ── Multi-Provider LLM Accounting Agent System ──
+  getLlmProviderConfig(): Promise<
+    import("../types/ledger").LlmProviderConfigSummary
+  > {
+    return invoke("get_llm_provider_config");
+  },
+
+  saveLlmProviderConfig(
+    input: import("../types/ledger").SaveLlmProviderConfigInput
+  ): Promise<import("../types/ledger").LlmProviderConfigSummary> {
+    return invoke("save_llm_provider_config", { input });
+  },
+
+  testLlmProviderConnection(): Promise<
+    import("../types/ledger").LlmConnectionTestResult
+  > {
+    return invoke("test_llm_provider_connection");
+  },
+
+  listLlmProviderModels(
+    input?: ListLlmModelsInput | null
+  ): Promise<ListLlmModelsResult> {
+    return invoke("list_llm_provider_models", { input: input ?? null });
+  },
+
+  executeAgentReadonlyTool(
+    toolName: string,
+    args: unknown = {}
+  ): Promise<unknown> {
+    return invoke("execute_agent_readonly_tool", { toolName, args });
+  },
+
+  listAgentSessions(): Promise<
+    import("../types/ledger").AgentSessionSummary[]
+  > {
+    return invoke("list_agent_sessions");
+  },
+
+  getAgentSessionMessages(
+    sessionId: string
+  ): Promise<import("../types/ledger").AgentMessageRecord[]> {
+    return invoke("get_agent_session_messages", { sessionId });
+  },
+
+  runAgentChatTurn(
+    input: import("../types/ledger").AgentChatInput
+  ): Promise<import("../types/ledger").AgentChatResponse> {
+    return invoke("run_agent_chat_turn", { input });
+  },
+
+  listAgentProposals(
+    statusFilter?: string | null
+  ): Promise<import("../types/ledger").AgentProposal[]> {
+    return invoke("list_agent_proposals", {
+      statusFilter: statusFilter ?? null,
+    });
+  },
+
+  approveAgentProposal(
+    proposalId: string
+  ): Promise<import("../types/ledger").AgentProposal> {
+    return invoke("approve_agent_proposal", { proposalId });
+  },
+
+  rejectAgentProposal(
+    proposalId: string,
+    reason?: string | null
+  ): Promise<import("../types/ledger").AgentProposal> {
+    return invoke("reject_agent_proposal", {
+      proposalId,
+      reason: reason ?? null,
+    });
+  },
+
+  categorizeBankFeedWithAgent(
+    maxItems: number
+  ): Promise<import("../types/ledger").AgentProposal[]> {
+    return invoke("categorize_bank_feed_with_agent", { maxItems });
+  },
+
+  extractReceiptWithVisionLlm(
+    fileName: string,
+    mimeType: string,
+    base64Data: string
+  ): Promise<import("../types/ledger").AgentProposal> {
+    return invoke("extract_receipt_with_vision_llm", {
+      fileName,
+      mimeType,
+      base64Data,
+    });
+  },
+
+  runMonthEndAnomalyAudit(
+    asOfDate: string
+  ): Promise<import("../types/ledger").MonthEndAuditReport> {
+    return invoke("run_month_end_anomaly_audit", { asOfDate });
+  },
+
+  listAgentPrompts(): Promise<import("../types/ledger").AgentCustomPrompt[]> {
+    return invoke("list_agent_prompts");
+  },
+
+  saveAgentPrompt(
+    input: import("../types/ledger").SaveAgentPromptInput
+  ): Promise<import("../types/ledger").AgentCustomPrompt> {
+    return invoke("save_agent_prompt", { input });
+  },
+
+  deleteAgentPrompt(promptId: string): Promise<void> {
+    return invoke("delete_agent_prompt", { promptId });
+  },
+
+  // ── Full Payroll Tax Engine, Forms 941/940/W-2/W-3, NACHA ACH, W-9/1099 & Loans ──
+  calculatePayrollWithholding(
+    input: import("../types/ledger").PayrollCalcInput
+  ): Promise<import("../types/ledger").PayrollTaxBreakdown> {
+    return invoke("calculate_payroll_withholding", { input });
+  },
+
+  runFullPayrollV2(
+    input: import("../types/ledger").RunFullPayrollInput
+  ): Promise<import("../types/ledger").PayrollTaxRunRecord> {
+    return invoke("run_full_payroll_v2", { input });
+  },
+
+  listPayrollTaxRuns(
+    year?: number | null
+  ): Promise<import("../types/ledger").PayrollTaxRunRecord[]> {
+    return invoke("list_payroll_tax_runs", { year: year ?? null });
+  },
+
+  generateForm941Summary(
+    year: number,
+    quarter: number
+  ): Promise<import("../types/ledger").Form941Summary> {
+    return invoke("generate_form_941_summary", { year, quarter });
+  },
+
+  generateForm940Summary(
+    year: number
+  ): Promise<import("../types/ledger").Form940Summary> {
+    return invoke("generate_form_940_summary", { year });
+  },
+
+  generateW2W3Summaries(
+    year: number
+  ): Promise<import("../types/ledger").W2W3SummaryReport> {
+    return invoke("generate_w2_w3_summaries", { year });
+  },
+
+  exportNachaAchFile(
+    input: import("../types/ledger").NachaBatchInput
+  ): Promise<string> {
+    return invoke("export_nacha_ach_file", { input });
+  },
+
+  upsertVendorW9(
+    input: import("../types/ledger").VendorW9Input
+  ): Promise<import("../types/ledger").VendorW9Record> {
+    return invoke("upsert_vendor_w9", { input });
+  },
+
+  listVendorW9s(): Promise<import("../types/ledger").VendorW9Record[]> {
+    return invoke("list_vendor_w9s");
+  },
+
+  get1099ComplianceReport(
+    year: number
+  ): Promise<import("../types/ledger").Compliance1099Report> {
+    return invoke("get_1099_compliance_report", { year });
+  },
+
+  createLoan(
+    input: import("../types/ledger").NewLoanInput
+  ): Promise<import("../types/ledger").LoanRecord> {
+    return invoke("create_loan", { input });
+  },
+
+  listLoans(): Promise<import("../types/ledger").LoanRecord[]> {
+    return invoke("list_loans");
+  },
+
+  generateAmortizationSchedule(
+    loanId: string
+  ): Promise<import("../types/ledger").AmortizationRow[]> {
+    return invoke("generate_amortization_schedule", { loanId });
+  },
+
+  recordLoanPayment(
+    input: import("../types/ledger").RecordLoanPaymentInput
+  ): Promise<import("../types/ledger").LoanPaymentRecord> {
+    return invoke("record_loan_payment", { input });
+  },
+
+  // ── QuickZoom, Comparative Reports, Entity Centers, Batch Enter & Client Data Review ──
+  getAccountDrilldownTransactions(
+    accountId: string,
+    dateFrom?: string | null,
+    dateTo?: string | null
+  ): Promise<import("../types/ledger").QuickZoomDrilldownReport> {
+    return invoke("get_account_drilldown_transactions", {
+      accountId,
+      dateFrom: dateFrom ?? null,
+      dateTo: dateTo ?? null,
+    });
+  },
+
+  getComparativeFinancialReport(
+    reportType: string,
+    currentFrom: string,
+    currentTo: string,
+    priorFrom: string,
+    priorTo: string
+  ): Promise<import("../types/ledger").ComparativeFinancialReport> {
+    return invoke("get_comparative_financial_report", {
+      reportType,
+      currentFrom,
+      currentTo,
+      priorFrom,
+      priorTo,
+    });
+  },
+
+  listCustomReportTemplates(): Promise<
+    import("../types/ledger").CustomReportTemplate[]
+  > {
+    return invoke("list_custom_report_templates");
+  },
+
+  saveCustomReportTemplate(
+    input: import("../types/ledger").SaveCustomReportTemplateInput
+  ): Promise<import("../types/ledger").CustomReportTemplate> {
+    return invoke("save_custom_report_template", { input });
+  },
+
+  deleteCustomReportTemplate(id: string): Promise<void> {
+    return invoke("delete_custom_report_template", { id });
+  },
+
+  getEntityCenterDossier(
+    entityType: string,
+    entityId: string
+  ): Promise<import("../types/ledger").EntityCenterDossier> {
+    return invoke("get_entity_center_dossier", { entityType, entityId });
+  },
+
+  addEntityCrmNote(
+    input: import("../types/ledger").NewEntityCrmNoteInput
+  ): Promise<import("../types/ledger").EntityCrmNote> {
+    return invoke("add_entity_crm_note", { input });
+  },
+
+  toggleEntityTodo(noteId: string, completed: boolean): Promise<void> {
+    return invoke("toggle_entity_todo", { noteId, completed });
+  },
+
+  deleteEntityCrmNote(noteId: string): Promise<void> {
+    return invoke("delete_entity_crm_note", { noteId });
+  },
+
+  batchEnterTransactions(
+    input: import("../types/ledger").BatchEnterInput
+  ): Promise<import("../types/ledger").BatchEnterResult> {
+    return invoke("batch_enter_transactions", { input });
+  },
+
+  runClientDataReview(
+    asOfDate: string
+  ): Promise<import("../types/ledger").ClientDataReviewReport> {
+    return invoke("run_client_data_review", { asOfDate });
+  },
+
+  bulkWriteOffSmallInvoices(
+    maxBalanceCents: number,
+    writeOffDate: string,
+    badDebtAccountId: string
+  ): Promise<import("../types/ledger").BulkCleanupResult> {
+    return invoke("bulk_write_off_small_invoices", {
+      maxBalanceCents,
+      writeOffDate,
+      badDebtAccountId,
+    });
+  },
+
+  clearUndepositedFundsBatch(
+    depositAccountId: string,
+    depositDate: string
+  ): Promise<import("../types/ledger").BulkCleanupResult> {
+    return invoke("clear_undeposited_funds_batch", {
+      depositAccountId,
+      depositDate,
+    });
+  },
+
+  getVoidedDeletedTransactionsReport(
+    dateFrom?: string | null,
+    dateTo?: string | null
+  ): Promise<import("../types/ledger").VoidedDeletedRow[]> {
+    return invoke("get_voided_deleted_transactions_report", {
+      dateFrom: dateFrom ?? null,
+      dateTo: dateTo ?? null,
+    });
+  },
+
+  // ── Multi-Warehouse Advanced Inventory & Granular RBAC ──
+  listWarehouses(): Promise<import("../types/ledger").WarehouseRecord[]> {
+    return invoke("list_warehouses");
+  },
+
+  upsertWarehouse(
+    input: import("../types/ledger").UpsertWarehouseInput
+  ): Promise<import("../types/ledger").WarehouseRecord> {
+    return invoke("upsert_warehouse", { input });
+  },
+
+  setWarehouseItemStock(
+    input: import("../types/ledger").SetWarehouseStockInput
+  ): Promise<import("../types/ledger").WarehouseStockRow> {
+    return invoke("set_warehouse_item_stock", { input });
+  },
+
+  getWarehouseStockMatrix(
+    costingMethod?: string | null
+  ): Promise<import("../types/ledger").WarehouseStockMatrix> {
+    return invoke("get_warehouse_stock_matrix", {
+      costingMethod: costingMethod ?? null,
+    });
+  },
+
+  transferInventoryBetweenWarehouses(
+    input: import("../types/ledger").WarehouseTransferInput
+  ): Promise<import("../types/ledger").WarehouseTransferRecord> {
+    return invoke("transfer_inventory_between_warehouses", { input });
+  },
+
+  applyLandedCost(
+    input: import("../types/ledger").LandedCostInput
+  ): Promise<import("../types/ledger").LandedCostRecord> {
+    return invoke("apply_landed_cost", { input });
+  },
+
+  generateReorderPurchaseOrders(
+    vendorId: string,
+    poDate: string
+  ): Promise<import("../types/ledger").ReorderPoGenerationResult> {
+    return invoke("generate_reorder_purchase_orders", { vendorId, poDate });
+  },
+
+  listRolePermissions(): Promise<
+    import("../types/ledger").RoleModulePermission[]
+  > {
+    return invoke("list_role_permissions");
+  },
+
+  saveRolePermission(
+    input: import("../types/ledger").SaveRolePermissionInput
+  ): Promise<import("../types/ledger").RoleModulePermission> {
+    return invoke("save_role_permission", { input });
+  },
+
+  checkRolePermission(
+    role: string,
+    module: string,
+    action: string
+  ): Promise<boolean> {
+    return invoke("check_role_permission", { role, module, action });
   },
 };

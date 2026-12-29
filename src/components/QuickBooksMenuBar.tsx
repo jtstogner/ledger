@@ -2,6 +2,8 @@ import React, { useEffect, useRef, useState } from "react";
 import {
   BarChart3,
   BookOpen,
+  Bot,
+  Briefcase,
   Building2,
   CalendarClock,
   Check,
@@ -44,6 +46,7 @@ import { ReportSubTab } from "./ReportsView";
 import { SettingsTab } from "./CompanySettingsModal";
 import { AccountantToolTab } from "./AccountantToolsModal";
 import { PlanningSubTab } from "./PlanningAndToolsView";
+import { QbPowerSubTab } from "./QbPowerSuiteView";
 
 export interface QuickBooksMenuActionProps {
   companyName: string;
@@ -71,6 +74,8 @@ export interface QuickBooksMenuActionProps {
       | "REPORTS"
       | "DASHBOARDS"
       | "PLANNING"
+      | "AI_AGENTS"
+      | "POWER_SUITE"
       | "QB_IMPORT",
     options?: {
       accountId?: string;
@@ -80,6 +85,7 @@ export interface QuickBooksMenuActionProps {
       bankingSubTab?: BankingSubTab;
       opsSubTab?: CompanyOpsSubTab;
       planningSubTab?: PlanningSubTab;
+      powerSuiteTab?: QbPowerSubTab;
       journalPresetMemo?: string;
       journalPresetSource?: string;
     }
@@ -378,6 +384,32 @@ export const QuickBooksMenuBar: React.FC<QuickBooksMenuActionProps> = ({
           onClick: () =>
             onNavigate("COMPANY_OPS", { opsSubTab: "YEAR_END_CLOSE" }),
         },
+        { divider: true },
+        { header: "AI & QB Power Suite" },
+        {
+          label: "AI Agents & Copilot",
+          badge: "AI",
+          onClick: () => onNavigate("AI_AGENTS"),
+        },
+        {
+          label: "Entity Centers & CRM",
+          onClick: () =>
+            onNavigate("POWER_SUITE", { powerSuiteTab: "CENTERS" }),
+        },
+        {
+          label: "Batch Enter Transactions",
+          onClick: () =>
+            onNavigate("POWER_SUITE", { powerSuiteTab: "BATCH_ENTER" }),
+        },
+        {
+          label: "Client Data Review & Cleanup",
+          onClick: () =>
+            onNavigate("POWER_SUITE", { powerSuiteTab: "CDR_CLEANUP" }),
+        },
+        {
+          label: "Role Permissions (RBAC)",
+          onClick: () => onNavigate("POWER_SUITE", { powerSuiteTab: "RBAC" }),
+        },
       ],
     },
     {
@@ -388,6 +420,11 @@ export const QuickBooksMenuBar: React.FC<QuickBooksMenuActionProps> = ({
           label: "Customer Center",
           shortcut: "Ctrl+J",
           onClick: () => onNavigate("CUSTOMERS", { arSubTab: "CENTER" }),
+        },
+        {
+          label: "QB Power Suite → Entity Centers & CRM",
+          onClick: () =>
+            onNavigate("POWER_SUITE", { powerSuiteTab: "CENTERS" }),
         },
         { divider: true },
         {
@@ -475,6 +512,11 @@ export const QuickBooksMenuBar: React.FC<QuickBooksMenuActionProps> = ({
           label: "Units of Measure (U/M) Sets...",
           onClick: () => onOpenAccountantTool?.("UOM"),
         },
+        {
+          label: "QB Power Suite → Multi-Warehouse Inventory",
+          onClick: () =>
+            onNavigate("POWER_SUITE", { powerSuiteTab: "WAREHOUSES" }),
+        },
         { divider: true },
         { header: "Sales Tax & 1099s" },
         {
@@ -519,6 +561,12 @@ export const QuickBooksMenuBar: React.FC<QuickBooksMenuActionProps> = ({
         {
           label: "Payroll Tax Forms (Form 941, W-2 & 1099-NEC)...",
           onClick: () => onOpenAccountantTool?.("PAYROLL_FX"),
+        },
+        {
+          label: "QB Power Suite → Payroll Tax & ACH",
+          badge: "Pro",
+          onClick: () =>
+            onNavigate("POWER_SUITE", { powerSuiteTab: "PAYROLL_TAX" }),
         },
       ],
     },
@@ -575,6 +623,22 @@ export const QuickBooksMenuBar: React.FC<QuickBooksMenuActionProps> = ({
           label: "Bank Feed Categorization Rules",
           onClick: () => onNavigate("BANKING", { bankingSubTab: "RULES" }),
         },
+        ...(viewMode === "BUSINESS"
+          ? [
+              { divider: true },
+              { header: "QB Power Suite" },
+              {
+                label: "Batch Enter Transactions",
+                onClick: () =>
+                  onNavigate("POWER_SUITE", { powerSuiteTab: "BATCH_ENTER" }),
+              },
+              {
+                label: "Loan Manager & Amortization",
+                onClick: () =>
+                  onNavigate("POWER_SUITE", { powerSuiteTab: "LOANS" }),
+              },
+            ]
+          : []),
       ],
     },
     {
@@ -640,6 +704,22 @@ export const QuickBooksMenuBar: React.FC<QuickBooksMenuActionProps> = ({
           label: "Audit Trail",
           onClick: () => onOpenSettingsTab("AUDIT"),
         },
+        { divider: true },
+        { header: "AI & Review" },
+        {
+          label: "AI Agents & Copilot",
+          badge: "AI",
+          onClick: () => onNavigate("AI_AGENTS"),
+        },
+        ...(viewMode === "BUSINESS"
+          ? [
+              {
+                label: "QB Power Suite → Client Data Review & Cleanup",
+                onClick: () =>
+                  onNavigate("POWER_SUITE", { powerSuiteTab: "CDR_CLEANUP" }),
+              },
+            ]
+          : []),
       ],
     },
     {
@@ -816,6 +896,18 @@ export const QuickBooksMenuBar: React.FC<QuickBooksMenuActionProps> = ({
       active: activeNav === "PLANNING",
       onClick: () => onNavigate("PLANNING", { planningSubTab: "FORECAST" }),
     },
+    {
+      label: "AI Agents",
+      icon: <Bot className="w-4 h-4 text-violet-400" />,
+      active: activeNav === "AI_AGENTS",
+      onClick: () => onNavigate("AI_AGENTS"),
+    },
+    {
+      label: "Power Suite",
+      icon: <Briefcase className="w-4 h-4 text-amber-400" />,
+      active: activeNav === "POWER_SUITE",
+      onClick: () => onNavigate("POWER_SUITE", { powerSuiteTab: "CENTERS" }),
+    },
   ];
 
   const personalIconBarButtons: typeof iconBarButtons = [
@@ -878,6 +970,12 @@ export const QuickBooksMenuBar: React.FC<QuickBooksMenuActionProps> = ({
       icon: <BarChart3 className="w-4 h-4 text-indigo-400" />,
       active: activeNav === "REPORTS",
       onClick: () => onNavigate("REPORTS", { reportSubTab: "PNL" }),
+    },
+    {
+      label: "AI Agents",
+      icon: <Bot className="w-4 h-4 text-violet-400" />,
+      active: activeNav === "AI_AGENTS",
+      onClick: () => onNavigate("AI_AGENTS"),
     },
   ];
 

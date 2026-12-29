@@ -3241,4 +3241,672 @@ export interface QboSyncResult {
   synced_at: string;
 }
 
+// ── Multi-Provider LLM Accounting Agent System ──
+
+export interface LlmProviderConfigSummary {
+  provider: string;
+  base_url: string;
+  model: string;
+  api_key_masked: string;
+  has_api_key: boolean;
+  temperature: number;
+  privacy_redact_pii: boolean;
+  local_only_lock: boolean;
+  offline_mode: boolean;
+  default_persona: string;
+}
+
+export interface SaveLlmProviderConfigInput {
+  provider: string;
+  base_url: string;
+  model: string;
+  api_key?: string | null;
+  temperature: number;
+  privacy_redact_pii: boolean;
+  local_only_lock: boolean;
+  offline_mode: boolean;
+  default_persona: string;
+}
+
+export interface LlmConnectionTestResult {
+  ok: boolean;
+  provider: string;
+  model: string;
+  message: string;
+  latency_ms: number;
+}
+
+export interface LlmModelOption {
+  id: string;
+  display_name: string;
+  provider: string;
+  detail: string;
+}
+
+export interface ListLlmModelsInput {
+  provider?: string | null;
+  base_url?: string | null;
+  api_key?: string | null;
+  local_only_lock?: boolean | null;
+  offline_mode?: boolean | null;
+}
+
+export interface ListLlmModelsResult {
+  provider: string;
+  endpoint: string;
+  models: LlmModelOption[];
+  error: string | null;
+}
+
+export interface AgentSessionSummary {
+  id: string;
+  title: string;
+  persona: string;
+  message_count: number;
+  updated_at: string;
+}
+
+export interface AgentMessageRecord {
+  id: string;
+  session_id: string;
+  role: string;
+  content: string;
+  tool_calls_json: string | null;
+  created_at: string;
+}
+
+export interface AgentProposal {
+  id: string;
+  session_id: string | null;
+  proposal_type: string;
+  title: string;
+  summary: string;
+  confidence: number;
+  payload_json: string;
+  status: string;
+  review_note: string | null;
+  created_at: string;
+  reviewed_at: string | null;
+}
+
+export interface AgentChatInput {
+  session_id?: string | null;
+  persona?: string | null;
+  message: string;
+  include_live_context: boolean;
+}
+
+export interface AgentChatResponse {
+  session_id: string;
+  assistant_message: AgentMessageRecord;
+  tools_used: string[];
+  proposals_created: AgentProposal[];
+  used_offline_fallback: boolean;
+}
+
+export interface MonthEndAuditFinding {
+  severity: string;
+  category: string;
+  title: string;
+  detail: string;
+  suggested_action: string;
+}
+
+export interface MonthEndAuditReport {
+  as_of_date: string;
+  health_score: number;
+  findings: MonthEndAuditFinding[];
+  summary: string;
+}
+
+export interface AgentCustomPrompt {
+  id: string;
+  title: string;
+  persona: string;
+  prompt_text: string;
+  created_at: string;
+}
+
+export interface SaveAgentPromptInput {
+  id?: string | null;
+  title: string;
+  persona: string;
+  prompt_text: string;
+}
+
+// ── Full Payroll Tax Engine, Forms 941/940/W-2/W-3, NACHA ACH, W-9/1099 & Loans ──
+
+export interface PayrollCalcInput {
+  gross_pay_cents: number;
+  ytd_gross_before_cents: number;
+  pay_periods_per_year: number;
+  filing_status: string;
+  allowances: number;
+  pre_tax_401k_cents: number;
+  pre_tax_health_cents: number;
+  suta_rate_bps: number;
+}
+
+export interface PayrollTaxBreakdown {
+  gross_pay_cents: number;
+  federal_taxable_cents: number;
+  federal_withholding_cents: number;
+  social_security_employee_cents: number;
+  medicare_employee_cents: number;
+  additional_medicare_cents: number;
+  pre_tax_deductions_cents: number;
+  net_pay_cents: number;
+  social_security_employer_cents: number;
+  medicare_employer_cents: number;
+  futa_cents: number;
+  suta_cents: number;
+  total_employer_tax_cents: number;
+}
+
+export interface RunFullPayrollInput {
+  employee_id: string;
+  pay_date: string;
+  period_start: string;
+  period_end: string;
+  gross_pay_cents: number;
+  pay_periods_per_year: number;
+  filing_status: string;
+  pre_tax_401k_cents: number;
+  pre_tax_health_cents: number;
+  suta_rate_bps: number;
+  pto_accrued_hours: number;
+  pto_used_hours: number;
+  bank_account_id: string;
+  payroll_expense_account_id: string;
+  tax_liability_account_id: string;
+}
+
+export interface PayrollTaxRunRecord {
+  id: string;
+  employee_id: string;
+  employee_name: string;
+  pay_date: string;
+  period_start: string;
+  period_end: string;
+  pay_periods_per_year: number;
+  filing_status: string;
+  pre_tax_401k_cents: number;
+  pre_tax_health_cents: number;
+  suta_rate_bps: number;
+  ytd_gross_before_cents: number;
+  breakdown: PayrollTaxBreakdown;
+  pto_accrued_hours: number;
+  pto_used_hours: number;
+  pto_balance_after_hours: number;
+  bank_account_id: string;
+  payroll_expense_account_id: string;
+  tax_liability_account_id: string;
+  journal_entry_id: string;
+  created_at: string;
+}
+
+export interface Form941Summary {
+  year: number;
+  quarter: number;
+  employee_count: number;
+  total_wages_cents: number;
+  federal_tax_withheld_cents: number;
+  ss_taxable_wages_cents: number;
+  ss_tax_cents: number;
+  medicare_taxable_wages_cents: number;
+  medicare_tax_cents: number;
+  total_taxes_cents: number;
+}
+
+export interface Form940Summary {
+  year: number;
+  total_payments_cents: number;
+  exempt_payments_cents: number;
+  excess_over_7k_cents: number;
+  futa_taxable_wages_cents: number;
+  futa_tax_cents: number;
+}
+
+export interface W2EmployeeSummary {
+  employee_id: string;
+  employee_name: string;
+  wages_box1_cents: number;
+  federal_withheld_box2_cents: number;
+  ss_wages_box3_cents: number;
+  ss_tax_box4_cents: number;
+  medicare_wages_box5_cents: number;
+  medicare_tax_box6_cents: number;
+  pre_tax_401k_box12d_cents: number;
+}
+
+export interface W2W3SummaryReport {
+  year: number;
+  employee_forms: W2EmployeeSummary[];
+  w3_total_wages_cents: number;
+  w3_total_fed_withheld_cents: number;
+  w3_total_ss_wages_cents: number;
+  w3_total_ss_tax_cents: number;
+  w3_total_medicare_wages_cents: number;
+  w3_total_medicare_tax_cents: number;
+}
+
+export interface NachaEntryInput {
+  recipient_name: string;
+  routing_number: string;
+  account_number: string;
+  account_type: string;
+  amount_cents: number;
+  id_number: string;
+}
+
+export interface NachaBatchInput {
+  company_name: string;
+  company_ein: string;
+  bank_name: string;
+  originating_routing: string;
+  effective_entry_date: string;
+  sec_code: string;
+  entries: NachaEntryInput[];
+}
+
+export interface VendorW9Input {
+  vendor_id: string;
+  tin_type: string;
+  tin_masked_or_value: string;
+  legal_name: string;
+  tax_classification: string;
+  w9_received_date?: string | null;
+  is_1099_eligible: boolean;
+  notes: string;
+}
+
+export interface VendorW9Record {
+  vendor_id: string;
+  vendor_name: string;
+  tin_type: string;
+  tin_masked_or_value: string;
+  legal_name: string;
+  tax_classification: string;
+  w9_received_date: string | null;
+  is_1099_eligible: boolean;
+  notes: string;
+  updated_at: string;
+}
+
+export interface Compliance1099VendorRow {
+  vendor_id: string;
+  vendor_name: string;
+  total_payments_cents: number;
+  excluded_card_or_tpso_cents: number;
+  reportable_1099_cents: number;
+  has_w9: boolean;
+  meets_threshold: boolean;
+  action_needed: string;
+}
+
+export interface Compliance1099Report {
+  year: number;
+  threshold_cents: number;
+  missing_w9_count: number;
+  rows: Compliance1099VendorRow[];
+}
+
+export interface NewLoanInput {
+  name: string;
+  lender: string;
+  principal_cents: number;
+  annual_rate_bps: number;
+  term_months: number;
+  start_date: string;
+  escrow_monthly_cents: number;
+  liability_account_id: string;
+  interest_expense_account_id: string;
+  escrow_account_id?: string | null;
+}
+
+export interface LoanRecord {
+  id: string;
+  name: string;
+  lender: string;
+  original_principal_cents: number;
+  remaining_principal_cents: number;
+  annual_rate_bps: number;
+  term_months: number;
+  monthly_payment_cents: number;
+  escrow_monthly_cents: number;
+  start_date: string;
+  liability_account_id: string;
+  interest_expense_account_id: string;
+  escrow_account_id: string | null;
+  active: boolean;
+}
+
+export interface AmortizationRow {
+  payment_number: number;
+  due_date: string;
+  payment_cents: number;
+  principal_cents: number;
+  interest_cents: number;
+  escrow_cents: number;
+  remaining_balance_cents: number;
+}
+
+export interface RecordLoanPaymentInput {
+  loan_id: string;
+  payment_date: string;
+  bank_account_id: string;
+  principal_cents: number;
+  interest_cents: number;
+  escrow_cents: number;
+  memo: string;
+}
+
+export interface LoanPaymentRecord {
+  id: string;
+  loan_id: string;
+  payment_date: string;
+  bank_account_id: string;
+  principal_cents: number;
+  interest_cents: number;
+  escrow_cents: number;
+  total_payment_cents: number;
+  remaining_principal_after_cents: number;
+  memo: string;
+  journal_entry_id: string;
+  created_at: string;
+}
+
+// ── QuickZoom, Comparative Reports, Entity Centers, Batch Enter & Client Data Review ──
+
+export interface QuickZoomLine {
+  entry_id: string;
+  entry_number: string;
+  entry_date: string;
+  source_type: string;
+  status: string;
+  memo: string;
+  debit_cents: number;
+  credit_cents: number;
+  running_balance_cents: number;
+}
+
+export interface QuickZoomDrilldownReport {
+  account_id: string;
+  account_code: string;
+  account_name: string;
+  total_debit_cents: number;
+  total_credit_cents: number;
+  ending_balance_cents: number;
+  rows: QuickZoomLine[];
+}
+
+export interface ComparativeReportRow {
+  account_id: string;
+  account_code: string;
+  account_name: string;
+  section: string;
+  current_cents: number;
+  prior_cents: number;
+  change_cents: number;
+  change_pct: number | null;
+  pct_of_income: number | null;
+}
+
+export interface ComparativeFinancialReport {
+  report_type: string;
+  current_label: string;
+  prior_label: string;
+  current_total_cents: number;
+  prior_total_cents: number;
+  rows: ComparativeReportRow[];
+}
+
+export interface CustomReportTemplate {
+  id: string;
+  name: string;
+  report_type: string;
+  config_json: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SaveCustomReportTemplateInput {
+  id?: string | null;
+  name: string;
+  report_type: string;
+  config_json: string;
+}
+
+export interface EntityCrmNote {
+  id: string;
+  entity_type: string;
+  entity_id: string;
+  note_type: string;
+  body: string;
+  due_date: string | null;
+  completed: boolean;
+  created_at: string;
+}
+
+export interface NewEntityCrmNoteInput {
+  entity_type: string;
+  entity_id: string;
+  note_type: string;
+  body: string;
+  due_date?: string | null;
+}
+
+export interface EntityCenterTxnRow {
+  id: string;
+  doc_type: string;
+  doc_number: string;
+  txn_date: string;
+  amount_cents: number;
+  open_balance_cents: number;
+  status: string;
+  memo: string;
+}
+
+export interface EntityCenterDossier {
+  entity_type: string;
+  entity_id: string;
+  display_name: string;
+  subtitle: string;
+  email: string;
+  phone: string;
+  address: string;
+  open_balance_cents: number;
+  transactions: EntityCenterTxnRow[];
+  notes: EntityCrmNote[];
+  attachments_count: number;
+}
+
+export interface BatchEnterRow {
+  txn_date: string;
+  doc_number: string;
+  counterparty: string;
+  primary_account_id: string;
+  offset_account_id: string;
+  amount_cents: number;
+  memo: string;
+}
+
+export interface BatchEnterInput {
+  txn_type: string;
+  rows: BatchEnterRow[];
+}
+
+export interface BatchEnterResult {
+  created_count: number;
+  created_entry_ids: string[];
+  errors: string[];
+}
+
+export interface CdrCheckItem {
+  code: string;
+  severity: string;
+  title: string;
+  count: number;
+  amount_cents: number;
+  detail: string;
+}
+
+export interface ClientDataReviewReport {
+  as_of_date: string;
+  checks: CdrCheckItem[];
+  total_issues: number;
+}
+
+export interface BulkCleanupResult {
+  affected_count: number;
+  total_amount_cents: number;
+  journal_entry_ids: string[];
+  summary: string;
+}
+
+export interface VoidedDeletedRow {
+  id: string;
+  action: string;
+  entity_type: string;
+  entity_id: string;
+  summary: string;
+  actor: string;
+  timestamp: string;
+  diff_json: string | null;
+}
+
+// ── Multi-Warehouse Advanced Inventory & Granular RBAC ──
+
+export interface WarehouseRecord {
+  id: string;
+  code: string;
+  name: string;
+  address: string;
+  is_default: boolean;
+  active: boolean;
+}
+
+export interface UpsertWarehouseInput {
+  id?: string | null;
+  code: string;
+  name: string;
+  address: string;
+  is_default: boolean;
+  active: boolean;
+}
+
+export interface SetWarehouseStockInput {
+  warehouse_id: string;
+  item_id: string;
+  bin_location: string;
+  qty_on_hand: number;
+  reorder_point: number;
+  unit_cost_cents: number;
+}
+
+export interface WarehouseStockRow {
+  warehouse_id: string;
+  warehouse_name: string;
+  item_id: string;
+  item_name: string;
+  sku: string;
+  bin_location: string;
+  qty_on_hand: number;
+  reorder_point: number;
+  unit_cost_cents: number;
+  valuation_cents: number;
+  below_reorder: boolean;
+}
+
+export interface WarehouseStockMatrix {
+  costing_method: string;
+  total_qty: number;
+  total_valuation_cents: number;
+  shortage_count: number;
+  rows: WarehouseStockRow[];
+}
+
+export interface WarehouseTransferInput {
+  transfer_date: string;
+  from_warehouse_id: string;
+  to_warehouse_id: string;
+  item_id: string;
+  qty: number;
+  memo: string;
+}
+
+export interface WarehouseTransferRecord {
+  id: string;
+  transfer_date: string;
+  from_warehouse_id: string;
+  to_warehouse_id: string;
+  item_id: string;
+  qty: number;
+  unit_cost_cents: number;
+  memo: string;
+}
+
+export interface LandedCostAllocationLine {
+  item_id: string;
+  warehouse_id: string;
+  weight_or_value: number;
+}
+
+export interface LandedCostInput {
+  applied_date: string;
+  bill_ref: string;
+  cost_category: string;
+  total_cost_cents: number;
+  inventory_asset_account_id: string;
+  offset_account_id: string;
+  allocations: LandedCostAllocationLine[];
+}
+
+export interface LandedCostRecord {
+  id: string;
+  applied_date: string;
+  bill_ref: string;
+  cost_category: string;
+  total_cost_cents: number;
+  journal_entry_id: string;
+  allocated_items_json: string;
+}
+
+export interface ReorderPoLineSummary {
+  item_id: string;
+  item_name: string;
+  warehouse_name: string;
+  order_qty: number;
+  unit_cost_cents: number;
+  line_total_cents: number;
+}
+
+export interface ReorderPoGenerationResult {
+  po_id: string;
+  po_number: string;
+  vendor_id: string;
+  total_cents: number;
+  lines: ReorderPoLineSummary[];
+}
+
+export interface RoleModulePermission {
+  role: string;
+  module: string;
+  can_view: boolean;
+  can_create: boolean;
+  can_edit: boolean;
+  can_delete: boolean;
+  can_approve: boolean;
+}
+
+export interface SaveRolePermissionInput {
+  role: string;
+  module: string;
+  can_view: boolean;
+  can_create: boolean;
+  can_edit: boolean;
+  can_delete: boolean;
+  can_approve: boolean;
+}
+
 

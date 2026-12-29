@@ -74,12 +74,19 @@ interface Props {
   initialSubTab?: ReportSubTab;
   onOpenRegister: (accountId: string) => void;
   onInspectJournalEntry: (entryId: string) => void;
+  onQuickZoomAccount?: (
+    accountId: string,
+    accountLabel?: string,
+    dateFrom?: string,
+    dateTo?: string
+  ) => void;
 }
 
 export const ReportsView: React.FC<Props> = ({
   initialSubTab = "PNL",
   onOpenRegister,
   onInspectJournalEntry,
+  onQuickZoomAccount,
 }) => {
   const [reportTab, setReportTab] = useState<ReportSubTab>(initialSubTab);
   const [engine, setEngine] = useState<ReportEngine>("DuckDb");
@@ -909,7 +916,7 @@ export const ReportsView: React.FC<Props> = ({
               </h3>
               <p className="text-xs text-slate-400">
                 Period {activePnl.start_date} through {activePnl.end_date} ·
-                Click any account row to QuickZoom into its Register
+                Click any account row to QuickZoom transactions
               </p>
             </div>
             <div className="text-right">
@@ -941,6 +948,12 @@ export const ReportsView: React.FC<Props> = ({
               }
               showPctOfIncome
               onOpenRegister={onOpenRegister}
+              onQuickZoomAccount={
+                onQuickZoomAccount
+                  ? (id, label) =>
+                      onQuickZoomAccount(id, label, startDate, endDate)
+                  : undefined
+              }
             />
 
             {/* Cost of Goods Sold */}
@@ -956,6 +969,12 @@ export const ReportsView: React.FC<Props> = ({
                 }
                 showPctOfIncome
                 onOpenRegister={onOpenRegister}
+                onQuickZoomAccount={
+                  onQuickZoomAccount
+                    ? (id, label) =>
+                        onQuickZoomAccount(id, label, startDate, endDate)
+                    : undefined
+                }
               />
             )}
 
@@ -981,6 +1000,12 @@ export const ReportsView: React.FC<Props> = ({
               }
               showPctOfIncome
               onOpenRegister={onOpenRegister}
+              onQuickZoomAccount={
+                onQuickZoomAccount
+                  ? (id, label) =>
+                      onQuickZoomAccount(id, label, startDate, endDate)
+                  : undefined
+              }
             />
 
             {/* Net Ordinary Income */}
@@ -1010,6 +1035,12 @@ export const ReportsView: React.FC<Props> = ({
                 }
                 showPctOfIncome
                 onOpenRegister={onOpenRegister}
+                onQuickZoomAccount={
+                  onQuickZoomAccount
+                    ? (id, label) =>
+                        onQuickZoomAccount(id, label, startDate, endDate)
+                    : undefined
+                }
               />
             )}
             {activePnl.other_expense_rows.length > 0 && (
@@ -1028,6 +1059,12 @@ export const ReportsView: React.FC<Props> = ({
                 }
                 showPctOfIncome
                 onOpenRegister={onOpenRegister}
+                onQuickZoomAccount={
+                  onQuickZoomAccount
+                    ? (id, label) =>
+                        onQuickZoomAccount(id, label, startDate, endDate)
+                    : undefined
+                }
               />
             )}
 
@@ -1568,6 +1605,12 @@ export const ReportsView: React.FC<Props> = ({
                     : undefined
                 }
                 onOpenRegister={onOpenRegister}
+                onQuickZoomAccount={
+                  onQuickZoomAccount
+                    ? (id, label) =>
+                        onQuickZoomAccount(id, label, undefined, asOfDate)
+                    : undefined
+                }
               />
 
               {activeBs.fixed_asset_rows.length > 0 && (
@@ -1585,6 +1628,12 @@ export const ReportsView: React.FC<Props> = ({
                       : undefined
                   }
                   onOpenRegister={onOpenRegister}
+                  onQuickZoomAccount={
+                    onQuickZoomAccount
+                      ? (id, label) =>
+                          onQuickZoomAccount(id, label, undefined, asOfDate)
+                      : undefined
+                  }
                 />
               )}
 
@@ -1603,6 +1652,12 @@ export const ReportsView: React.FC<Props> = ({
                       : undefined
                   }
                   onOpenRegister={onOpenRegister}
+                  onQuickZoomAccount={
+                    onQuickZoomAccount
+                      ? (id, label) =>
+                          onQuickZoomAccount(id, label, undefined, asOfDate)
+                      : undefined
+                  }
                 />
               )}
 
@@ -1638,6 +1693,12 @@ export const ReportsView: React.FC<Props> = ({
                     : undefined
                 }
                 onOpenRegister={onOpenRegister}
+                onQuickZoomAccount={
+                  onQuickZoomAccount
+                    ? (id, label) =>
+                        onQuickZoomAccount(id, label, undefined, asOfDate)
+                    : undefined
+                }
               />
 
               {activeBs.long_term_liability_rows.length > 0 && (
@@ -1657,6 +1718,12 @@ export const ReportsView: React.FC<Props> = ({
                       : undefined
                   }
                   onOpenRegister={onOpenRegister}
+                  onQuickZoomAccount={
+                    onQuickZoomAccount
+                      ? (id, label) =>
+                          onQuickZoomAccount(id, label, undefined, asOfDate)
+                      : undefined
+                  }
                 />
               )}
 
@@ -1678,18 +1745,28 @@ export const ReportsView: React.FC<Props> = ({
                   {filterStmtRows(activeBs.equity_rows).map((row) => (
                     <div
                       key={row.account_id}
-                      onClick={() => onOpenRegister(row.account_id)}
-                      className="px-4 py-2.5 flex items-center justify-between hover:bg-slate-800/40 cursor-pointer"
+                      onClick={() =>
+                        onQuickZoomAccount
+                          ? onQuickZoomAccount(
+                              row.account_id,
+                              `${row.account_code} ${row.account_name}`,
+                              undefined,
+                              asOfDate
+                            )
+                          : onOpenRegister(row.account_id)
+                      }
+                      title="Click to QuickZoom transactions"
+                      className="group px-4 py-2.5 flex items-center justify-between hover:bg-slate-800/40 cursor-pointer"
                     >
                       <div>
                         <span className="font-mono text-emerald-400 mr-2">
                           {row.account_code}
                         </span>
-                        <span className="text-slate-200 font-medium">
+                        <span className="text-slate-200 font-medium group-hover:underline">
                           {row.account_name}
                         </span>
                       </div>
-                      <span className="font-mono text-slate-100">
+                      <span className="font-mono text-slate-100 group-hover:underline">
                         {formatCents(row.amount_cents)}
                       </span>
                     </div>
@@ -2336,13 +2413,23 @@ export const ReportsView: React.FC<Props> = ({
                   .map((row) => (
                     <tr
                       key={row.account_id}
-                      onClick={() => onOpenRegister(row.account_id)}
-                      className="hover:bg-slate-800/50 transition-colors cursor-pointer"
+                      onClick={() =>
+                        onQuickZoomAccount
+                          ? onQuickZoomAccount(
+                              row.account_id,
+                              `${row.account_code} ${row.account_name}`,
+                              undefined,
+                              asOfDate
+                            )
+                          : onOpenRegister(row.account_id)
+                      }
+                      title="Click to QuickZoom transactions"
+                      className="group hover:bg-slate-800/50 transition-colors cursor-pointer"
                     >
                       <td className="py-3 px-4 font-mono text-xs font-semibold text-emerald-400">
                         {row.account_code}
                       </td>
-                      <td className="py-3 px-4 font-medium text-slate-100">
+                      <td className="py-3 px-4 font-medium text-slate-100 group-hover:underline">
                         {row.account_name}
                       </td>
                       <td className="py-3 px-4 text-xs text-slate-300">
@@ -2351,10 +2438,10 @@ export const ReportsView: React.FC<Props> = ({
                       <td className="py-3 px-4 text-xs text-slate-400">
                         {formatSubtypeLabel(row.account_subtype)}
                       </td>
-                      <td className="py-3 px-4 text-right font-mono text-sm text-emerald-300 tabular-nums">
+                      <td className="py-3 px-4 text-right font-mono text-sm text-emerald-300 tabular-nums group-hover:underline">
                         {formatCents(row.debit_balance_cents, true)}
                       </td>
-                      <td className="py-3 px-4 text-right font-mono text-sm text-sky-300 tabular-nums">
+                      <td className="py-3 px-4 text-right font-mono text-sm text-sky-300 tabular-nums group-hover:underline">
                         {formatCents(row.credit_balance_cents, true)}
                       </td>
                     </tr>
@@ -2562,6 +2649,7 @@ const StatementSection: React.FC<{
   priorTotalCents?: number;
   showPctOfIncome?: boolean;
   onOpenRegister: (accountId: string) => void;
+  onQuickZoomAccount?: (accountId: string, accountLabel?: string) => void;
 }> = ({
   title,
   rows,
@@ -2571,6 +2659,7 @@ const StatementSection: React.FC<{
   priorTotalCents,
   showPctOfIncome = false,
   onOpenRegister,
+  onQuickZoomAccount,
 }) => {
   const priorMap = new Map<string, number>();
   if (priorRows) {
@@ -2608,19 +2697,27 @@ const StatementSection: React.FC<{
             return (
               <div
                 key={row.account_id}
-                onClick={() => onOpenRegister(row.account_id)}
-                className="px-4 py-2.5 flex items-center justify-between hover:bg-slate-800/40 cursor-pointer transition"
+                onClick={() =>
+                  onQuickZoomAccount
+                    ? onQuickZoomAccount(
+                        row.account_id,
+                        `${row.account_code} ${row.account_name}`
+                      )
+                    : onOpenRegister(row.account_id)
+                }
+                title="Click to QuickZoom transactions"
+                className="group px-4 py-2.5 flex items-center justify-between hover:bg-slate-800/40 cursor-pointer transition"
               >
                 <div>
                   <span className="font-mono text-emerald-400 mr-2">
                     {row.account_code}
                   </span>
-                  <span className="text-slate-200 font-medium">
+                  <span className="text-slate-200 font-medium group-hover:underline">
                     {row.account_name}
                   </span>
                 </div>
                 <div className="flex items-center gap-4 font-mono">
-                  <span className="text-slate-100">
+                  <span className="text-slate-100 group-hover:underline">
                     {formatCents(row.amount_cents)}
                   </span>
                   {hasPrior && (

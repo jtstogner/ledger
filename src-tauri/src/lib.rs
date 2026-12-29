@@ -56,16 +56,30 @@ use ledger_storage::enterprise_parity::{
     PostFxRevaluationInput,
 };
 use ledger_storage::{
+    execute_prepared_connection_test, execute_prepared_list_llm_models, execute_prepared_llm_call,
     inspect_csv_headers as storage_inspect_csv_headers, is_backup_due, AccountTaxMapping,
-    AppUpdateStatus, AuditLogEntry, BackupScheduleConfig, BillCalendarReport,
-    CreateSplitTransactionInput, CsvColumnMapping, CsvHeaderInspection, EmailOutboxLogEntry,
-    EmailSettings, Form1099FilingSummary, InitCompanyInput, InvestmentHolding,
-    LedgerArchiveImportResult, LedgerArchivePreview, LedgerExportFilter, LedgerStorage,
-    NetWorthSnapshot, OverdueInvoiceReminder, QbDuplicateReport, QbExportScope,
-    QbExportValidationReport, QbImportCommitResult, QbImportPreview, QboApiConfigSummary,
-    QboSyncResult, RecordEmailDispatchInput, SaveBackupScheduleInput, SaveQboApiConfigInput,
-    SaveScannerSettingsInput, ScanReceiptInput, ScannedReceiptDraft, ScannerSettings,
-    TaxLineSummaryReport, UpsertInvestmentHoldingInput, UpsertTaxMappingInput,
+    AgentChatInput, AgentChatResponse, AgentCustomPrompt, AgentMessageRecord, AgentProposal,
+    AgentSessionSummary, AmortizationRow, AppUpdateStatus, AuditLogEntry, BackupScheduleConfig,
+    BatchEnterInput, BatchEnterResult, BillCalendarReport, BulkCleanupResult,
+    ClientDataReviewReport, ComparativeFinancialReport, Compliance1099Report,
+    CreateSplitTransactionInput, CsvColumnMapping, CsvHeaderInspection, CustomReportTemplate,
+    EmailOutboxLogEntry, EmailSettings, EntityCenterDossier, EntityCrmNote, Form1099FilingSummary,
+    Form940Summary, Form941Summary, InitCompanyInput, InvestmentHolding, LandedCostInput,
+    LandedCostRecord, LedgerArchiveImportResult, LedgerArchivePreview, LedgerExportFilter,
+    LedgerStorage, ListLlmModelsInput, ListLlmModelsResult, LlmConnectionTestResult,
+    LlmProviderConfigSummary, LoanPaymentRecord,
+    LoanRecord, MonthEndAuditReport, NachaBatchInput, NetWorthSnapshot, NewEntityCrmNoteInput,
+    NewLoanInput, OverdueInvoiceReminder, PayrollCalcInput, PayrollTaxBreakdown,
+    PayrollTaxRunRecord, QbDuplicateReport, QbExportScope, QbExportValidationReport,
+    QbImportCommitResult, QbImportPreview, QboApiConfigSummary, QboSyncResult,
+    QuickZoomDrilldownReport, RecordEmailDispatchInput, RecordLoanPaymentInput,
+    ReorderPoGenerationResult, RoleModulePermission, RunFullPayrollInput, SaveAgentPromptInput,
+    SaveBackupScheduleInput, SaveCustomReportTemplateInput, SaveLlmProviderConfigInput,
+    SaveQboApiConfigInput, SaveRolePermissionInput, SaveScannerSettingsInput, ScanReceiptInput,
+    ScannedReceiptDraft, ScannerSettings, SetWarehouseStockInput, TaxLineSummaryReport,
+    UpsertInvestmentHoldingInput, UpsertTaxMappingInput, UpsertWarehouseInput, VendorW9Input,
+    VendorW9Record, VoidedDeletedRow, W2W3SummaryReport, WarehouseRecord, WarehouseStockMatrix,
+    WarehouseStockRow, WarehouseTransferInput, WarehouseTransferRecord,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -5202,6 +5216,832 @@ fn get_os_theme(window: tauri::Window) -> String {
     }
 }
 
+// ============================================================================
+// LLM Agent Commands (16)
+// ============================================================================
+
+#[tauri::command]
+fn get_llm_provider_config(
+    state: State<'_, AppState>,
+) -> Result<LlmProviderConfigSummary, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage.get_llm_provider_config().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn save_llm_provider_config(
+    state: State<'_, AppState>,
+    input: SaveLlmProviderConfigInput,
+) -> Result<LlmProviderConfigSummary, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .save_llm_provider_config(input)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn test_llm_provider_connection(
+    state: State<'_, AppState>,
+) -> Result<LlmConnectionTestResult, String> {
+    let prepared = {
+        let storage = state
+            .storage
+            .lock()
+            .map_err(|_| "Failed to lock storage mutex".to_string())?;
+        storage
+            .prepare_llm_connection_test()
+            .map_err(|e| e.to_string())?
+    };
+    tauri::async_runtime::spawn_blocking(move || execute_prepared_connection_test(prepared))
+        .await
+        .map_err(|e| format!("Task join error: {e}"))
+}
+
+#[tauri::command]
+async fn list_llm_provider_models(
+    state: State<'_, AppState>,
+    input: Option<ListLlmModelsInput>,
+) -> Result<ListLlmModelsResult, String> {
+    let prepared = {
+        let storage = state.storage.lock().map_err(|e| e.to_string())?;
+        storage
+            .prepare_list_llm_models(input)
+            .map_err(|e| e.to_string())?
+    };
+    tauri::async_runtime::spawn_blocking(move || execute_prepared_list_llm_models(prepared))
+        .await
+        .map_err(|e| format!("Task join error: {e}"))
+}
+
+#[tauri::command]
+fn execute_agent_readonly_tool(
+    state: State<'_, AppState>,
+    tool_name: String,
+    args: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .execute_agent_readonly_tool(&tool_name, &args)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_agent_sessions(state: State<'_, AppState>) -> Result<Vec<AgentSessionSummary>, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage.list_agent_sessions().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_agent_session_messages(
+    state: State<'_, AppState>,
+    session_id: String,
+) -> Result<Vec<AgentMessageRecord>, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .get_agent_session_messages(&session_id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn run_agent_chat_turn(
+    state: State<'_, AppState>,
+    input: AgentChatInput,
+) -> Result<AgentChatResponse, String> {
+    let prepared = {
+        let mut storage = state
+            .storage
+            .lock()
+            .map_err(|_| "Failed to lock storage mutex".to_string())?;
+        storage
+            .prepare_agent_chat_turn(input)
+            .map_err(|e| e.to_string())?
+    };
+    let remote_result = match prepared.remote_call.clone() {
+        Some(call) => {
+            let res = tauri::async_runtime::spawn_blocking(move || {
+                execute_prepared_llm_call(&call).map_err(|e| e.to_string())
+            })
+            .await
+            .map_err(|e| format!("Task join error: {e}"))?;
+            Some(res)
+        }
+        None => None,
+    };
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .finalize_agent_chat_turn(prepared, remote_result)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_agent_proposals(
+    state: State<'_, AppState>,
+    status_filter: Option<String>,
+) -> Result<Vec<AgentProposal>, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .list_agent_proposals(status_filter.as_deref())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn approve_agent_proposal(
+    state: State<'_, AppState>,
+    proposal_id: String,
+) -> Result<AgentProposal, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .approve_agent_proposal(&proposal_id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn reject_agent_proposal(
+    state: State<'_, AppState>,
+    proposal_id: String,
+    reason: Option<String>,
+) -> Result<AgentProposal, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .reject_agent_proposal(&proposal_id, reason.as_deref())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn categorize_bank_feed_with_agent(
+    state: State<'_, AppState>,
+    max_items: usize,
+) -> Result<Vec<AgentProposal>, String> {
+    let prepared = {
+        let storage = state
+            .storage
+            .lock()
+            .map_err(|_| "Failed to lock storage mutex".to_string())?;
+        storage
+            .prepare_bank_feed_categorization(max_items)
+            .map_err(|e| e.to_string())?
+    };
+    let remote_result = match prepared.remote_call.clone() {
+        Some(call) => {
+            let res = tauri::async_runtime::spawn_blocking(move || {
+                execute_prepared_llm_call(&call).map_err(|e| e.to_string())
+            })
+            .await
+            .map_err(|e| format!("Task join error: {e}"))?;
+            Some(res)
+        }
+        None => None,
+    };
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .finalize_bank_feed_categorization(prepared, remote_result)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn extract_receipt_with_vision_llm(
+    state: State<'_, AppState>,
+    file_name: String,
+    mime_type: String,
+    base64_data: String,
+) -> Result<AgentProposal, String> {
+    let prepared = {
+        let storage = state
+            .storage
+            .lock()
+            .map_err(|_| "Failed to lock storage mutex".to_string())?;
+        storage
+            .prepare_receipt_vision_extraction(&file_name, &mime_type, &base64_data)
+            .map_err(|e| e.to_string())?
+    };
+    let remote_result = match prepared.remote_call.clone() {
+        Some(call) => {
+            let res = tauri::async_runtime::spawn_blocking(move || {
+                execute_prepared_llm_call(&call).map_err(|e| e.to_string())
+            })
+            .await
+            .map_err(|e| format!("Task join error: {e}"))?;
+            Some(res)
+        }
+        None => None,
+    };
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .finalize_receipt_vision_extraction(prepared, remote_result)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn run_month_end_anomaly_audit(
+    state: State<'_, AppState>,
+    as_of_date: String,
+) -> Result<MonthEndAuditReport, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .run_month_end_anomaly_audit(&as_of_date)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_agent_prompts(state: State<'_, AppState>) -> Result<Vec<AgentCustomPrompt>, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage.list_agent_prompts().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn save_agent_prompt(
+    state: State<'_, AppState>,
+    input: SaveAgentPromptInput,
+) -> Result<AgentCustomPrompt, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage.save_agent_prompt(input).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn delete_agent_prompt(state: State<'_, AppState>, prompt_id: String) -> Result<(), String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .delete_agent_prompt(&prompt_id)
+        .map_err(|e| e.to_string())
+}
+
+// ============================================================================
+// Payroll, Tax, ACH, W-9/1099 & Loans Commands (14)
+// ============================================================================
+
+#[tauri::command]
+fn calculate_payroll_withholding(input: PayrollCalcInput) -> PayrollTaxBreakdown {
+    ledger_storage::calculate_payroll_withholding(&input)
+}
+
+#[tauri::command]
+fn run_full_payroll_v2(
+    state: State<'_, AppState>,
+    input: RunFullPayrollInput,
+) -> Result<PayrollTaxRunRecord, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .run_full_payroll_v2(input)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_payroll_tax_runs(
+    state: State<'_, AppState>,
+    year: Option<i32>,
+) -> Result<Vec<PayrollTaxRunRecord>, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage.list_payroll_tax_runs(year).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn generate_form_941_summary(
+    state: State<'_, AppState>,
+    year: i32,
+    quarter: u8,
+) -> Result<Form941Summary, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .generate_form_941_summary(year, quarter)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn generate_form_940_summary(
+    state: State<'_, AppState>,
+    year: i32,
+) -> Result<Form940Summary, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .generate_form_940_summary(year)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn generate_w2_w3_summaries(
+    state: State<'_, AppState>,
+    year: i32,
+) -> Result<W2W3SummaryReport, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .generate_w2_w3_summaries(year)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn export_nacha_ach_file(
+    state: State<'_, AppState>,
+    input: NachaBatchInput,
+) -> Result<String, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .export_nacha_ach_file(input)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn upsert_vendor_w9(
+    state: State<'_, AppState>,
+    input: VendorW9Input,
+) -> Result<VendorW9Record, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage.upsert_vendor_w9(input).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_vendor_w9s(state: State<'_, AppState>) -> Result<Vec<VendorW9Record>, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage.list_vendor_w9s().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_1099_compliance_report(
+    state: State<'_, AppState>,
+    year: i32,
+) -> Result<Compliance1099Report, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .get_1099_compliance_report(year)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn create_loan(
+    state: State<'_, AppState>,
+    input: NewLoanInput,
+) -> Result<LoanRecord, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage.create_loan(input).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_loans(state: State<'_, AppState>) -> Result<Vec<LoanRecord>, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage.list_loans().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn generate_amortization_schedule(
+    state: State<'_, AppState>,
+    loan_id: String,
+) -> Result<Vec<AmortizationRow>, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .generate_amortization_schedule(&loan_id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn record_loan_payment(
+    state: State<'_, AppState>,
+    input: RecordLoanPaymentInput,
+) -> Result<LoanPaymentRecord, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .record_loan_payment(input)
+        .map_err(|e| e.to_string())
+}
+
+// ============================================================================
+// QuickZoom, Comparative Reports, Centers, Batch Enter & CDR Commands (14)
+// ============================================================================
+
+#[tauri::command]
+fn get_account_drilldown_transactions(
+    state: State<'_, AppState>,
+    account_id: String,
+    date_from: Option<String>,
+    date_to: Option<String>,
+) -> Result<QuickZoomDrilldownReport, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .get_account_drilldown_transactions(
+            &account_id,
+            date_from.as_deref(),
+            date_to.as_deref(),
+        )
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_comparative_financial_report(
+    state: State<'_, AppState>,
+    report_type: String,
+    current_from: String,
+    current_to: String,
+    prior_from: String,
+    prior_to: String,
+) -> Result<ComparativeFinancialReport, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .get_comparative_financial_report(
+            &report_type,
+            &current_from,
+            &current_to,
+            &prior_from,
+            &prior_to,
+        )
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_custom_report_templates(
+    state: State<'_, AppState>,
+) -> Result<Vec<CustomReportTemplate>, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .list_custom_report_templates()
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn save_custom_report_template(
+    state: State<'_, AppState>,
+    input: SaveCustomReportTemplateInput,
+) -> Result<CustomReportTemplate, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .save_custom_report_template(input)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn delete_custom_report_template(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<(), String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .delete_custom_report_template(&id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_entity_center_dossier(
+    state: State<'_, AppState>,
+    entity_type: String,
+    entity_id: String,
+) -> Result<EntityCenterDossier, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .get_entity_center_dossier(&entity_type, &entity_id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn add_entity_crm_note(
+    state: State<'_, AppState>,
+    input: NewEntityCrmNoteInput,
+) -> Result<EntityCrmNote, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .add_entity_crm_note(input)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn toggle_entity_todo(
+    state: State<'_, AppState>,
+    note_id: String,
+    completed: bool,
+) -> Result<(), String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .toggle_entity_todo(&note_id, completed)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn delete_entity_crm_note(
+    state: State<'_, AppState>,
+    note_id: String,
+) -> Result<(), String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .delete_entity_crm_note(&note_id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn batch_enter_transactions(
+    state: State<'_, AppState>,
+    input: BatchEnterInput,
+) -> Result<BatchEnterResult, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .batch_enter_transactions(input)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn run_client_data_review(
+    state: State<'_, AppState>,
+    as_of_date: String,
+) -> Result<ClientDataReviewReport, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .run_client_data_review(&as_of_date)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn bulk_write_off_small_invoices(
+    state: State<'_, AppState>,
+    max_balance_cents: i64,
+    write_off_date: String,
+    bad_debt_account_id: String,
+) -> Result<BulkCleanupResult, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .bulk_write_off_small_invoices(max_balance_cents, &write_off_date, &bad_debt_account_id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn clear_undeposited_funds_batch(
+    state: State<'_, AppState>,
+    deposit_account_id: String,
+    deposit_date: String,
+) -> Result<BulkCleanupResult, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .clear_undeposited_funds_batch(&deposit_account_id, &deposit_date)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_voided_deleted_transactions_report(
+    state: State<'_, AppState>,
+    date_from: Option<String>,
+    date_to: Option<String>,
+) -> Result<Vec<VoidedDeletedRow>, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .get_voided_deleted_transactions_report(date_from.as_deref(), date_to.as_deref())
+        .map_err(|e| e.to_string())
+}
+
+// ============================================================================
+// Advanced Inventory & RBAC Commands (10)
+// ============================================================================
+
+#[tauri::command]
+fn list_warehouses(state: State<'_, AppState>) -> Result<Vec<WarehouseRecord>, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage.list_warehouses().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn upsert_warehouse(
+    state: State<'_, AppState>,
+    input: UpsertWarehouseInput,
+) -> Result<WarehouseRecord, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage.upsert_warehouse(input).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn set_warehouse_item_stock(
+    state: State<'_, AppState>,
+    input: SetWarehouseStockInput,
+) -> Result<WarehouseStockRow, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .set_warehouse_item_stock(input)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_warehouse_stock_matrix(
+    state: State<'_, AppState>,
+    costing_method: Option<String>,
+) -> Result<WarehouseStockMatrix, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .get_warehouse_stock_matrix(costing_method.as_deref())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn transfer_inventory_between_warehouses(
+    state: State<'_, AppState>,
+    input: WarehouseTransferInput,
+) -> Result<WarehouseTransferRecord, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .transfer_inventory_between_warehouses(input)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn apply_landed_cost(
+    state: State<'_, AppState>,
+    input: LandedCostInput,
+) -> Result<LandedCostRecord, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage.apply_landed_cost(input).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn generate_reorder_purchase_orders(
+    state: State<'_, AppState>,
+    vendor_id: String,
+    po_date: String,
+) -> Result<ReorderPoGenerationResult, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .generate_reorder_purchase_orders(&vendor_id, &po_date)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_role_permissions(
+    state: State<'_, AppState>,
+) -> Result<Vec<RoleModulePermission>, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage.list_role_permissions().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn save_role_permission(
+    state: State<'_, AppState>,
+    input: SaveRolePermissionInput,
+) -> Result<RoleModulePermission, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .save_role_permission(input)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn check_role_permission(
+    state: State<'_, AppState>,
+    role: String,
+    module: String,
+    action: String,
+) -> Result<bool, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .check_role_permission(&role, &module, &action)
+        .map_err(|e| e.to_string())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let preferences_dir = resolve_ledger_preferences_dir();
@@ -5592,6 +6432,61 @@ pub fn run() {
             generate_sample_qb_file,
             list_audit_logs,
             get_os_theme,
+            get_llm_provider_config,
+            save_llm_provider_config,
+            test_llm_provider_connection,
+            list_llm_provider_models,
+            execute_agent_readonly_tool,
+            list_agent_sessions,
+            get_agent_session_messages,
+            run_agent_chat_turn,
+            list_agent_proposals,
+            approve_agent_proposal,
+            reject_agent_proposal,
+            categorize_bank_feed_with_agent,
+            extract_receipt_with_vision_llm,
+            run_month_end_anomaly_audit,
+            list_agent_prompts,
+            save_agent_prompt,
+            delete_agent_prompt,
+            calculate_payroll_withholding,
+            run_full_payroll_v2,
+            list_payroll_tax_runs,
+            generate_form_941_summary,
+            generate_form_940_summary,
+            generate_w2_w3_summaries,
+            export_nacha_ach_file,
+            upsert_vendor_w9,
+            list_vendor_w9s,
+            get_1099_compliance_report,
+            create_loan,
+            list_loans,
+            generate_amortization_schedule,
+            record_loan_payment,
+            get_account_drilldown_transactions,
+            get_comparative_financial_report,
+            list_custom_report_templates,
+            save_custom_report_template,
+            delete_custom_report_template,
+            get_entity_center_dossier,
+            add_entity_crm_note,
+            toggle_entity_todo,
+            delete_entity_crm_note,
+            batch_enter_transactions,
+            run_client_data_review,
+            bulk_write_off_small_invoices,
+            clear_undeposited_funds_batch,
+            get_voided_deleted_transactions_report,
+            list_warehouses,
+            upsert_warehouse,
+            set_warehouse_item_stock,
+            get_warehouse_stock_matrix,
+            transfer_inventory_between_warehouses,
+            apply_landed_cost,
+            generate_reorder_purchase_orders,
+            list_role_permissions,
+            save_role_permission,
+            check_role_permission,
         ]);
 
     if let Err(err) = app_result.run(tauri::generate_context!()) {
