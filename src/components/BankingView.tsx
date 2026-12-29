@@ -5,12 +5,15 @@ import {
   Check,
   CheckCircle2,
   CheckSquare,
+  ChevronDown,
+  ChevronUp,
   Download,
   FileCode2,
   History,
   Landmark,
   Link2,
   Plus,
+  Receipt,
   RefreshCw,
   Scale,
   Search,
@@ -29,6 +32,7 @@ import {
   BankFeedRule,
   BankReconciliationRecord,
   FundsTransferRecord,
+  ReceiptBankFeedMatch,
   ReconciliationWorkspace,
   formatCents,
   parseDollarsToCents,
@@ -125,6 +129,15 @@ export const BankingView: React.FC<Props> = ({
   const [rowPayeeOverrides, setRowPayeeOverrides] = useState<
     Record<string, string>
   >({});
+
+  // --- Receipt Auto-Match State ---
+  const [receiptMatches, setReceiptMatches] = useState<ReceiptBankFeedMatch[]>(
+    []
+  );
+  const [receiptMatchesOpen, setReceiptMatchesOpen] = useState<boolean>(false);
+  const [receiptMatchesLoading, setReceiptMatchesLoading] =
+    useState<boolean>(false);
+  const [linkingMatchKey, setLinkingMatchKey] = useState<string | null>(null);
 
   // --- Rules State ---
   const [rules, setRules] = useState<BankFeedRule[]>([]);
@@ -226,6 +239,49 @@ export const BankingView: React.FC<Props> = ({
       loadWorkspaceAndData(selectedAccountId, statementDate);
     }
   }, [selectedAccountId, statementDate]);
+
+  const loadReceiptMatches = async () => {
+    setReceiptMatchesLoading(true);
+    try {
+      const matches = await ledgerApi.findReceiptBankFeedMatches(5, 100);
+      setReceiptMatches(matches);
+      if (matches.length > 0) {
+        setReceiptMatchesOpen(true);
+      }
+    } catch {
+      // keep existing state if command fails
+    } finally {
+      setReceiptMatchesLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (subTab === "BANK_FEEDS") {
+      void loadReceiptMatches();
+    }
+  }, [subTab]);
+
+  const handleLinkReceiptMatch = async (match: ReceiptBankFeedMatch) => {
+    const key = `${match.attachment_id}::${match.bank_feed_item_id}`;
+    setLinkingMatchKey(key);
+    setError(null);
+    setBanner(null);
+    try {
+      const result = await ledgerApi.confirmReceiptBankMatch(
+        match.attachment_id,
+        match.bank_feed_item_id
+      );
+      setBanner(
+        `Linked receipt "${match.attachment_file_name}" to "${match.bank_payee_name}" (${formatCents(match.bank_amount_cents)}, ${Math.round(result.confidence * 100)}% confidence).`
+      );
+      await loadReceiptMatches();
+      await onDataChanged();
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setLinkingMatchKey(null);
+    }
+  };
 
   // --- Live Reconciliation Math ---
   const reconSummary = useMemo(() => {
@@ -1262,6 +1318,151 @@ export const BankingView: React.FC<Props> = ({
                   Refresh Sample Web Connect (.QBO)
                 </button>
               </div>
+            </div>
+
+            {/* Collapsible Receipt Auto-Match Drawer */}
+            <div className="rounded-2xl border border-slate-800 bg-slate-900/65 overflow-hidden">
+              <div className="px-4 py-3 flex items-center justify-between gap-3 bg-slate-900/90">
+                <button
+                  type="button"
+                  onClick={() => setReceiptMatchesOpen((o) => !o)}
+                  className="flex items-center gap-2.5 text-left cursor-pointer group"
+                >
+                  <Receipt className="w-4 h-4 text-violet-400" />
+                  <span className="text-xs font-bold text-white group-hover:text-violet-200 transition">
+                    Receipt Auto-Match
+                  </span>
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-bold border ${
+                      receiptMatches.length > 0
+                        ? "bg-violet-500/15 text-violet-300 border-violet-500/35"
+                        : "bg-slate-800 text-slate-400 border-slate-700"
+                    }`}
+                  >
+                    {receiptMatches.length} suggested
+                  </span>
+                  <span className="text-[11px] text-slate-500 hidden sm:inline">
+                    Matches uploaded receipts within ±5 days &amp; ±$1.00
+                  </span>
+                  {receiptMatchesOpen ? (
+                    <ChevronUp className="w-4 h-4 text-slate-400" />
+                  ) : (
+                    <ChevronDown className="w-4 h-4 text-slate-400" />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void loadReceiptMatches()}
+                  disabled={receiptMatchesLoading}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-[11px] font-semibold text-slate-300 disabled:opacity-50 cursor-pointer"
+                >
+                  <RefreshCw
+                    className={`w-3 h-3 ${receiptMatchesLoading ? "animate-spin" : ""}`}
+                  />
+                  Refresh
+                </button>
+              </div>
+
+              {receiptMatchesOpen && (
+                <div className="border-t border-slate-800">
+                  {receiptMatches.length === 0 ? (
+                    <div className="px-4 py-6 text-center text-xs text-slate-500">
+                      {receiptMatchesLoading
+                        ? "Scanning receipts against bank feed items..."
+                        : "No high-confidence receipt matches found right now. Upload receipts in the Receipt Vault to auto-match."}
+                    </div>
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-xs text-left">
+                        <thead className="text-[10px] uppercase tracking-wider text-slate-400 bg-slate-950/70 border-b border-slate-800">
+                          <tr>
+                            <th className="py-2 px-4">Confidence</th>
+                            <th className="py-2 px-4">Receipt File &amp; Extracted</th>
+                            <th className="py-2 px-4">Bank Feed Item</th>
+                            <th className="py-2 px-4 text-right">Date / Amt Delta</th>
+                            <th className="py-2 px-4 text-right">Action</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-800/60">
+                          {receiptMatches.map((m) => {
+                            const key = `${m.attachment_id}::${m.bank_feed_item_id}`;
+                            const pct = Math.round(m.confidence * 100);
+                            const confClass =
+                              pct >= 85
+                                ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/35"
+                                : pct >= 65
+                                ? "bg-amber-500/15 text-amber-300 border-amber-500/35"
+                                : "bg-slate-800 text-slate-300 border-slate-700";
+                            return (
+                              <tr key={key} className="hover:bg-slate-800/35">
+                                <td className="py-2.5 px-4 whitespace-nowrap">
+                                  <span
+                                    className={`inline-flex items-center px-2 py-0.5 rounded-full border font-mono font-bold text-[11px] ${confClass}`}
+                                  >
+                                    {pct}%
+                                  </span>
+                                  <div className="text-[10px] text-slate-500 mt-0.5 max-w-[140px] truncate" title={m.match_reason}>
+                                    {m.match_reason}
+                                  </div>
+                                </td>
+                                <td className="py-2.5 px-4">
+                                  <div className="font-semibold text-white truncate max-w-[220px]" title={m.attachment_file_name}>
+                                    {m.attachment_file_name}
+                                  </div>
+                                  <div className="text-[11px] font-mono text-slate-400">
+                                    {m.extracted_date || m.attachment_created_at.slice(0, 10)} ·{" "}
+                                    {m.extracted_amount_cents !== null
+                                      ? formatCents(m.extracted_amount_cents)
+                                      : "No amount"}
+                                  </div>
+                                </td>
+                                <td className="py-2.5 px-4">
+                                  <div className="font-semibold text-slate-100 truncate max-w-[220px]">
+                                    {m.bank_payee_name}
+                                  </div>
+                                  <div className="text-[11px] font-mono text-slate-400">
+                                    {m.bank_posted_date} ·{" "}
+                                    <span className="text-slate-200 font-semibold">
+                                      {formatCents(m.bank_amount_cents)}
+                                    </span>
+                                  </div>
+                                </td>
+                                <td className="py-2.5 px-4 text-right font-mono text-[11px] text-slate-300 whitespace-nowrap">
+                                  <div>
+                                    {m.date_diff_days !== null
+                                      ? `${m.date_diff_days}d apart`
+                                      : "—"}
+                                  </div>
+                                  <div className="text-slate-400">
+                                    {m.amount_diff_cents !== null
+                                      ? m.amount_diff_cents === 0
+                                        ? "Exact $"
+                                        : `Δ ${formatCents(m.amount_diff_cents)}`
+                                      : "—"}
+                                  </div>
+                                </td>
+                                <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                                  <button
+                                    type="button"
+                                    disabled={linkingMatchKey === key}
+                                    onClick={() => void handleLinkReceiptMatch(m)}
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-violet-500 hover:bg-violet-400 disabled:opacity-50 text-white font-bold text-[11px] cursor-pointer"
+                                  >
+                                    <Link2 className="w-3 h-3" />
+                                    {linkingMatchKey === key
+                                      ? "Linking..."
+                                      : "Link Receipt"}
+                                  </button>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
             <div className="rounded-2xl border border-slate-800 bg-slate-900/50 overflow-hidden">

@@ -17,6 +17,7 @@ import {
   Monitor,
   Moon,
   Package,
+  Palette,
   Plus,
   Scale,
   Search,
@@ -33,6 +34,7 @@ import {
 } from "lucide-react";
 import {
   AccountWithBalance,
+  ActiveUserSession,
   AppUpdateStatus,
   CompanyMetadata,
   formatCents,
@@ -40,6 +42,7 @@ import {
   JournalEntry,
   NewAccountInput,
   NewJournalEntryInput,
+  SecurityVaultStatus,
   UpdateAccountInput,
   WorkspaceViewMode,
   todayIsoDate,
@@ -89,6 +92,8 @@ import {
   QbPowerSuiteView,
 } from "./components/QbPowerSuiteView";
 import { QuickZoomReportModal } from "./components/QuickZoomReportModal";
+import { InvoiceBrandingAndAutomationPanel } from "./components/InvoiceBrandingAndAutomationPanel";
+import { SecurityBackupsAuthView } from "./components/SecurityBackupsAuthView";
 
 export type NavSection =
   | "HOME"
@@ -105,6 +110,8 @@ export type NavSection =
   | "PLANNING"
   | "AI_AGENTS"
   | "POWER_SUITE"
+  | "BRANDING_AUTOMATION"
+  | "SECURITY_BACKUPS"
   | "QB_IMPORT";
 
 const NAV_METADATA: Record<
@@ -168,6 +175,14 @@ const NAV_METADATA: Record<
     title:
       "QB Power Suite — Centers, Batch Enter, CDR, Payroll, Loans, Warehouses & RBAC",
     shortLabel: "QB Power Suite",
+  },
+  BRANDING_AUTOMATION: {
+    title: "Invoice Branding, Pay-Now Links & Recurring Automation",
+    shortLabel: "Branding & Automation",
+  },
+  SECURITY_BACKUPS: {
+    title: "Security Vault, Off-Site Encrypted Backups & Users",
+    shortLabel: "Security & Backups",
   },
   QB_IMPORT: {
     title: "QuickBooks File Import, Staging & Migration Wizard",
@@ -237,6 +252,12 @@ export const App: React.FC = () => {
   const [quickCreateOpen, setQuickCreateOpen] = useState(false);
   const [splitNav, setSplitNav] = useState<NavSection | null>(null);
   const [appLocked, setAppLocked] = useState(false);
+  const [vaultStatus, setVaultStatus] = useState<SecurityVaultStatus | null>(
+    null
+  );
+  const [activeAppUser, setActiveAppUser] = useState<ActiveUserSession | null>(
+    null
+  );
   const [loading, setLoading] = useState(true);
   const [viewMode, setViewMode] = useState<WorkspaceViewMode>("BUSINESS");
   const [updateStatus, setUpdateStatus] = useState<AppUpdateStatus | null>(null);
@@ -261,7 +282,8 @@ export const App: React.FC = () => {
           curr === "VENDORS_AP" ||
           curr === "ITEMS_LIST" ||
           curr === "JOURNAL_ENTRIES" ||
-          curr === "POWER_SUITE"
+          curr === "POWER_SUITE" ||
+          curr === "BRANDING_AUTOMATION"
             ? "HOME"
             : curr
         );
@@ -270,7 +292,8 @@ export const App: React.FC = () => {
           curr === "VENDORS_AP" ||
           curr === "ITEMS_LIST" ||
           curr === "JOURNAL_ENTRIES" ||
-          curr === "POWER_SUITE"
+          curr === "POWER_SUITE" ||
+          curr === "BRANDING_AUTOMATION"
             ? null
             : curr
         );
@@ -338,17 +361,21 @@ export const App: React.FC = () => {
   }, [activeNav, splitNav]);
 
   const refreshAll = useCallback(async () => {
-    const [status, accs, jes, nextNum] = await Promise.all([
+    const [status, accs, jes, nextNum, vault, user] = await Promise.all([
       ledgerApi.getCompanyStatus(),
       ledgerApi.listAccounts(true),
       ledgerApi.listJournalEntries("ALL"),
       ledgerApi.nextEntryNumber(),
+      ledgerApi.getSecurityVaultStatus().catch(() => null),
+      ledgerApi.getActiveAppUser().catch(() => null),
     ]);
     setCompany(status.company);
     setDbPath(status.db_path);
     setAccounts(accs);
     setEntries(jes);
     setNextJeNumber(nextNum);
+    setVaultStatus(vault);
+    setActiveAppUser(user);
     setSelectedRegisterAccountId((prev) => {
       if (prev && accs.some((a) => a.account.id === prev)) return prev;
       const defaultBank = accs.find((a) => a.account.code === "1000");
@@ -373,6 +400,14 @@ export const App: React.FC = () => {
 
   const checkStartupAppLock = useCallback(async () => {
     try {
+      const vault = await ledgerApi.getSecurityVaultStatus().catch(() => null);
+      if (vault) {
+        setVaultStatus(vault);
+        if (vault.configured && !vault.unlocked) {
+          setAppLocked(true);
+          return;
+        }
+      }
       const locked = await ledgerApi.hasAppLockPin();
       if (locked) {
         setAppLocked(true);
@@ -383,14 +418,23 @@ export const App: React.FC = () => {
   }, []);
 
   const handleLockApp = useCallback(async () => {
+    if (vaultStatus?.configured) {
+      try {
+        const nextStatus = await ledgerApi.lockSecurityVault();
+        setVaultStatus(nextStatus);
+      } catch {
+        // still lock UI overlay
+      }
+      setAppLocked(true);
+      return;
+    }
     const hasPin = await ledgerApi.hasAppLockPin();
     if (hasPin) {
       setAppLocked(true);
     } else {
-      setPlanningSubTab("BACKUPS_LOCK");
-      openNavWindow("PLANNING");
+      openNavWindow("SECURITY_BACKUPS");
     }
-  }, [openNavWindow]);
+  }, [openNavWindow, vaultStatus?.configured]);
 
   const handleCreateQuickBackup = useCallback(async () => {
     await ledgerApi.createLocalBackup("palette_snapshot");
@@ -445,6 +489,15 @@ export const App: React.FC = () => {
         | "PLANNING"
         | "AI_AGENTS"
         | "POWER_SUITE"
+        | "BRANDING_AUTOMATION"
+        | "SECURITY_BACKUPS"
+        | "PERSONAL"
+        | "CUSTOMERS_AR"
+        | "VENDORS"
+        | "VENDORS_AP"
+        | "ACCOUNTS"
+        | "CHART_OF_ACCOUNTS"
+        | "JOURNAL_ENTRIES"
         | "QB_IMPORT",
       options?: {
         accountId?: string;
@@ -487,25 +540,40 @@ export const App: React.FC = () => {
         openSettingsTab("QB_IMPORT_EXPORT");
         return;
       }
-      const map: Record<Exclude<typeof tab, "QB_IMPORT">, NavSection> = {
+      if (tab === "PERSONAL") {
+        applyViewMode("PERSONAL");
+        openNavWindow("HOME");
+        return;
+      }
+      const map: Record<
+        Exclude<typeof tab, "QB_IMPORT" | "PERSONAL">,
+        NavSection
+      > = {
         HOME: "HOME",
         COA: "CHART_OF_ACCOUNTS",
+        ACCOUNTS: "CHART_OF_ACCOUNTS",
+        CHART_OF_ACCOUNTS: "CHART_OF_ACCOUNTS",
         ITEMS: "ITEMS_LIST",
         CUSTOMERS: "CUSTOMERS_AR",
+        CUSTOMERS_AR: "CUSTOMERS_AR",
+        VENDORS: "VENDORS_AP",
         VENDORS_AP: "VENDORS_AP",
         BANKING: "BANKING",
         COMPANY_OPS: "COMPANY_OPS",
         JOURNAL: "JOURNAL_ENTRIES",
+        JOURNAL_ENTRIES: "JOURNAL_ENTRIES",
         REGISTER: "ACCOUNT_REGISTER",
         REPORTS: "REPORTS",
         DASHBOARDS: "DASHBOARDS",
         PLANNING: "PLANNING",
         AI_AGENTS: "AI_AGENTS",
         POWER_SUITE: "POWER_SUITE",
+        BRANDING_AUTOMATION: "BRANDING_AUTOMATION",
+        SECURITY_BACKUPS: "SECURITY_BACKUPS",
       };
       openNavWindow(map[tab]);
     },
-    [openNavWindow, openSettingsTab]
+    [applyViewMode, openNavWindow, openSettingsTab]
   );
 
   // Global QuickBooks Desktop Keyboard Shortcuts (Ctrl+F, Ctrl+I, Ctrl+W, Ctrl+A, Ctrl+J, Ctrl+T, Ctrl+R, Ctrl+G, Ctrl+O)
@@ -549,6 +617,53 @@ export const App: React.FC = () => {
   }, [runUpdateCheck]);
 
   useEffect(() => {
+    if (
+      !vaultStatus?.configured ||
+      !vaultStatus.unlocked ||
+      vaultStatus.idle_timeout_minutes <= 0 ||
+      appLocked
+    ) {
+      return;
+    }
+    const timeoutMs = vaultStatus.idle_timeout_minutes * 60 * 1000;
+    let timerId: number | undefined;
+    const resetTimer = () => {
+      if (timerId !== undefined) {
+        window.clearTimeout(timerId);
+      }
+      timerId = window.setTimeout(() => {
+        void ledgerApi
+          .lockSecurityVault()
+          .then((status) => setVaultStatus(status))
+          .catch(() => {})
+          .finally(() => setAppLocked(true));
+      }, timeoutMs);
+    };
+    resetTimer();
+    const events: (keyof WindowEventMap)[] = [
+      "mousemove",
+      "keydown",
+      "mousedown",
+    ];
+    for (const evt of events) {
+      window.addEventListener(evt, resetTimer, { passive: true });
+    }
+    return () => {
+      if (timerId !== undefined) {
+        window.clearTimeout(timerId);
+      }
+      for (const evt of events) {
+        window.removeEventListener(evt, resetTimer);
+      }
+    };
+  }, [
+    appLocked,
+    vaultStatus?.configured,
+    vaultStatus?.idle_timeout_minutes,
+    vaultStatus?.unlocked,
+  ]);
+
+  useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const inputTarget = e.target as HTMLInputElement | null;
       if (
@@ -587,9 +702,10 @@ export const App: React.FC = () => {
           inputTarget.dispatchEvent(new Event("input", { bubbles: true }));
         }
       }
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
+      const key = e.key.toLowerCase();
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && key === "k") {
         e.preventDefault();
-        setGlobalFindOpen(true);
+        setCommandPaletteOpen((prev) => !prev);
         return;
       }
       const target = e.target as HTMLElement | null;
@@ -597,22 +713,34 @@ export const App: React.FC = () => {
         target &&
         (target.tagName === "INPUT" ||
           target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
           target.isContentEditable);
-      if (e.ctrlKey || e.metaKey) {
-        const key = e.key.toLowerCase();
-        if (key === "k") {
+      if (isEditable) return;
+
+      if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+        if (key === "f" && !e.shiftKey) {
           e.preventDefault();
-          setCommandPaletteOpen((prev) => !prev);
+          setGlobalFindOpen(true);
           return;
         }
-        if (key === "i") {
+        if (key === "i" && !e.shiftKey) {
           e.preventDefault();
           handleWorkflowNavigate("CUSTOMERS", { arSubTab: "INVOICES" });
           return;
         }
-        if (key === "w") {
+        if (key === "j" && !e.shiftKey) {
+          e.preventDefault();
+          handleWorkflowNavigate("JOURNAL_ENTRIES");
+          return;
+        }
+        if (e.shiftKey && key === "w") {
           e.preventDefault();
           handleWorkflowNavigate("VENDORS_AP", { apSubTab: "CHECKS_CC" });
+          return;
+        }
+        if (e.shiftKey && key === "a") {
+          e.preventDefault();
+          handleWorkflowNavigate("CHART_OF_ACCOUNTS");
           return;
         }
         if (e.shiftKey && key === "l") {
@@ -620,45 +748,41 @@ export const App: React.FC = () => {
           void handleLockApp();
           return;
         }
-      }
-      if (e.altKey && !e.ctrlKey && !e.metaKey) {
-        const key = e.key.toLowerCase();
-        if (key === "n") {
+        if (key === "w" && !e.shiftKey) {
           e.preventDefault();
-          setQuickCreateOpen((prev) => !prev);
-          return;
-        }
-        if (key === "s") {
-          e.preventDefault();
-          toggleSplitView();
-          return;
-        }
-      }
-      if (isEditable) return;
-
-      if (e.ctrlKey || e.metaKey) {
-        const key = e.key.toLowerCase();
-        if (key === "a") {
+          handleWorkflowNavigate("VENDORS_AP", { apSubTab: "CHECKS_CC" });
+        } else if (key === "a" && !e.shiftKey) {
           e.preventDefault();
           handleWorkflowNavigate("COA");
-        } else if (key === "j") {
-          e.preventDefault();
-          handleWorkflowNavigate("CUSTOMERS", { arSubTab: "CENTER" });
-        } else if (key === "t") {
+        } else if (key === "t" && !e.shiftKey) {
           e.preventDefault();
           handleWorkflowNavigate("COMPANY_OPS", { opsSubTab: "MEMORIZED" });
-        } else if (key === "r") {
+        } else if (key === "r" && !e.shiftKey) {
           e.preventDefault();
           handleWorkflowNavigate("REGISTER");
-        } else if (key === "g") {
+        } else if (key === "g" && !e.shiftKey) {
           e.preventDefault();
           handleWorkflowNavigate("JOURNAL");
-        } else if (key === "o") {
+        } else if (key === "o" && !e.shiftKey) {
           e.preventDefault();
           openSettingsTab("QB_IMPORT_EXPORT");
-        } else if (key === "n") {
+        } else if (key === "n" && !e.shiftKey) {
           e.preventDefault();
           setSplashOpen(true);
+        }
+      } else if (e.altKey && !e.ctrlKey && !e.metaKey) {
+        if (key === "w") {
+          e.preventDefault();
+          handleWorkflowNavigate("VENDORS_AP", { apSubTab: "CHECKS_CC" });
+        } else if (key === "a") {
+          e.preventDefault();
+          handleWorkflowNavigate("CHART_OF_ACCOUNTS");
+        } else if (key === "n") {
+          e.preventDefault();
+          setQuickCreateOpen((prev) => !prev);
+        } else if (key === "s") {
+          e.preventDefault();
+          toggleSplitView();
         }
       }
     };
@@ -734,6 +858,7 @@ export const App: React.FC = () => {
     "DASHBOARDS",
     "PLANNING",
     "AI_AGENTS",
+    "SECURITY_BACKUPS",
     "QB_IMPORT",
   ];
   const visibleOpenWindows =
@@ -809,6 +934,8 @@ export const App: React.FC = () => {
         resolvedTheme={resolvedTheme}
         onSetThemeMode={setMode}
         onNavigate={handleWorkflowNavigate}
+        activeUser={activeAppUser}
+        onOpenSecurityBackups={() => openNavWindow("SECURITY_BACKUPS")}
         onSelectWindow={(win) => setActiveNav(win)}
         onCloseAllWindows={() => {
           setOpenWindows(["HOME"]);
@@ -1252,6 +1379,52 @@ export const App: React.FC = () => {
                       </span>
                     </button>
                   )}
+
+                  {viewMode === "BUSINESS" && (
+                    <button
+                      onClick={() => openNavWindow("BRANDING_AUTOMATION")}
+                      title="Invoice Templates, Pay-Now Links & Recurring Reminders"
+                      className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                        activeNav === "BRANDING_AUTOMATION"
+                          ? "bg-emerald-500 text-slate-950 shadow-sm"
+                          : "text-slate-300 hover:bg-slate-800/80"
+                      }`}
+                    >
+                      <span className="flex items-center gap-2 truncate">
+                        <Palette
+                          className={`w-3.5 h-3.5 shrink-0 ${
+                            activeNav === "BRANDING_AUTOMATION"
+                              ? "text-slate-950"
+                              : "text-pink-400"
+                          }`}
+                        />
+                        <span className="truncate">
+                          Branding &amp; Automation
+                        </span>
+                      </span>
+                    </button>
+                  )}
+
+                  <button
+                    onClick={() => openNavWindow("SECURITY_BACKUPS")}
+                    title="Security Vault, Off-Site Encrypted Backups & Users"
+                    className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                      activeNav === "SECURITY_BACKUPS"
+                        ? "bg-emerald-500 text-slate-950 shadow-sm"
+                        : "text-slate-300 hover:bg-slate-800/80"
+                    }`}
+                  >
+                    <span className="flex items-center gap-2 truncate">
+                      <ShieldCheck
+                        className={`w-3.5 h-3.5 shrink-0 ${
+                          activeNav === "SECURITY_BACKUPS"
+                            ? "text-slate-950"
+                            : "text-emerald-400"
+                        }`}
+                      />
+                      <span className="truncate">Security &amp; Backups</span>
+                    </span>
+                  </button>
 
                   {/* Compact QuickBooks "View Balances" Mini-Panel */}
                   <div className="pt-3 mt-2 border-t border-slate-800/80">
@@ -1764,6 +1937,21 @@ export const App: React.FC = () => {
                   />
                 )}
 
+                {section === "BRANDING_AUTOMATION" && (
+                  <InvoiceBrandingAndAutomationPanel
+                    companyName={company?.name}
+                    onDataChanged={refreshAll}
+                  />
+                )}
+
+                {section === "SECURITY_BACKUPS" && (
+                  <SecurityBackupsAuthView
+                    onAuthChanged={setActiveAppUser}
+                    onVaultStatusChanged={setVaultStatus}
+                    onDataChanged={refreshAll}
+                  />
+                )}
+
                 {section === "QB_IMPORT" && (
                   <QuickBooksImportView
                     currentCompanyName={company?.name || "ledger_company"}
@@ -1938,7 +2126,15 @@ export const App: React.FC = () => {
       <AppLockOverlay
         isLocked={appLocked}
         companyName={company?.name ?? "Ledger Desktop"}
-        onUnlocked={() => setAppLocked(false)}
+        vaultConfigured={vaultStatus?.configured}
+        encryptSecretsAtRest={vaultStatus?.encrypt_secrets_at_rest}
+        onUnlocked={() => {
+          setAppLocked(false);
+          void ledgerApi
+            .getSecurityVaultStatus()
+            .then(setVaultStatus)
+            .catch(() => {});
+        }}
       />
 
       <QuickZoomReportModal

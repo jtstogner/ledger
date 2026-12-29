@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
 import {
   Activity,
   AlertOctagon,
@@ -27,6 +28,7 @@ import {
   Loader2,
   Lock,
   MessageSquare,
+  Paperclip,
   Plus,
   RefreshCw,
   Search,
@@ -36,6 +38,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   Sparkles,
+  Square,
   Trash2,
   TrendingUp,
   Upload,
@@ -49,13 +52,16 @@ import {
 } from "lucide-react";
 import {
   AccountWithBalance,
+  AgentChatAttachment,
   AgentCustomPrompt,
   AgentMessageRecord,
   AgentProposal,
   AgentSessionSummary,
+  LlmChatChunkEvent,
   LlmConnectionTestResult,
   LlmModelOption,
   LlmProviderConfigSummary,
+  LlmProviderVaultEntry,
   MonthEndAuditFinding,
   MonthEndAuditReport,
   formatCents,
@@ -879,6 +885,8 @@ export const AiAgentCopilotView: React.FC<AiAgentCopilotViewProps> = ({
   // ── Shared config state ──
   const [savedConfig, setSavedConfig] =
     useState<LlmProviderConfigSummary | null>(null);
+  const [vaultEntries, setVaultEntries] = useState<LlmProviderVaultEntry[]>([]);
+  const [deletingVaultKey, setDeletingVaultKey] = useState(false);
   const [provider, setProvider] = useState<ProviderId>("gemini");
   const [baseUrl, setBaseUrl] = useState("");
   const [model, setModel] = useState("");
@@ -928,7 +936,13 @@ export const AiAgentCopilotView: React.FC<AiAgentCopilotViewProps> = ({
   const [messages, setMessages] = useState<AgentMessageRecord[]>([]);
   const [chatInput, setChatInput] = useState("");
   const [includeLiveContext, setIncludeLiveContext] = useState(true);
+  const [enableToolLoop, setEnableToolLoop] = useState(true);
   const [sendingChat, setSendingChat] = useState(false);
+  const [streamingText, setStreamingText] = useState("");
+  const [activeToolStep, setActiveToolStep] = useState<string | null>(null);
+  const [cancellingStream, setCancellingStream] = useState(false);
+  const [attachments, setAttachments] = useState<AgentChatAttachment[]>([]);
+  const [isDraggingFiles, setIsDraggingFiles] = useState(false);
   const [chatWaitSeconds, setChatWaitSeconds] = useState(0);
   const [loadingMessages, setLoadingMessages] = useState(false);
   const [turnMeta, setTurnMeta] = useState<
@@ -942,6 +956,8 @@ export const AiAgentCopilotView: React.FC<AiAgentCopilotViewProps> = ({
     >
   >({});
   const chatEndRef = useRef<HTMLDivElement | null>(null);
+  const activeRequestIdRef = useRef<string | null>(null);
+  const attachInputRef = useRef<HTMLInputElement | null>(null);
 
   // ── Proposals Queue state ──
   const [proposals, setProposals] = useState<AgentProposal[]>([]);
@@ -995,6 +1011,15 @@ export const AiAgentCopilotView: React.FC<AiAgentCopilotViewProps> = ({
       : "BOOKKEEPER";
     setDefaultPersona(dp);
     setPersona(dp);
+  }, []);
+
+  const loadVault = useCallback(async () => {
+    try {
+      const entries = await ledgerApi.listLlmProviderVault();
+      setVaultEntries(entries);
+    } catch {
+      // ignore vault load errors silently if backend is older
+    }
   }, []);
 
   const loadConfig = useCallback(async () => {
@@ -1067,12 +1092,20 @@ export const AiAgentCopilotView: React.FC<AiAgentCopilotViewProps> = ({
   useEffect(() => {
     void Promise.all([
       loadConfig(),
+      loadVault(),
       loadSessions(),
       loadPrompts(),
       loadProposals("PENDING"),
       refreshPendingCount(),
     ]);
-  }, [loadConfig, loadSessions, loadPrompts, loadProposals, refreshPendingCount]);
+  }, [
+    loadConfig,
+    loadVault,
+    loadSessions,
+    loadPrompts,
+    loadProposals,
+    refreshPendingCount,
+  ]);
 
   useEffect(() => {
     if (activeTab === "proposals") {
@@ -1082,7 +1115,7 @@ export const AiAgentCopilotView: React.FC<AiAgentCopilotViewProps> = ({
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages, sendingChat]);
+  }, [messages, sendingChat, streamingText, activeToolStep]);
 
   useEffect(() => {
     if (!sendingChat) {
@@ -1113,32 +1146,164 @@ export const AiAgentCopilotView: React.FC<AiAgentCopilotViewProps> = ({
     setGlobalError(null);
   };
 
+  const handleFilesAdded = useCallback(
+    async (fileList: FileList | File[]) => {
+      const files = Array.from(fileList);
+      if (files.length === 0) return;
+      const MAX_TEXT_BYTES = 24 * 1024;
+      const added: AgentChatAttachment[] = [];
+      let truncatedCount = 0;
+
+      for (const file of files) {
+        const lower = file.name.toLowerCase();
+        const isImage =
+          file.type.startsWith("image/") ||
+          /\.(png|jpe?g|webp|gif)$/i.test(lower);
+        const isPdf =
+          file.type === "application/pdf" || lower.endsWith(".pdf");
+        const isText =
+          file.type.startsWith("text/") ||
+          /\.(csv|txt|json|md|markdown)$/i.test(lower);
+
+        try {
+          if (isImage || isPdf) {
+            const base64Data = await readFileAsBase64(file);
+            added.push({
+              file_name: file.name,
+              mime_type:
+                file.type || (isPdf ? "application/pdf" : "image/png"),
+              base64_data: base64Data,
+              text_content: null,
+            });
+          } else if (isText) {
+            const rawText = await file.text();
+            let textContent = rawText;
+            if (rawText.length > MAX_TEXT_BYTES) {
+              textContent = `${rawText.slice(
+                0,
+                MAX_TEXT_BYTES
+              )}\n\n[Truncated to 24 KB for prompt size]`;
+              truncatedCount += 1;
+            }
+            added.push({
+              file_name: file.name,
+              mime_type: file.type || "text/plain",
+              text_content: textContent,
+              base64_data: null,
+            });
+          } else {
+            // Best-effort text fallback for unknown small files
+            setGlobalError(
+              `Unsupported attachment type for "${file.name}". Supported: PDF, CSV, TXT, JSON, MD, PNG, JPG, WEBP.`
+            );
+          }
+        } catch (e: unknown) {
+          setGlobalError(
+            `Failed to read "${file.name}": ${
+              e instanceof Error ? e.message : String(e)
+            }`
+          );
+        }
+      }
+
+      if (added.length > 0) {
+        setAttachments((prev) => [...prev, ...added]);
+        if (truncatedCount > 0) {
+          flashNotice(
+            `Attached ${added.length} file${
+              added.length === 1 ? "" : "s"
+            } (${truncatedCount} text file truncated to 24 KB).`
+          );
+        }
+      }
+    },
+    [flashNotice]
+  );
+
+  const handleRemoveAttachment = (idx: number) => {
+    setAttachments((prev) => prev.filter((_, i) => i !== idx));
+  };
+
+  const handleStopStream = async () => {
+    const reqId = activeRequestIdRef.current;
+    if (!reqId || cancellingStream) return;
+    setCancellingStream(true);
+    try {
+      await ledgerApi.cancelAgentChatStream(reqId);
+    } catch {
+      // ignore cancel errors if stream already finished
+    }
+  };
+
   const handleSendChat = async (overrideText?: string) => {
     const text = (overrideText ?? chatInput).trim();
     if (!text || sendingChat) return;
     setGlobalError(null);
     setSendingChat(true);
-    if (!overrideText) setChatInput("");
+    setStreamingText("");
+    setActiveToolStep(null);
+    setCancellingStream(false);
+    const pendingAttachments = attachments;
+    if (!overrideText) {
+      setChatInput("");
+      setAttachments([]);
+    }
+
+    const requestId = `chat-${Date.now()}-${Math.random()
+      .toString(36)
+      .slice(2, 8)}`;
+    activeRequestIdRef.current = requestId;
 
     // Optimistic user bubble
     const tempId = `temp-user-${Date.now()}`;
+    const displayText =
+      pendingAttachments.length > 0
+        ? `${text}\n\n[Attached: ${pendingAttachments
+            .map((a) => a.file_name)
+            .join(", ")}]`
+        : text;
     const optimisticMsg: AgentMessageRecord = {
       id: tempId,
       session_id: activeSessionId ?? "new",
       role: "user",
-      content: text,
+      content: displayText,
       tool_calls_json: null,
       created_at: new Date().toISOString(),
     };
     setMessages((prev) => [...prev, optimisticMsg]);
 
+    let unlisten: (() => void) | null = null;
     try {
-      const resp = await ledgerApi.runAgentChatTurn({
-        session_id: activeSessionId,
-        persona,
-        message: text,
-        include_live_context: includeLiveContext,
-      });
+      try {
+        unlisten = await listen<LlmChatChunkEvent>("llm-chat-chunk", (event) => {
+          const payload = event.payload;
+          if (!payload || payload.request_id !== requestId) return;
+          if (payload.tool_step) {
+            setActiveToolStep(payload.tool_step);
+          }
+          if (payload.delta) {
+            setStreamingText((prev) => prev + payload.delta);
+          }
+          if (payload.done) {
+            setActiveToolStep(null);
+          }
+        });
+      } catch {
+        // Fallback silently if event listener is unavailable in browser preview
+      }
+
+      const resp = await ledgerApi.runAgentChatTurnStream(
+        {
+          session_id: activeSessionId,
+          persona,
+          message: text,
+          include_live_context: includeLiveContext,
+          enable_tool_loop: enableToolLoop,
+          attachments:
+            pendingAttachments.length > 0 ? pendingAttachments : null,
+        },
+        requestId
+      );
       setActiveSessionId(resp.session_id);
       setTurnMeta((prev) => ({
         ...prev,
@@ -1163,6 +1328,11 @@ export const AiAgentCopilotView: React.FC<AiAgentCopilotViewProps> = ({
       setMessages((prev) => prev.filter((m) => m.id !== tempId));
       setGlobalError(e instanceof Error ? e.message : String(e));
     } finally {
+      if (unlisten) unlisten();
+      activeRequestIdRef.current = null;
+      setStreamingText("");
+      setActiveToolStep(null);
+      setCancellingStream(false);
       setSendingChat(false);
     }
   };
@@ -1420,6 +1590,7 @@ export const AiAgentCopilotView: React.FC<AiAgentCopilotViewProps> = ({
 
   const handleSelectProvider = (nextProvider: ProviderId) => {
     const meta = PROVIDERS.find((p) => p.id === nextProvider);
+    const vaultEntry = vaultEntries.find((v) => v.provider === nextProvider);
     setProvider(nextProvider);
     setApiKeyInput("");
     setConnTestResult(null);
@@ -1428,12 +1599,34 @@ export const AiAgentCopilotView: React.FC<AiAgentCopilotViewProps> = ({
     setModelsEndpoint("");
     setModelFilter("");
     setUseCustomModel(false);
-    if (savedConfig?.provider === nextProvider) {
+    if (vaultEntry) {
+      setModel(vaultEntry.model);
+      setBaseUrl(vaultEntry.base_url || (meta?.defaultBaseUrl ?? ""));
+    } else if (savedConfig?.provider === nextProvider) {
       setModel(savedConfig.model);
       setBaseUrl(savedConfig.base_url);
     } else {
       setModel("");
       setBaseUrl(meta?.defaultBaseUrl ?? "");
+    }
+  };
+
+  const handleDeleteVaultKey = async () => {
+    setDeletingVaultKey(true);
+    setGlobalError(null);
+    try {
+      const updatedVault = await ledgerApi.deleteLlmProviderVaultKey(provider);
+      setVaultEntries(updatedVault);
+      setApiKeyInput("");
+      if (savedConfig?.provider === provider) {
+        const refreshed = await ledgerApi.getLlmProviderConfig();
+        setSavedConfig(refreshed);
+      }
+      flashNotice(`Cleared saved API key for ${activeProviderMeta.name}.`);
+    } catch (e: unknown) {
+      setGlobalError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setDeletingVaultKey(false);
     }
   };
 
@@ -1453,6 +1646,7 @@ export const AiAgentCopilotView: React.FC<AiAgentCopilotViewProps> = ({
         default_persona: defaultPersona,
       });
       applyConfigToForm(updated);
+      await loadVault();
       flashNotice(
         `Saved ${updated.provider} configuration (${
           updated.model || "no model selected"
@@ -1532,9 +1726,21 @@ export const AiAgentCopilotView: React.FC<AiAgentCopilotViewProps> = ({
     return PROVIDERS.filter((p) => p.category === providerCategory);
   }, [providerCategory]);
 
-  const hasSavedKeyForActiveProvider = Boolean(
-    savedConfig?.has_api_key && savedConfig.provider === provider
+  const activeVaultEntry = useMemo(
+    () => vaultEntries.find((v) => v.provider === provider) ?? null,
+    [vaultEntries, provider]
   );
+
+  const hasSavedKeyForActiveProvider = Boolean(
+    activeVaultEntry?.has_api_key ||
+      (savedConfig?.has_api_key && savedConfig.provider === provider)
+  );
+
+  const maskedKeyForActiveProvider = activeVaultEntry?.has_api_key
+    ? activeVaultEntry.api_key_masked
+    : savedConfig?.provider === provider
+    ? savedConfig.api_key_masked
+    : "";
 
   const filteredDiscoveredModels = useMemo(() => {
     const q = modelFilter.trim().toLowerCase();
@@ -1841,15 +2047,26 @@ export const AiAgentCopilotView: React.FC<AiAgentCopilotViewProps> = ({
                   </span>
                 </div>
 
-                <label className="inline-flex cursor-pointer select-none items-center gap-2 text-[11px] text-slate-300">
-                  <input
-                    type="checkbox"
-                    checked={includeLiveContext}
-                    onChange={(e) => setIncludeLiveContext(e.target.checked)}
-                    className="h-3.5 w-3.5 rounded border-slate-700 bg-slate-900 text-emerald-500 focus:ring-emerald-500/40"
-                  />
-                  <span>Include live financial context</span>
-                </label>
+                <div className="flex flex-wrap items-center gap-4">
+                  <label className="inline-flex cursor-pointer select-none items-center gap-1.5 text-[11px] text-slate-300">
+                    <input
+                      type="checkbox"
+                      checked={includeLiveContext}
+                      onChange={(e) => setIncludeLiveContext(e.target.checked)}
+                      className="h-3.5 w-3.5 rounded border-slate-700 bg-slate-900 text-emerald-500 focus:ring-emerald-500/40"
+                    />
+                    <span>Include live financial context</span>
+                  </label>
+                  <label className="inline-flex cursor-pointer select-none items-center gap-1.5 text-[11px] text-slate-300">
+                    <input
+                      type="checkbox"
+                      checked={enableToolLoop}
+                      onChange={(e) => setEnableToolLoop(e.target.checked)}
+                      className="h-3.5 w-3.5 rounded border-slate-700 bg-slate-900 text-sky-500 focus:ring-sky-500/40"
+                    />
+                    <span>Autonomous tool loop (up to 4 steps)</span>
+                  </label>
+                </div>
               </div>
 
               {/* Message stream */}
@@ -2121,12 +2338,22 @@ export const AiAgentCopilotView: React.FC<AiAgentCopilotViewProps> = ({
                         <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-sky-500/40 bg-sky-500/15 text-sky-400">
                           <Loader2 className="h-4 w-4 animate-spin" />
                         </div>
-                        <div className="min-w-[260px] max-w-[85%] rounded-lg border border-sky-500/30 bg-slate-900/95 px-3.5 py-2.5 shadow-sm">
+                        <div
+                          className={`rounded-lg border border-sky-500/30 bg-slate-900/95 px-3.5 py-2.5 shadow-sm ${
+                            streamingText && hasRichContent(streamingText)
+                              ? "w-full max-w-[96%]"
+                              : "min-w-[280px] max-w-[85%]"
+                          }`}
+                        >
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div className="flex items-center gap-2 text-xs font-medium text-slate-100">
                               <span>
                                 {savedConfig?.offline_mode
                                   ? "Running offline accounting analysis..."
+                                  : streamingText
+                                  ? `Streaming from ${activeSavedProviderLabel} (${
+                                      savedConfig?.model || "no model"
+                                    })...`
                                   : `Waiting on ${activeSavedProviderLabel} (${
                                       savedConfig?.model || "no model"
                                     })...`}
@@ -2153,13 +2380,29 @@ export const AiAgentCopilotView: React.FC<AiAgentCopilotViewProps> = ({
                               {chatWaitSeconds}s
                             </span>
                           </div>
-                          <p className="mt-1 text-[11px] text-slate-400">
-                            {savedConfig?.offline_mode
-                              ? "Evaluating live ledger metrics locally without network calls."
-                              : chatWaitSeconds >= 8
-                              ? "Still waiting on provider response — you can keep browsing Ledger while it finishes."
-                              : "Gathering live ledger context & querying model..."}
-                          </p>
+
+                          {activeToolStep && (
+                            <div className="mt-2 inline-flex items-center gap-1.5 rounded border border-violet-500/40 bg-violet-500/15 px-2 py-0.5 font-mono text-[10px] text-violet-300">
+                              <Wrench className="h-3 w-3 animate-pulse" />
+                              Running read-only tool: {activeToolStep}...
+                            </div>
+                          )}
+
+                          {streamingText ? (
+                            <div className="mt-2 border-t border-slate-800/80 pt-2 text-xs leading-relaxed text-slate-200">
+                              <ChatMessageRenderer content={streamingText} />
+                            </div>
+                          ) : (
+                            <p className="mt-1 text-[11px] text-slate-400">
+                              {cancellingStream
+                                ? "Stopping stream and saving partial response..."
+                                : savedConfig?.offline_mode
+                                ? "Evaluating live ledger metrics locally without network calls."
+                                : chatWaitSeconds >= 8
+                                ? "Still waiting on provider response — you can keep browsing Ledger while it finishes."
+                                : "Gathering live ledger context & querying model..."}
+                            </p>
+                          )}
                         </div>
                       </div>
                     )}
@@ -2169,7 +2412,31 @@ export const AiAgentCopilotView: React.FC<AiAgentCopilotViewProps> = ({
               </div>
 
               {/* Composer */}
-              <div className="shrink-0 border-t border-slate-800 bg-slate-900/70 px-4 py-2.5">
+              <div
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  if (!isDraggingFiles) setIsDraggingFiles(true);
+                }}
+                onDragLeave={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setIsDraggingFiles(false);
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setIsDraggingFiles(false);
+                  if (e.dataTransfer?.files?.length) {
+                    void handleFilesAdded(e.dataTransfer.files);
+                  }
+                }}
+                className={`shrink-0 border-t px-4 py-2.5 transition ${
+                  isDraggingFiles
+                    ? "border-dashed border-sky-400 bg-sky-500/10"
+                    : "border-slate-800 bg-slate-900/70"
+                }`}
+              >
                 {/* Quick prompt chips strip */}
                 <div className="mb-2 flex items-center gap-1.5 overflow-x-auto pb-0.5">
                   {BUILT_IN_PROMPTS.slice(0, 3).map((bp, i) => (
@@ -2195,7 +2462,63 @@ export const AiAgentCopilotView: React.FC<AiAgentCopilotViewProps> = ({
                   ))}
                 </div>
 
+                {/* Removable attachment pills */}
+                {attachments.length > 0 && (
+                  <div className="mb-2 flex flex-wrap items-center gap-1.5">
+                    {attachments.map((att, idx) => {
+                      const ext =
+                        att.file_name.split(".").pop()?.toUpperCase() ||
+                        (att.base64_data ? "FILE" : "TEXT");
+                      return (
+                        <span
+                          key={`${att.file_name}-${idx}`}
+                          className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-950 px-2 py-1 text-[11px] text-slate-200"
+                        >
+                          <Paperclip className="h-3 w-3 text-sky-400" />
+                          <span className="max-w-[180px] truncate font-medium">
+                            {att.file_name}
+                          </span>
+                          <span className="rounded bg-slate-800 px-1 py-0.5 font-mono text-[9px] text-slate-400">
+                            {ext}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveAttachment(idx)}
+                            className="text-slate-400 hover:text-rose-400"
+                            title="Remove attachment"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        </span>
+                      );
+                    })}
+                  </div>
+                )}
+
+                <input
+                  ref={attachInputRef}
+                  type="file"
+                  multiple
+                  accept=".pdf,.csv,.txt,.json,.md,.png,.jpg,.jpeg,.webp"
+                  className="hidden"
+                  onChange={(e) => {
+                    if (e.target.files?.length) {
+                      void handleFilesAdded(e.target.files);
+                    }
+                    e.target.value = "";
+                  }}
+                />
+
                 <div className="flex items-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => attachInputRef.current?.click()}
+                    className="inline-flex h-[42px] shrink-0 items-center justify-center gap-1 rounded-md border border-slate-700 bg-slate-950 px-2.5 text-xs font-medium text-slate-300 transition hover:border-sky-500/40 hover:text-sky-300"
+                    title="Attach PDF, CSV, TXT, JSON, MD, or image files (or drag & drop here)"
+                  >
+                    <Paperclip className="h-3.5 w-3.5" />
+                    <span className="hidden sm:inline">Attach</span>
+                  </button>
                   <textarea
                     rows={2}
                     value={chatInput}
@@ -2206,9 +2529,25 @@ export const AiAgentCopilotView: React.FC<AiAgentCopilotViewProps> = ({
                         void handleSendChat();
                       }
                     }}
-                    placeholder={`Ask ${activePersonaMeta.label} to analyze reports, draft JEs, or review AR/AP... (Enter to send, Shift+Enter for newline)`}
+                    placeholder={
+                      isDraggingFiles
+                        ? "Drop files here to attach (PDF, CSV, TXT, JSON, MD, images)..."
+                        : `Ask ${activePersonaMeta.label} to analyze reports, draft JEs, or drop files... (Enter to send, Shift+Enter for newline)`
+                    }
                     className="min-h-[42px] flex-1 resize-none rounded-md border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100 placeholder-slate-500 focus:border-sky-500 focus:outline-none"
                   />
+                  {sendingChat && (
+                    <button
+                      type="button"
+                      disabled={cancellingStream}
+                      onClick={() => void handleStopStream()}
+                      className="inline-flex h-[42px] shrink-0 items-center gap-1.5 rounded-md border border-rose-500/50 bg-rose-500/20 px-3 text-xs font-semibold text-rose-300 transition hover:bg-rose-500/30 disabled:opacity-50"
+                      title="Cancel streaming response"
+                    >
+                      <Square className="h-3 w-3 fill-current" />
+                      <span>{cancellingStream ? "Stopping..." : "Stop"}</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     disabled={sendingChat || !chatInput.trim()}
@@ -2940,6 +3279,9 @@ export const AiAgentCopilotView: React.FC<AiAgentCopilotViewProps> = ({
                   {visibleProviders.map((p) => {
                     const selected = provider === p.id;
                     const blockedByLock = localOnlyLock && !p.isLocal && p.category === "cloud";
+                    const hasVaultKey = vaultEntries.some(
+                      (v) => v.provider === p.id && v.has_api_key
+                    );
                     return (
                       <button
                         key={p.id}
@@ -2963,6 +3305,15 @@ export const AiAgentCopilotView: React.FC<AiAgentCopilotViewProps> = ({
                             <span className="truncate">{p.name}</span>
                           </span>
                           <div className="flex shrink-0 items-center gap-1">
+                            {hasVaultKey && (
+                              <span
+                                className="inline-flex items-center gap-1 rounded border border-emerald-500/40 bg-emerald-500/15 px-1 py-0.5 text-[9px] font-semibold text-emerald-300"
+                                title="API key saved in vault"
+                              >
+                                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                                Key Saved
+                              </span>
+                            )}
                             {localOnlyLock && p.isLocal && (
                               <span className="rounded border border-emerald-500/40 bg-emerald-500/15 px-1 py-0.5 text-[9px] font-semibold text-emerald-300">
                                 Local OK
@@ -3147,10 +3498,26 @@ export const AiAgentCopilotView: React.FC<AiAgentCopilotViewProps> = ({
                           </span>
                         )}
                       </label>
-                      {hasSavedKeyForActiveProvider && savedConfig && (
-                        <span className="font-mono text-[10px] text-emerald-400">
-                          Saved: {savedConfig.api_key_masked || "••••••••"}
-                        </span>
+                      {hasSavedKeyForActiveProvider && (
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono text-[10px] text-emerald-400">
+                            Saved: {maskedKeyForActiveProvider || "••••••••"}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={deletingVaultKey}
+                            onClick={() => void handleDeleteVaultKey()}
+                            className="inline-flex items-center gap-1 rounded border border-rose-500/30 bg-rose-500/10 px-1.5 py-0.5 text-[10px] font-medium text-rose-300 transition hover:bg-rose-500/20 disabled:opacity-50"
+                            title="Delete saved API key for this provider from the vault"
+                          >
+                            {deletingVaultKey ? (
+                              <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                            ) : (
+                              <Trash2 className="h-2.5 w-2.5" />
+                            )}
+                            Clear Saved Key
+                          </button>
+                        </div>
                       )}
                     </div>
                     <div className="relative">

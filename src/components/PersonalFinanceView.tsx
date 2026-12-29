@@ -10,6 +10,7 @@ import {
   CalendarClock,
   CheckCircle2,
   CreditCard,
+  Flame,
   Landmark,
   LineChart,
   PieChart,
@@ -35,6 +36,7 @@ import {
   todayIsoDate,
 } from "../types/ledger";
 import { ledgerApi } from "../lib/api";
+import { PersonalEnvelopeFirePanel } from "./PersonalEnvelopeFirePanel";
 
 interface Props {
   company: CompanyMetadata | null;
@@ -81,7 +83,7 @@ export const PersonalFinanceView: React.FC<Props> = ({
   const [banner, setBanner] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [personalTab, setPersonalTab] = useState<
-    "OVERVIEW" | "CALENDAR" | "INVESTMENTS"
+    "OVERVIEW" | "CALENDAR" | "INVESTMENTS" | "ENVELOPES_FIRE"
   >("OVERVIEW");
   const [splitMode, setSplitMode] = useState(false);
   const [splitLines, setSplitLines] = useState<
@@ -541,6 +543,7 @@ export const PersonalFinanceView: React.FC<Props> = ({
             {(
               [
                 { id: "OVERVIEW", label: "Overview", icon: Wallet },
+                { id: "ENVELOPES_FIRE", label: "Envelopes, Subscriptions & FIRE", icon: Flame },
                 { id: "CALENDAR", label: "Bills Calendar", icon: Calendar },
                 { id: "INVESTMENTS", label: "Investments & Net Worth", icon: LineChart },
               ] as const
@@ -945,6 +948,10 @@ export const PersonalFinanceView: React.FC<Props> = ({
             </table>
           </div>
         </div>
+      )}
+
+      {personalTab === "ENVELOPES_FIRE" && (
+        <PersonalEnvelopeFirePanel accounts={accounts} />
       )}
 
       {personalTab === "OVERVIEW" && (

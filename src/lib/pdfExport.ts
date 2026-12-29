@@ -348,6 +348,16 @@ export function generatePrintableDocPdfBytes(
     pdf.addLine(`Line 5a - Social Security Tax: ${formatCents(doc.ssTaxCents)}`, 10, false);
     pdf.addLine(`Line 5c - Medicare Tax: ${formatCents(doc.medicareTaxCents)}`, 10, false);
     pdf.addLine(`Line 6 - Total Taxes: ${formatCents(doc.totalTaxesCents)}`, 12, true);
+  } else if (doc.kind === "TAX_940") {
+    pdf.rightText(564, 748, `IRS FORM 940 (${doc.year})`, 15, true);
+    pdf.rule(716, 1.0);
+    pdf.y = 684;
+    pdf.addLine(`Employees Covered: ${doc.employeeCount}`, 10, false);
+    pdf.addLine(`Line 3 - Total Payments to All Employees: ${formatCents(doc.totalPaymentsCents)}`, 10, true);
+    pdf.addLine(`Line 4 - Exempt Payments: ${formatCents(doc.exemptPaymentsCents)}`, 10, false);
+    pdf.addLine(`Line 5 - Payments in Excess of $7,000: ${formatCents(doc.excessPaymentsCents)}`, 10, false);
+    pdf.addLine(`Line 7 - Taxable FUTA Wages: ${formatCents(doc.taxableFutaWagesCents)}`, 10, true);
+    pdf.addLine(`Line 8 - FUTA Tax (${doc.ratePct.toFixed(2)}%): ${formatCents(doc.futaTaxCents)}`, 12, true);
   } else if (doc.kind === "TAX_W2") {
     pdf.rightText(564, 748, `FORM W-2 (${doc.year})`, 16, true);
     pdf.rule(716, 1.0);
@@ -375,6 +385,8 @@ export function getSuggestedPdfFilename(doc: PrintableDocPayload): string {
       return `1099_NEC_${doc.taxYear}_${doc.vendorName.replace(/[^a-z0-9]/gi, "_")}.pdf`;
     case "TAX_941":
       return `form_941_${doc.year}_Q${doc.quarter}.pdf`;
+    case "TAX_940":
+      return `form_940_${doc.year}.pdf`;
     case "TAX_W2":
       return `form_W2_${doc.year}_${doc.employeeName.replace(/[^a-z0-9]/gi, "_")}.pdf`;
   }

@@ -13,10 +13,12 @@ pub mod entities_repo;
 pub mod extended_reports;
 pub mod forms_repo;
 pub mod internal_archive;
+pub mod invoicing_automation;
 pub mod llm_agent;
 pub mod operations_repo;
 pub mod parity_workflows;
 pub mod personal_power_repo;
+pub mod personal_ux_suite;
 pub mod qb_centers_cleanup;
 pub mod qb_enterprise_inv_rbac;
 pub mod qb_export;
@@ -28,8 +30,10 @@ pub mod qbo_sync;
 pub mod qbx;
 pub mod scanner_repo;
 pub mod schema;
+pub mod security_backups_auth;
 pub mod statements;
 pub mod tax_cpa_repo;
+pub mod tax_nexus_binder;
 
 pub use automation_repo::{
     check_github_latest_release, is_backup_due, AppUpdateStatus, BackupScheduleConfig,
@@ -38,12 +42,19 @@ pub use automation_repo::{
 pub use internal_archive::{
     LedgerArchiveImportResult, LedgerArchivePreview, LedgerExportFilter,
 };
+pub use invoicing_automation::{
+    AutomationBatchItemPreview, AutomationBatchRunResult, AutomationRunHistoryEntry,
+    AutomationRunnerSettings, InvoiceBrandTemplate, PaymentLinkSettings, RecurringBillingSchedule,
+    ResolvedInvoicePayLink, UpsertRecurringBillingScheduleInput,
+};
 pub use llm_agent::{
-    execute_prepared_connection_test, execute_prepared_list_llm_models, execute_prepared_llm_call,
-    is_local_endpoint_url, parse_provider_models_response, redact_pii, AgentChatInput,
-    AgentChatResponse, AgentCustomPrompt, AgentMessageRecord, AgentProposal, AgentSessionSummary,
-    ListLlmModelsInput, ListLlmModelsResult, LlmConnectionTestResult, LlmModelOption,
-    LlmProviderConfigSummary, MonthEndAuditFinding, MonthEndAuditReport, PreparedAgentChatTurn,
+    build_followup_tool_call, execute_prepared_connection_test, execute_prepared_list_llm_models,
+    execute_prepared_llm_call, execute_prepared_llm_call_streaming, extract_agent_tool_call,
+    extract_pdf_text_preview, is_local_endpoint_url, parse_provider_models_response,
+    parse_sse_stream_delta, redact_pii, AgentChatAttachment, AgentChatInput, AgentChatResponse,
+    AgentCustomPrompt, AgentMessageRecord, AgentProposal, AgentSessionSummary, ListLlmModelsInput,
+    ListLlmModelsResult, LlmConnectionTestResult, LlmModelOption, LlmProviderConfigSummary,
+    LlmProviderVaultEntry, MonthEndAuditFinding, MonthEndAuditReport, PreparedAgentChatTurn,
     PreparedBankFeedCategorization, PreparedConnectionTest, PreparedListLlmModels,
     PreparedLlmCall, PreparedReceiptVisionExtraction, SaveAgentPromptInput,
     SaveLlmProviderConfigInput,
@@ -51,6 +62,12 @@ pub use llm_agent::{
 pub use personal_power_repo::{
     BillCalendarDay, BillCalendarReport, CalendarScheduledItem, CreateSplitTransactionInput,
     InvestmentHolding, NetWorthSnapshot, SplitLineInput, UpsertInvestmentHoldingInput,
+};
+pub use personal_ux_suite::{
+    simulate_fire_projection, BudgetEnvelopeSummary, DetectedSubscription,
+    EnvelopeBudgetMonthReport, FireProjectionYear, FireSimulationInput, FireSimulationResult,
+    PaletteSearchResult, ReceiptBankFeedMatch, ReceiptMatchConfirmResult, SubscriptionAuditReport,
+    UpsertBudgetEnvelopeInput,
 };
 pub use qb_centers_cleanup::{
     BatchEnterInput, BatchEnterResult, BatchEnterRow, BulkCleanupResult, CdrCheckItem,
@@ -91,10 +108,21 @@ pub use qbx::{
 pub use scanner_repo::{
     SaveScannerSettingsInput, ScanReceiptInput, ScannedReceiptDraft, ScannerSettings,
 };
+pub use security_backups_auth::{
+    build_aws_sigv4_put_headers, execute_prepared_offsite_backup, ActiveUserSession,
+    AttributedAuditLogEntry, OffsiteBackupRunRecord, OffsiteBackupTargetSummary,
+    OffsiteBackupUploadOutcome, PreparedOffsiteBackup, SecurityVaultStatus,
+    UpsertOffsiteBackupTargetInput,
+};
 pub use tax_cpa_repo::{
     AccountTaxMapping, EmailOutboxLogEntry, EmailSettings, Form1099FilingSummary,
     Form1099VendorRow, OverdueInvoiceReminder, RecordEmailDispatchInput, TaxLineSummaryReport,
     TaxLineSummaryRow, UpsertTaxMappingInput,
+};
+pub use tax_nexus_binder::{
+    CpaCloseBinderResult, SalesTaxFilingWorksheet, SalesTaxFilingWorksheetRow,
+    SalesTaxJurisdiction, SalesTaxNexusReport, SalesTaxNexusStateRow,
+    UpsertSalesTaxJurisdictionInput, UpsertSalesTaxNexusStateInput,
 };
 
 use chrono::Utc;
@@ -213,20 +241,15 @@ impl LedgerStorage {
         entity_id: &str,
         summary: &str,
     ) -> LedgerResult<()> {
+        let id = Uuid::new_v4().to_string();
         let now = Utc::now().to_rfc3339();
         conn.execute(
             "INSERT INTO audit_log (id, event_type, entity_type, entity_id, summary, created_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![
-                Uuid::new_v4().to_string(),
-                event_type,
-                entity_type,
-                entity_id,
-                summary,
-                now
-            ],
+            params![id, event_type, entity_type, entity_id, summary, now],
         )
         .map_err(|e| LedgerError::Storage(format!("Failed to write audit log: {}", e)))?;
+        crate::security_backups_auth::stamp_audit_actor(conn, &id);
         Ok(())
     }
 

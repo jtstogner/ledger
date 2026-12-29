@@ -1,7 +1,10 @@
 use crate::bank_sync::mask_secret;
 use crate::scanner_repo::ScanReceiptInput;
 use crate::LedgerStorage;
+use base64::engine::general_purpose::STANDARD as BASE64;
+use base64::Engine;
 use chrono::{NaiveDate, Utc};
+use flate2::read::ZlibDecoder;
 use ledger_core::{
     validate_iso_date, AcceptBankFeedItemInput, AccountingBasis, AccountSubtype, AccountType,
     LedgerError, LedgerResult, NewBankFeedRuleInput, NewCustomerInput, NewInvoiceInput,
@@ -12,6 +15,8 @@ use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
+use std::io::{BufRead, BufReader, Read};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use uuid::Uuid;
 
@@ -125,11 +130,35 @@ pub struct AgentProposal {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LlmProviderVaultEntry {
+    pub provider: String,
+    pub base_url: String,
+    pub model: String,
+    pub api_key_masked: String,
+    pub has_api_key: bool,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AgentChatAttachment {
+    pub file_name: String,
+    pub mime_type: String,
+    #[serde(default)]
+    pub text_content: Option<String>,
+    #[serde(default)]
+    pub base64_data: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AgentChatInput {
     pub session_id: Option<String>,
     pub persona: Option<String>,
     pub message: String,
     pub include_live_context: bool,
+    #[serde(default)]
+    pub enable_tool_loop: Option<bool>,
+    #[serde(default)]
+    pub attachments: Option<Vec<AgentChatAttachment>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1319,6 +1348,462 @@ fn extract_json_block(text: &str) -> Option<String> {
     None
 }
 
+const ALLOWED_TOOL_LOOP_TOOLS: &[&str] = &[
+    "get_company_overview",
+    "get_trial_balance",
+    "get_pnl",
+    "get_balance_sheet",
+    "get_ar_aging",
+    "get_ap_aging",
+    "search_transactions",
+    "run_readonly_sql",
+];
+const MAX_TEXT_ATTACHMENT_BYTES: usize = 24 * 1024;
+const MAX_PDF_TEXT_BYTES: usize = 16 * 1024;
+const STREAM_HTTP_TIMEOUT_SECS: u64 = 120;
+
+fn truncate_utf8_bytes(s: &str, max_bytes: usize) -> &str {
+    if s.len() <= max_bytes {
+        return s;
+    }
+    let mut end = max_bytes;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    &s[..end]
+}
+
+fn push_pdf_literal_text(raw: &[u8], out: &mut String) {
+    let mut i = 0;
+    let mut cur = String::new();
+    while i < raw.len() {
+        if raw[i] == b'(' {
+            i += 1;
+            let mut depth = 1usize;
+            cur.clear();
+            while i < raw.len() && depth > 0 {
+                let b = raw[i];
+                if b == b'\\' && i + 1 < raw.len() {
+                    let next = raw[i + 1];
+                    match next {
+                        b'n' => cur.push('\n'),
+                        b'r' => cur.push('\r'),
+                        b't' => cur.push('\t'),
+                        b'(' | b')' | b'\\' => cur.push(next as char),
+                        _ => {}
+                    }
+                    i += 2;
+                    continue;
+                }
+                if b == b'(' {
+                    depth += 1;
+                    cur.push('(');
+                } else if b == b')' {
+                    depth -= 1;
+                    if depth > 0 {
+                        cur.push(')');
+                    }
+                } else if b.is_ascii_graphic() || b == b' ' {
+                    cur.push(b as char);
+                }
+                i += 1;
+            }
+            let trimmed = cur.trim();
+            if !trimmed.is_empty()
+                && trimmed
+                    .chars()
+                    .any(|c| c.is_ascii_alphanumeric())
+            {
+                if !out.is_empty() {
+                    out.push(' ');
+                }
+                out.push_str(trimmed);
+                if out.len() >= MAX_PDF_TEXT_BYTES {
+                    return;
+                }
+            }
+        } else {
+            i += 1;
+        }
+    }
+}
+
+/// Lightweight pure-Rust PDF text extractor (raw literals + FlateDecode streams, capped at 16 KB).
+pub fn extract_pdf_text_preview(bytes: &[u8]) -> String {
+    let mut out = String::new();
+
+    // Try decompressing FlateDecode streams first (most real-world PDFs)
+    let mut cursor = 0usize;
+    let stream_tag = b"stream";
+    let endstream_tag = b"endstream";
+    while cursor < bytes.len() && out.len() < MAX_PDF_TEXT_BYTES {
+        let Some(pos) = bytes[cursor..]
+            .windows(stream_tag.len())
+            .position(|w| w == stream_tag)
+        else {
+            break;
+        };
+        let mut start = cursor + pos + stream_tag.len();
+        if start < bytes.len() && bytes[start] == b'\r' {
+            start += 1;
+        }
+        if start < bytes.len() && bytes[start] == b'\n' {
+            start += 1;
+        }
+        let Some(end_rel) = bytes[start..]
+            .windows(endstream_tag.len())
+            .position(|w| w == endstream_tag)
+        else {
+            break;
+        };
+        let raw_stream = &bytes[start..start + end_rel];
+        let trimmed = raw_stream
+            .strip_suffix(b"\r\n")
+            .or_else(|| raw_stream.strip_suffix(b"\n"))
+            .unwrap_or(raw_stream);
+        let mut decoder = ZlibDecoder::new(trimmed);
+        let mut decompressed = Vec::new();
+        if decoder.read_to_end(&mut decompressed).is_ok() && !decompressed.is_empty() {
+            push_pdf_literal_text(&decompressed, &mut out);
+        }
+        cursor = start + end_rel + endstream_tag.len();
+    }
+
+    // Fallback to scanning uncompressed bytes directly
+    if out.trim().is_empty() {
+        push_pdf_literal_text(bytes, &mut out);
+    }
+
+    truncate_utf8_bytes(out.trim(), MAX_PDF_TEXT_BYTES).to_string()
+}
+
+/// Parses a single SSE or NDJSON streaming line into its text delta for `provider`.
+pub fn parse_sse_stream_delta(provider: &str, line: &str) -> Option<String> {
+    let prov = normalize_provider(provider).unwrap_or_else(|_| provider.trim().to_ascii_lowercase());
+    let trimmed = line.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+
+    if prov == "ollama" {
+        let val: Value = serde_json::from_str(trimmed).ok()?;
+        return val
+            .get("message")
+            .and_then(|m| m.get("content"))
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+    }
+
+    let data = trimmed.strip_prefix("data:")?.trim();
+    if data.is_empty() || data == "[DONE]" {
+        return None;
+    }
+    let val: Value = serde_json::from_str(data).ok()?;
+
+    match prov.as_str() {
+        "anthropic" => {
+            if val.get("type").and_then(Value::as_str) == Some("content_block_delta") {
+                val.get("delta")
+                    .and_then(|d| d.get("text"))
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+            } else {
+                None
+            }
+        }
+        "gemini" => val["candidates"][0]["content"]["parts"]
+            .as_array()
+            .and_then(|arr| {
+                let s = arr
+                    .iter()
+                    .filter_map(|p| p["text"].as_str())
+                    .collect::<Vec<_>>()
+                    .join("");
+                if s.is_empty() {
+                    None
+                } else {
+                    Some(s)
+                }
+            }),
+        _ => {
+            // OpenAI / OpenAI-compatible / Bedrock Mantle
+            val["choices"][0]["delta"]["content"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+        }
+    }
+}
+
+/// Executes a prepared LLM call with true token-by-token streaming (SSE/NDJSON) and cooperative cancellation.
+/// Returns `(accumulated_text, was_cancelled)`.
+pub fn execute_prepared_llm_call_streaming<F: FnMut(&str)>(
+    call: &PreparedLlmCall,
+    cancel: &AtomicBool,
+    mut on_chunk: F,
+) -> LedgerResult<(String, bool)> {
+    if cancel.load(Ordering::Relaxed) {
+        return Ok((String::new(), true));
+    }
+
+    let cfg = &call.cfg;
+    let img = call.image.as_ref().map(|(m, b)| (m.as_str(), b.as_str()));
+    let mut endpoint = resolve_provider_endpoint(cfg)?;
+    let model = cfg.model.trim();
+    if model.is_empty() {
+        return Err(LedgerError::Validation(NO_MODEL_SELECTED_MSG.to_string()));
+    }
+
+    // Native Bedrock Converse uses non-streaming JSON endpoint
+    if cfg.provider == "bedrock"
+        && !is_bedrock_openai_compat_url(&normalize_bedrock_base_url(&cfg.base_url))
+    {
+        let text = call_llm_text(cfg, &call.system_prompt, &call.user_prompt, img)?;
+        if cancel.load(Ordering::Relaxed) {
+            return Ok((String::new(), true));
+        }
+        on_chunk(&text);
+        return Ok((text, false));
+    }
+
+    let should_redact = cfg.privacy_redact_pii && !is_local_endpoint_url(&endpoint);
+    let sys_text = if should_redact {
+        redact_pii(&call.system_prompt)
+    } else {
+        call.system_prompt.clone()
+    };
+    let usr_text = if should_redact {
+        redact_pii(&call.user_prompt)
+    } else {
+        call.user_prompt.clone()
+    };
+
+    let agent = build_http_agent_with_timeout(STREAM_HTTP_TIMEOUT_SECS);
+    let temp = cfg.temperature.clamp(0.0, 2.0);
+
+    let (body_json, req_builder) = match cfg.provider.as_str() {
+        "gemini" => {
+            if let Some(base_ep) = endpoint.strip_suffix(":generateContent") {
+                endpoint = format!("{base_ep}:streamGenerateContent?alt=sse");
+            }
+            let mut parts = vec![json!({ "text": usr_text })];
+            if let Some((mime, b64)) = img {
+                parts.push(json!({
+                    "inline_data": { "mime_type": mime, "data": b64 }
+                }));
+            }
+            let payload = json!({
+                "system_instruction": { "parts": [{ "text": sys_text }] },
+                "contents": [{ "role": "user", "parts": parts }],
+                "generationConfig": { "temperature": temp }
+            });
+            let req = agent
+                .post(&endpoint)
+                .header("Content-Type", "application/json")
+                .header("Accept", "text/event-stream")
+                .header("x-goog-api-key", cfg.api_key.trim());
+            (payload, req)
+        }
+        "anthropic" => {
+            let content = if let Some((mime, b64)) = img {
+                json!([
+                    { "type": "image", "source": { "type": "base64", "media_type": mime, "data": b64 } },
+                    { "type": "text", "text": usr_text }
+                ])
+            } else {
+                json!(usr_text)
+            };
+            let payload = json!({
+                "model": model,
+                "max_tokens": 2048,
+                "temperature": temp,
+                "stream": true,
+                "system": sys_text,
+                "messages": [{ "role": "user", "content": content }]
+            });
+            let req = agent
+                .post(&endpoint)
+                .header("Content-Type", "application/json")
+                .header("Accept", "text/event-stream")
+                .header("x-api-key", cfg.api_key.trim())
+                .header("anthropic-version", "2023-06-01");
+            (payload, req)
+        }
+        "ollama" => {
+            let mut user_msg = json!({ "role": "user", "content": usr_text });
+            if let Some((_, b64)) = img {
+                user_msg["images"] = json!([b64]);
+            }
+            let payload = json!({
+                "model": model,
+                "stream": true,
+                "options": { "temperature": temp },
+                "messages": [
+                    { "role": "system", "content": sys_text },
+                    user_msg
+                ]
+            });
+            let req = agent
+                .post(&endpoint)
+                .header("Content-Type", "application/json");
+            (payload, req)
+        }
+        "bedrock" => {
+            // Mantle OpenAI-compatible streaming
+            let user_content = if let Some((mime, b64)) = img {
+                json!([
+                    { "type": "text", "text": usr_text },
+                    { "type": "image_url", "image_url": { "url": format!("data:{mime};base64,{b64}") } }
+                ])
+            } else {
+                json!(usr_text)
+            };
+            let payload = json!({
+                "model": model,
+                "temperature": temp,
+                "stream": true,
+                "messages": [
+                    { "role": "system", "content": sys_text },
+                    { "role": "user", "content": user_content }
+                ]
+            });
+            let req = agent
+                .post(&endpoint)
+                .header("Content-Type", "application/json")
+                .header("Accept", "text/event-stream")
+                .header("Authorization", &format!("Bearer {}", cfg.api_key.trim()));
+            (payload, req)
+        }
+        p if is_openai_chat_provider(p) => {
+            let user_content = if let Some((mime, b64)) = img {
+                json!([
+                    { "type": "text", "text": usr_text },
+                    { "type": "image_url", "image_url": { "url": format!("data:{mime};base64,{b64}") } }
+                ])
+            } else {
+                json!(usr_text)
+            };
+            let payload = json!({
+                "model": model,
+                "temperature": temp,
+                "stream": true,
+                "messages": [
+                    { "role": "system", "content": sys_text },
+                    { "role": "user", "content": user_content }
+                ]
+            });
+            let mut req = agent
+                .post(&endpoint)
+                .header("Content-Type", "application/json")
+                .header("Accept", "text/event-stream");
+            if !cfg.api_key.trim().is_empty() {
+                req = req.header("Authorization", &format!("Bearer {}", cfg.api_key.trim()));
+            }
+            if p == "openrouter" {
+                req = req.header("X-Title", "Ledger Accounting");
+            }
+            (payload, req)
+        }
+        other => {
+            return Err(LedgerError::Validation(format!(
+                "Unsupported LLM provider '{other}'"
+            )));
+        }
+    };
+
+    let body_str = serde_json::to_string(&body_json).map_err(db_err)?;
+    let resp = req_builder
+        .send(body_str.as_str())
+        .map_err(|e| LedgerError::Storage(format!("LLM stream request to {endpoint} failed: {e}")))?;
+
+    let mut reader = BufReader::new(resp.into_body().into_reader());
+    let mut line = String::new();
+    let mut accumulated = String::new();
+    let mut cancelled = false;
+
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            cancelled = true;
+            break;
+        }
+        line.clear();
+        let n = reader
+            .read_line(&mut line)
+            .map_err(|e| LedgerError::Storage(format!("Failed reading LLM stream: {e}")))?;
+        if n == 0 {
+            break;
+        }
+        if cancel.load(Ordering::Relaxed) {
+            cancelled = true;
+            break;
+        }
+
+        if cfg.provider == "ollama" {
+            if let Ok(v) = serde_json::from_str::<Value>(line.trim()) {
+                if let Some(delta) = parse_sse_stream_delta("ollama", &line) {
+                    accumulated.push_str(&delta);
+                    on_chunk(&delta);
+                }
+                if v.get("done").and_then(Value::as_bool) == Some(true) {
+                    break;
+                }
+            }
+            continue;
+        }
+
+        if let Some(delta) = parse_sse_stream_delta(&cfg.provider, &line) {
+            accumulated.push_str(&delta);
+            on_chunk(&delta);
+        }
+    }
+
+    Ok((accumulated.trim().to_string(), cancelled))
+}
+
+/// Extracts a single read-only `TOOL_CALL: {"tool": "...", "args": {...}}` request from an LLM reply.
+/// Strictly restricts tool names to `ALLOWED_TOOL_LOOP_TOOLS`.
+pub fn extract_agent_tool_call(text: &str) -> Option<(String, Value)> {
+    let marker = "TOOL_CALL:";
+    let pos = text.find(marker)?;
+    let tail = text[pos + marker.len()..].trim();
+    let json_str = extract_json_block(tail)?;
+    let parsed: Value = serde_json::from_str(&json_str).ok()?;
+    let tool = parsed.get("tool").and_then(Value::as_str)?.trim();
+    if !ALLOWED_TOOL_LOOP_TOOLS.contains(&tool) {
+        return None;
+    }
+    let args = parsed.get("args").cloned().unwrap_or_else(|| json!({}));
+    Some((tool.to_string(), args))
+}
+
+/// Builds a follow-up `PreparedLlmCall` appending the assistant's tool request and the tool's JSON output.
+pub fn build_followup_tool_call(
+    base: &PreparedLlmCall,
+    assistant_reply: &str,
+    tool_name: &str,
+    tool_output: &Value,
+) -> PreparedLlmCall {
+    let tool_json = serde_json::to_string_pretty(tool_output).unwrap_or_else(|_| "{}".to_string());
+    let capped_json = truncate_utf8_bytes(&tool_json, 24_000);
+    let follow_prompt = format!(
+        "{}\n\n[Previous Assistant Tool Request]\n{}\n\n[Read-Only Tool Result: {}]\n{}\n\n\
+         Now either request another read-only tool via `TOOL_CALL: {{\"tool\":\"...\",\"args\":{{...}}}}` \
+         or provide your final answer directly to the user.",
+        base.user_prompt,
+        assistant_reply.trim(),
+        tool_name,
+        capped_json
+    );
+    PreparedLlmCall {
+        cfg: base.cfg.clone(),
+        system_prompt: base.system_prompt.clone(),
+        user_prompt: follow_prompt,
+        image: base.image.clone(),
+    }
+}
+
 pub fn execute_prepared_llm_call(call: &PreparedLlmCall) -> LedgerResult<String> {
     let img = call
         .image
@@ -1792,6 +2277,14 @@ impl LedgerStorage {
                     prompt_text TEXT NOT NULL,
                     created_at TEXT NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS llm_provider_vault (
+                    provider TEXT PRIMARY KEY,
+                    base_url TEXT NOT NULL DEFAULT '',
+                    model TEXT NOT NULL DEFAULT '',
+                    api_key TEXT NOT NULL DEFAULT '',
+                    updated_at TEXT NOT NULL
+                );
                 "#,
             )
             .map_err(db_err)
@@ -1858,6 +2351,76 @@ impl LedgerStorage {
         Ok(Self::config_to_summary(&cfg))
     }
 
+    fn lookup_vault_row(&self, provider: &str) -> LedgerResult<Option<(String, String, String)>> {
+        self.ensure_llm_agent_tables()?;
+        self.sqlite
+            .query_row(
+                "SELECT base_url, model, api_key FROM llm_provider_vault WHERE provider = ?1",
+                params![provider],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()
+            .map_err(db_err)
+    }
+
+    pub fn list_llm_provider_vault(&self) -> LedgerResult<Vec<LlmProviderVaultEntry>> {
+        self.ensure_llm_agent_tables()?;
+        let mut stmt = self
+            .sqlite
+            .prepare(
+                "SELECT provider, base_url, model, api_key, updated_at
+                 FROM llm_provider_vault
+                 ORDER BY updated_at DESC, provider ASC",
+            )
+            .map_err(db_err)?;
+        let rows = stmt
+            .query_map([], |r| {
+                let api_key: String = r.get(3)?;
+                let has_api_key = !api_key.trim().is_empty();
+                Ok(LlmProviderVaultEntry {
+                    provider: r.get(0)?,
+                    base_url: r.get(1)?,
+                    model: r.get(2)?,
+                    api_key_masked: mask_secret(&api_key),
+                    has_api_key,
+                    updated_at: r.get(4)?,
+                })
+            })
+            .map_err(db_err)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(db_err)?;
+        Ok(rows)
+    }
+
+    pub fn delete_llm_provider_vault_key(
+        &mut self,
+        provider: &str,
+    ) -> LedgerResult<Vec<LlmProviderVaultEntry>> {
+        self.ensure_llm_agent_tables()?;
+        let canonical = normalize_provider(provider)?;
+        let now = Utc::now().to_rfc3339();
+        self.sqlite
+            .execute(
+                "UPDATE llm_provider_vault SET api_key = '', updated_at = ?1 WHERE provider = ?2",
+                params![now, canonical],
+            )
+            .map_err(db_err)?;
+        self.sqlite
+            .execute(
+                "UPDATE llm_provider_config SET api_key = '', updated_at = ?1 WHERE id = ?2 AND provider = ?3",
+                params![now, DEFAULT_CONFIG_ID, canonical],
+            )
+            .map_err(db_err)?;
+        Self::record_audit(
+            &self.sqlite,
+            "DELETE_LLM_VAULT_KEY",
+            "LLM_VAULT",
+            &canonical,
+            &format!("Cleared vaulted API key for provider '{canonical}'"),
+        )?;
+        self.list_llm_provider_vault()
+    }
+
     pub fn save_llm_provider_config(
         &mut self,
         input: SaveLlmProviderConfigInput,
@@ -1865,10 +2428,20 @@ impl LedgerStorage {
         self.ensure_llm_agent_tables()?;
         let existing = self.load_llm_provider_config_internal()?;
         let provider = normalize_provider(&input.provider)?;
+        let vault_existing = self.lookup_vault_row(&provider)?;
         let base_url = input.base_url.trim().to_string();
         let model = input.model.trim().to_string();
         let api_key = if is_masked_or_blank_secret(input.api_key.as_deref()) {
-            if provider == existing.provider {
+            // Restore ONLY this provider's own vaulted key (or existing active key if same provider).
+            if let Some((_, _, vkey)) = vault_existing {
+                if !vkey.trim().is_empty() {
+                    vkey
+                } else if provider == existing.provider {
+                    existing.api_key
+                } else {
+                    String::new()
+                }
+            } else if provider == existing.provider {
                 existing.api_key
             } else {
                 String::new()
@@ -1879,6 +2452,20 @@ impl LedgerStorage {
         let temperature = input.temperature.clamp(0.0, 2.0);
         let default_persona = normalize_persona(&input.default_persona);
         let now = Utc::now().to_rfc3339();
+
+        // Upsert into per-provider vault
+        self.sqlite
+            .execute(
+                "INSERT INTO llm_provider_vault (provider, base_url, model, api_key, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT(provider) DO UPDATE SET
+                     base_url = excluded.base_url,
+                     model = excluded.model,
+                     api_key = excluded.api_key,
+                     updated_at = excluded.updated_at",
+                params![provider, base_url, model, api_key, now],
+            )
+            .map_err(db_err)?;
 
         self.sqlite
             .execute(
@@ -1939,16 +2526,28 @@ impl LedgerStorage {
             None => existing.provider.clone(),
         };
         let same_provider = provider == existing.provider;
+        let vault_row = self.lookup_vault_row(&provider)?;
 
         let base_url = match inp.base_url {
             Some(u) => u.trim().to_string(),
             None if same_provider => existing.base_url.clone(),
-            None => String::new(),
+            None => vault_row
+                .as_ref()
+                .map(|(bu, _, _)| bu.clone())
+                .unwrap_or_default(),
         };
 
-        // Never leak a saved API key across different providers.
+        // Never leak a saved API key across different providers — only check this provider's vault row or active config if same provider.
         let api_key = if !is_masked_or_blank_secret(inp.api_key.as_deref()) {
             inp.api_key.unwrap_or_default().trim().to_string()
+        } else if let Some((_, _, vkey)) = vault_row {
+            if !vkey.trim().is_empty() {
+                vkey
+            } else if same_provider {
+                existing.api_key.clone()
+            } else {
+                String::new()
+            }
         } else if same_provider {
             existing.api_key.clone()
         } else {
@@ -2172,7 +2771,7 @@ impl LedgerStorage {
                 let tb = self.get_trial_balance(as_of, ReportEngine::Sqlite)?;
                 serde_json::to_value(tb).map_err(db_err)
             }
-            "get_profit_and_loss" => {
+            "get_profit_and_loss" | "get_pnl" => {
                 let start = args
                     .get("start_date")
                     .and_then(Value::as_str)
@@ -2236,6 +2835,138 @@ impl LedgerStorage {
                     .filter(|i| i.status == "FOR_REVIEW")
                     .collect();
                 serde_json::to_value(items).map_err(db_err)
+            }
+            "search_transactions" => {
+                let q = args
+                    .get("query")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim()
+                    .to_ascii_lowercase();
+                let start_date = args
+                    .get("start_date")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("0000-01-01");
+                let end_date = args
+                    .get("end_date")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("9999-12-31");
+                let limit = args
+                    .get("limit")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(25)
+                    .clamp(1, 100) as usize;
+                let like = format!("%{q}%");
+
+                let mut je_stmt = self
+                    .sqlite
+                    .prepare(
+                        "SELECT je.id, je.entry_number, je.entry_date, je.memo,
+                                COALESCE(SUM(jl.debit_cents), 0) AS total_dr
+                         FROM journal_entries je
+                         LEFT JOIN journal_lines jl ON jl.journal_entry_id = je.id
+                         LEFT JOIN accounts a ON a.id = jl.account_id
+                         WHERE je.status = 'POSTED'
+                           AND je.entry_date >= ?1 AND je.entry_date <= ?2
+                           AND (?3 = '%%'
+                                OR lower(je.entry_number) LIKE ?3
+                                OR lower(je.memo) LIKE ?3
+                                OR lower(COALESCE(jl.description, '')) LIKE ?3
+                                OR lower(COALESCE(a.name, '')) LIKE ?3)
+                         GROUP BY je.id
+                         ORDER BY je.entry_date DESC
+                         LIMIT ?4",
+                    )
+                    .map_err(db_err)?;
+                let journal_matches: Vec<Value> = je_stmt
+                    .query_map(params![start_date, end_date, like, limit as i64], |r| {
+                        Ok(json!({
+                            "id": r.get::<_, String>(0)?,
+                            "entry_number": r.get::<_, String>(1)?,
+                            "entry_date": r.get::<_, String>(2)?,
+                            "memo": r.get::<_, String>(3)?,
+                            "amount_cents": r.get::<_, i64>(4)?
+                        }))
+                    })
+                    .map_err(db_err)?
+                    .filter_map(Result::ok)
+                    .collect();
+
+                let mut bill_stmt = self
+                    .sqlite
+                    .prepare(
+                        "SELECT id, bill_number, vendor_name, bill_date, total_cents, balance_due_cents, status, memo
+                         FROM vendor_bills
+                         WHERE status != 'VOIDED'
+                           AND bill_date >= ?1 AND bill_date <= ?2
+                           AND (?3 = '%%'
+                                OR lower(bill_number) LIKE ?3
+                                OR lower(vendor_name) LIKE ?3
+                                OR lower(ref_no) LIKE ?3
+                                OR lower(memo) LIKE ?3)
+                         ORDER BY bill_date DESC
+                         LIMIT ?4",
+                    )
+                    .map_err(db_err)?;
+                let bill_matches: Vec<Value> = bill_stmt
+                    .query_map(params![start_date, end_date, like, limit as i64], |r| {
+                        Ok(json!({
+                            "id": r.get::<_, String>(0)?,
+                            "bill_number": r.get::<_, String>(1)?,
+                            "vendor_name": r.get::<_, String>(2)?,
+                            "bill_date": r.get::<_, String>(3)?,
+                            "total_cents": r.get::<_, i64>(4)?,
+                            "balance_due_cents": r.get::<_, i64>(5)?,
+                            "status": r.get::<_, String>(6)?,
+                            "memo": r.get::<_, String>(7)?
+                        }))
+                    })
+                    .map_err(db_err)?
+                    .filter_map(Result::ok)
+                    .collect();
+
+                let mut inv_stmt = self
+                    .sqlite
+                    .prepare(
+                        "SELECT id, invoice_number, customer_name, invoice_date, total_cents, balance_due_cents, status, memo
+                         FROM invoices
+                         WHERE status != 'VOIDED'
+                           AND invoice_date >= ?1 AND invoice_date <= ?2
+                           AND (?3 = '%%'
+                                OR lower(invoice_number) LIKE ?3
+                                OR lower(customer_name) LIKE ?3
+                                OR lower(memo) LIKE ?3)
+                         ORDER BY invoice_date DESC
+                         LIMIT ?4",
+                    )
+                    .map_err(db_err)?;
+                let invoice_matches: Vec<Value> = inv_stmt
+                    .query_map(params![start_date, end_date, like, limit as i64], |r| {
+                        Ok(json!({
+                            "id": r.get::<_, String>(0)?,
+                            "invoice_number": r.get::<_, String>(1)?,
+                            "customer_name": r.get::<_, String>(2)?,
+                            "invoice_date": r.get::<_, String>(3)?,
+                            "total_cents": r.get::<_, i64>(4)?,
+                            "balance_due_cents": r.get::<_, i64>(5)?,
+                            "status": r.get::<_, String>(6)?,
+                            "memo": r.get::<_, String>(7)?
+                        }))
+                    })
+                    .map_err(db_err)?
+                    .filter_map(Result::ok)
+                    .collect();
+
+                Ok(json!({
+                    "query": q,
+                    "journal_entries": journal_matches,
+                    "vendor_bills": bill_matches,
+                    "invoices": invoice_matches
+                }))
             }
             "run_readonly_sql" => {
                 let sql = args
@@ -2756,6 +3487,16 @@ impl LedgerStorage {
         }
 
         let remote_call = if provider_ready_for_remote_call(&cfg) {
+            let tool_loop_enabled = input.enable_tool_loop.unwrap_or(true) && input.include_live_context;
+            let tool_loop_instructions = if tool_loop_enabled {
+                "\n\nAutonomous Read-Only Tool Loop: If you need more live accounting data before answering, \
+                 reply ONLY with `TOOL_CALL: {\"tool\":\"<name>\",\"args\":{...}}` using one of: \
+                 `get_company_overview`, `get_trial_balance`, `get_pnl`, `get_balance_sheet`, \
+                 `get_ar_aging`, `get_ap_aging`, `search_transactions` ({query, start_date?, end_date?, limit?}), \
+                 or `run_readonly_sql` ({sql})."
+            } else {
+                ""
+            };
             let system_prompt = format!(
                 "{}\n\nSafety rule: NEVER claim to have posted or mutated the ledger. \
                  To suggest write actions (CREATE_JOURNAL_ENTRY, CREATE_INVOICE, CREATE_VENDOR_BILL, \
@@ -2766,20 +3507,66 @@ impl LedgerStorage {
                  - Full **GitHub-flavored Markdown** (headings, tables, lists, bold/italic, code blocks)\n\
                  - **Interactive inline charts** via fenced ```chart JSON blocks using schema: \
                    {{\"type\":\"bar\"|\"line\"|\"area\"|\"pie\"|\"donut\",\"title\":\"...\",\"valueFormat\":\"currency\"|\"percent\"|\"number\",\"xKey\":\"label\",\"series\":[{{\"key\":\"amount\",\"label\":\"Amount\"}}],\"data\":[{{\"label\":\"...\",\"amount\":1234}}]}}\n\
-                 - **Sandboxed inline HTML/SVG previews** via fenced ```html or ```svg blocks for custom visual reports/cards.",
+                 - **Sandboxed inline HTML/SVG previews** via fenced ```html or ```svg blocks for custom visual reports/cards.{tool_loop_instructions}",
                 persona_system_prompt(&persona)
             );
             let ctx_json = serde_json::to_string_pretty(&context_snapshot).unwrap_or_default();
-            let user_prompt = if input.include_live_context {
+            let mut user_prompt = if input.include_live_context {
                 format!("Live Financial Context (JSON):\n{ctx_json}\n\nUser Question:\n{msg}")
             } else {
                 msg.clone()
             };
+
+            // Process optional drag-and-drop chat attachments (text, PDF, first image)
+            let mut attached_image: Option<(String, String)> = None;
+            if let Some(atts) = input.attachments.as_ref() {
+                for att in atts {
+                    let fname = att.file_name.trim();
+                    let mime = att.mime_type.trim();
+                    let lower_mime = mime.to_ascii_lowercase();
+                    let lower_name = fname.to_ascii_lowercase();
+                    if let Some(txt) = att.text_content.as_deref().filter(|s| !s.trim().is_empty()) {
+                        let snippet = truncate_utf8_bytes(txt, MAX_TEXT_ATTACHMENT_BYTES);
+                        user_prompt.push_str(&format!(
+                            "\n\n[Attached File: {fname} ({mime})]\n{snippet}"
+                        ));
+                    } else if lower_mime.starts_with("image/") {
+                        if attached_image.is_none() {
+                            if let Some(b64) = att.base64_data.as_deref() {
+                                let clean = b64.split(',').next_back().unwrap_or(b64).trim();
+                                if !clean.is_empty() {
+                                    attached_image = Some((mime.to_string(), clean.to_string()));
+                                    user_prompt.push_str(&format!(
+                                        "\n\n[Attached Image: {fname} ({mime})]"
+                                    ));
+                                }
+                            }
+                        }
+                    } else if lower_mime == "application/pdf" || lower_name.ends_with(".pdf") {
+                        if let Some(b64) = att.base64_data.as_deref() {
+                            let clean = b64.split(',').next_back().unwrap_or(b64).trim();
+                            if let Ok(pdf_bytes) = BASE64.decode(clean.as_bytes()) {
+                                let preview = extract_pdf_text_preview(&pdf_bytes);
+                                if !preview.is_empty() {
+                                    user_prompt.push_str(&format!(
+                                        "\n\n[Attached PDF Text Preview: {fname}]\n{preview}"
+                                    ));
+                                } else {
+                                    user_prompt.push_str(&format!(
+                                        "\n\n[Attached PDF: {fname} — no extractable text found]"
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             Some(PreparedLlmCall {
                 cfg,
                 system_prompt,
                 user_prompt,
-                image: None,
+                image: attached_image,
             })
         } else {
             None
@@ -4665,6 +5452,8 @@ mod tests {
                 persona: None,
                 message: "What is our cash?".into(),
                 include_live_context: true,
+                enable_tool_loop: None,
+                attachments: None,
             })
             .is_err());
     }
@@ -4699,6 +5488,8 @@ mod tests {
                 persona: Some("CFO_ANALYST".into()),
                 message: "Show profit, trial balance, and AR aging summary".into(),
                 include_live_context: true,
+                enable_tool_loop: None,
+                attachments: None,
             })
             .unwrap();
         assert!(resp.used_offline_fallback);
@@ -5393,6 +6184,8 @@ mod tests {
                 persona: Some("CFO_ANALYST".into()),
                 message: "Show me a bar chart of revenue and expenses".into(),
                 include_live_context: true,
+                enable_tool_loop: None,
+                attachments: None,
             })
             .unwrap();
         assert!(prepared.remote_call.is_none());
@@ -5626,5 +6419,175 @@ mod tests {
             .as_deref()
             .unwrap_or("")
             .contains("Enter an API key"));
+    }
+
+    #[test]
+    fn test_wave3_vault_streaming_parser_tool_loop_search_and_attachments() {
+        let mut storage = setup_storage();
+
+        // 1. Per-provider API key vault: remember each provider's own key across switches
+        storage
+            .save_llm_provider_config(SaveLlmProviderConfigInput {
+                provider: "openai".into(),
+                base_url: "".into(),
+                model: "m-openai".into(),
+                api_key: Some("sk-openai-vault-1111".into()),
+                temperature: 0.2,
+                privacy_redact_pii: true,
+                local_only_lock: false,
+                offline_mode: true,
+                default_persona: "BOOKKEEPER".into(),
+            })
+            .unwrap();
+        storage
+            .save_llm_provider_config(SaveLlmProviderConfigInput {
+                provider: "gemini".into(),
+                base_url: "".into(),
+                model: "m-gemini".into(),
+                api_key: Some("AIza-gemini-vault-2222".into()),
+                temperature: 0.2,
+                privacy_redact_pii: true,
+                local_only_lock: false,
+                offline_mode: true,
+                default_persona: "BOOKKEEPER".into(),
+            })
+            .unwrap();
+
+        let vault = storage.list_llm_provider_vault().unwrap();
+        assert_eq!(vault.len(), 2);
+
+        // Switching back to OpenAI with blank key restores OpenAI's own vaulted key!
+        let restored = storage
+            .save_llm_provider_config(SaveLlmProviderConfigInput {
+                provider: "openai".into(),
+                base_url: "".into(),
+                model: "m-openai".into(),
+                api_key: None,
+                temperature: 0.2,
+                privacy_redact_pii: true,
+                local_only_lock: false,
+                offline_mode: true,
+                default_persona: "BOOKKEEPER".into(),
+            })
+            .unwrap();
+        assert!(restored.has_api_key);
+        assert!(restored.api_key_masked.ends_with("1111"));
+
+        // Switching to Groq (no vaulted key) yields has_api_key == false
+        let groq = storage
+            .save_llm_provider_config(SaveLlmProviderConfigInput {
+                provider: "groq".into(),
+                base_url: "".into(),
+                model: "m-groq".into(),
+                api_key: None,
+                temperature: 0.2,
+                privacy_redact_pii: true,
+                local_only_lock: false,
+                offline_mode: true,
+                default_persona: "BOOKKEEPER".into(),
+            })
+            .unwrap();
+        assert!(!groq.has_api_key);
+
+        // Deleting Gemini key clears it cleanly in vault
+        let after_del = storage.delete_llm_provider_vault_key("gemini").unwrap();
+        let gem_entry = after_del.iter().find(|e| e.provider == "gemini").unwrap();
+        assert!(!gem_entry.has_api_key);
+
+        // 2. SSE / NDJSON streaming parser across OpenAI, Anthropic, Gemini, Ollama
+        assert_eq!(
+            parse_sse_stream_delta("openai", r#"data: {"choices":[{"delta":{"content":"Hello"}}]}"#),
+            Some("Hello".to_string())
+        );
+        assert_eq!(parse_sse_stream_delta("openai", "data: [DONE]"), None);
+        assert_eq!(
+            parse_sse_stream_delta(
+                "anthropic",
+                r#"data: {"type":"content_block_delta","delta":{"text":" world"}}"#
+            ),
+            Some(" world".to_string())
+        );
+        assert_eq!(
+            parse_sse_stream_delta("anthropic", r#"data: {"type":"message_start"}"#),
+            None
+        );
+        assert_eq!(
+            parse_sse_stream_delta(
+                "gemini",
+                r#"data: {"candidates":[{"content":{"parts":[{"text":"Hi"}]}}]}"#
+            ),
+            Some("Hi".to_string())
+        );
+        assert_eq!(
+            parse_sse_stream_delta("ollama", r#"{"message":{"content":"Yo"},"done":false}"#),
+            Some("Yo".to_string())
+        );
+
+        // 3. Autonomous read-only tool call extraction (strict allowlist)
+        let ok_tc = extract_agent_tool_call(
+            r#"Let me check. TOOL_CALL: {"tool":"search_transactions","args":{"query":"Acme"}}"#,
+        )
+        .unwrap();
+        assert_eq!(ok_tc.0, "search_transactions");
+        assert_eq!(ok_tc.1["query"], "Acme");
+        assert!(
+            extract_agent_tool_call(r#"TOOL_CALL: {"tool":"delete_everything","args":{}}"#).is_none()
+        );
+
+        // 4. search_transactions read-only tool
+        let search_res = storage
+            .execute_agent_readonly_tool("search_transactions", &json!({ "query": "Acme" }))
+            .unwrap();
+        assert!(search_res["journal_entries"].is_array());
+        assert!(search_res["vendor_bills"].is_array());
+        assert!(search_res["invoices"].is_array());
+
+        // 5. Attachment handling (text + PDF text preview)
+        let fake_pdf = b"%PDF-1.4\nBT /F1 12 Tf (Acme Invoice Total 425.00) Tj ET\n%%EOF";
+        let pdf_text = extract_pdf_text_preview(fake_pdf);
+        assert!(pdf_text.contains("Acme Invoice Total 425.00"));
+
+        storage
+            .save_llm_provider_config(SaveLlmProviderConfigInput {
+                provider: "openai".into(),
+                base_url: "".into(),
+                model: "test-model".into(),
+                api_key: None,
+                temperature: 0.2,
+                privacy_redact_pii: true,
+                local_only_lock: false,
+                offline_mode: false,
+                default_persona: "BOOKKEEPER".into(),
+            })
+            .unwrap();
+        let prep_att = storage
+            .prepare_agent_chat_turn(AgentChatInput {
+                session_id: None,
+                persona: None,
+                message: "Summarize attachments".into(),
+                include_live_context: true,
+                enable_tool_loop: Some(true),
+                attachments: Some(vec![
+                    AgentChatAttachment {
+                        file_name: "notes.csv".into(),
+                        mime_type: "text/csv".into(),
+                        text_content: Some("Vendor,Amount\nAWS,125.00".into()),
+                        base64_data: None,
+                    },
+                    AgentChatAttachment {
+                        file_name: "inv.pdf".into(),
+                        mime_type: "application/pdf".into(),
+                        text_content: None,
+                        base64_data: Some(BASE64.encode(fake_pdf)),
+                    },
+                ]),
+            })
+            .unwrap();
+        let rc = prep_att.remote_call.as_ref().unwrap();
+        assert!(rc.system_prompt.contains("TOOL_CALL:"));
+        assert!(rc.user_prompt.contains("notes.csv") && rc.user_prompt.contains("AWS,125.00"));
+        assert!(rc.user_prompt.contains("inv.pdf") && rc.user_prompt.contains("Acme Invoice Total 425.00"));
+        let follow = build_followup_tool_call(rc, "TOOL_CALL: ...", "search_transactions", &search_res);
+        assert!(follow.user_prompt.contains("[Read-Only Tool Result: search_transactions]"));
     }
 }

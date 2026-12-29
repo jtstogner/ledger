@@ -1,13 +1,54 @@
-import React, { useEffect, useState } from "react";
-import { Printer, X, FileCheck2, Building2, Mail, Package, Download, Send } from "lucide-react";
-import { EmailSettings, FormTemplateConfig, formatCents } from "../types/ledger";
+import React, { useEffect, useMemo, useState } from "react";
+import { Printer, X, FileCheck2, Building2, Mail, Package, Download, Send, ExternalLink } from "lucide-react";
+import {
+  EmailSettings,
+  FormTemplateConfig,
+  InvoiceBrandTemplate,
+  ResolvedInvoicePayLink,
+  formatCents,
+} from "../types/ledger";
 import { ledgerApi } from "../lib/api";
+import { generateQrDataUrl } from "../lib/qrSvg";
 import {
   downloadEmlWithPdfAttachment,
   downloadPrintableDocPdf,
   generatePrintableDocPdfBytes,
   getSuggestedPdfFilename,
 } from "../lib/pdfExport";
+
+function isSafeLogoUrl(url?: string | null): boolean {
+  if (!url) return false;
+  const trimmed = url.trim();
+  return /^data:image\/(png|jpeg|jpg|gif|webp|svg\+xml);base64,/i.test(trimmed) ||
+    /^https:\/\//i.test(trimmed);
+}
+
+function isSafeHttpUrl(url?: string | null): boolean {
+  if (!url) return false;
+  try {
+    const parsed = new URL(url.trim());
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
+function safeHexColor(val: string | undefined | null, fallback: string): string {
+  if (!val) return fallback;
+  const trimmed = val.trim();
+  return /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(trimmed) ? trimmed : fallback;
+}
+
+function safeFontFamily(val?: string | null): string | undefined {
+  if (!val) return undefined;
+  const allowed: Record<string, string> = {
+    inter: "Inter, system-ui, sans-serif",
+    sans: "ui-sans-serif, system-ui, sans-serif",
+    serif: "Georgia, Cambria, 'Times New Roman', serif",
+    mono: "ui-monospace, SFMono-Regular, Menlo, monospace",
+  };
+  return allowed[val.toLowerCase()] ?? undefined;
+}
 
 export interface PrintableLineItem {
   item: string;
@@ -102,6 +143,17 @@ export type PrintableDocPayload =
       box5MedicareWagesCents: number;
       box6MedicareTaxCents: number;
       box17StateTaxCents: number;
+    }
+  | {
+      kind: "TAX_940";
+      year: number;
+      employeeCount: number;
+      totalPaymentsCents: number;
+      exemptPaymentsCents: number;
+      excessPaymentsCents: number;
+      taxableFutaWagesCents: number;
+      futaTaxCents: number;
+      ratePct: number;
     }
   | {
       kind: "TAX_1099";
@@ -211,6 +263,8 @@ export const PrintableDocumentModal: React.FC<PrintableDocumentModalProps> = ({
   onClose,
 }) => {
   const [tpl, setTpl] = useState<FormTemplateConfig | null>(null);
+  const [brandTpl, setBrandTpl] = useState<InvoiceBrandTemplate | null>(null);
+  const [payLink, setPayLink] = useState<ResolvedInvoicePayLink | null>(null);
   const [packingSlipMode, setPackingSlipMode] = useState(false);
   const [showWindowAddress, setShowWindowAddress] = useState(false);
   const [envelopeType, setEnvelopeType] = useState<"NO10" | "NO8_9">("NO10");
@@ -227,19 +281,75 @@ export const PrintableDocumentModal: React.FC<PrintableDocumentModalProps> = ({
     setShowWindowAddress(false);
     setShowEmailComposer(false);
     setEmailNotice(null);
+    setBrandTpl(null);
+    setPayLink(null);
     ledgerApi.getEmailSettings().then(setEmailSettings).catch(() => {});
-    if (!doc || doc.kind !== "VOUCHER") {
+    if (!doc) {
       setTpl(null);
       return;
     }
-    const key = doc.docTypeTitle.replace(/\s+/g, "_");
-    ledgerApi
-      .getFormTemplate(key)
-      .then(setTpl)
-      .catch(() => setTpl(null));
+    if (doc.kind === "VOUCHER") {
+      const key = doc.docTypeTitle.replace(/\s+/g, "_");
+      ledgerApi
+        .getFormTemplate(key)
+        .then(setTpl)
+        .catch(() => setTpl(null));
+
+      if (doc.docTypeTitle === "INVOICE" || doc.docTypeTitle === "ESTIMATE") {
+        ledgerApi
+          .getInvoiceBrandTemplate(doc.docTypeTitle)
+          .then(setBrandTpl)
+          .catch(() => setBrandTpl(null));
+      }
+      if (doc.docTypeTitle === "INVOICE") {
+        const amt =
+          doc.balanceDueCents !== undefined && doc.balanceDueCents > 0
+            ? doc.balanceDueCents
+            : doc.totalCents;
+        ledgerApi
+          .buildInvoicePayLink(doc.docNumber, amt, doc.partyName)
+          .then(setPayLink)
+          .catch(() => setPayLink(null));
+      }
+    } else if (doc.kind === "STATEMENT") {
+      setTpl(null);
+      ledgerApi
+        .getInvoiceBrandTemplate("STATEMENT")
+        .then(setBrandTpl)
+        .catch(() => setBrandTpl(null));
+    } else {
+      setTpl(null);
+    }
   }, [doc]);
 
+  const safePayUrl =
+    payLink?.pay_url && isSafeHttpUrl(payLink.pay_url)
+      ? payLink.pay_url.trim()
+      : null;
+
+  const qrDataUrl = useMemo(() => {
+    if (!brandTpl?.show_qr_payment || !safePayUrl) return null;
+    try {
+      return generateQrDataUrl(safePayUrl, 108);
+    } catch {
+      return null;
+    }
+  }, [brandTpl?.show_qr_payment, safePayUrl]);
+
   if (!doc) return null;
+
+  const primaryColor = safeHexColor(brandTpl?.primary_color, "#1e3a5f");
+  const accentColor = safeHexColor(brandTpl?.accent_color, "#059669");
+  const customFontFamily = safeFontFamily(brandTpl?.font_family);
+  const logoSrc =
+    brandTpl?.show_logo && isSafeLogoUrl(brandTpl.logo_data_url)
+      ? brandTpl.logo_data_url.trim()
+      : null;
+  const showItemCol = brandTpl ? brandTpl.show_item_col : true;
+  const showQtyCol = brandTpl ? brandTpl.show_qty_col : true;
+  const showRateCol = brandTpl ? brandTpl.show_rate_col : true;
+  const showTaxCol = brandTpl ? brandTpl.show_tax_col : true;
+  const showMemo = brandTpl ? brandTpl.show_memo : true;
 
   const effectiveCompanyName =
     tpl?.company_display_name?.trim() || companyName;
@@ -269,6 +379,11 @@ export const PrintableDocumentModal: React.FC<PrintableDocumentModalProps> = ({
       docNumber = `${doc.year}-Q${doc.quarter}`;
       subject = `Form 941 Q${doc.quarter} ${doc.year} Summary - ${effectiveCompanyName}`;
       body = `Form 941 Q${doc.quarter} ${doc.year}\nTotal Wages: ${formatCents(doc.totalWagesCents)}\nTotal Taxes: ${formatCents(doc.totalTaxesCents)}`;
+    } else if (doc.kind === "TAX_940") {
+      docType = "TAX_940";
+      docNumber = `${doc.year}`;
+      subject = `Form 940 ${doc.year} FUTA Summary - ${effectiveCompanyName}`;
+      body = `Form 940 (${doc.year})\nTotal Payments: ${formatCents(doc.totalPaymentsCents)}\nTaxable FUTA Wages: ${formatCents(doc.taxableFutaWagesCents)}\nFUTA Tax (${doc.ratePct.toFixed(2)}%): ${formatCents(doc.futaTaxCents)}`;
     } else if (doc.kind === "TAX_W2") {
       docType = "TAX_W2";
       docNumber = `${doc.year}-${doc.employeeName}`;
@@ -370,6 +485,8 @@ export const PrintableDocumentModal: React.FC<PrintableDocumentModalProps> = ({
                 ? `Customer Billing Statement — ${doc.customerName}`
                 : doc.kind === "TAX_941"
                 ? `Form 941 — Q${doc.quarter} ${doc.year}`
+                : doc.kind === "TAX_940"
+                ? `Form 940 (${doc.year}) — FUTA Return`
                 : doc.kind === "TAX_W2"
                 ? `Form W-2 (${doc.year}) — ${doc.employeeName}`
                 : `Form 1099-NEC (${doc.taxYear}) — ${doc.vendorName}`}
@@ -558,30 +675,57 @@ export const PrintableDocumentModal: React.FC<PrintableDocumentModalProps> = ({
                 ? "qb-check-sheet w-[8.5in] h-[11in] p-0 relative"
                 : "max-w-3xl p-8"
             }`}
+            style={
+              doc.kind !== "CHECK" && customFontFamily
+                ? { fontFamily: customFontFamily }
+                : undefined
+            }
           >
             {doc.kind === "VOUCHER" && (
               <div>
                 {/* Header */}
-                <div className="flex items-start justify-between border-b-2 border-[#1e3a5f] pb-5 mb-6">
+                <div
+                  className="flex items-start justify-between border-b-2 pb-5 mb-6"
+                  style={{ borderColor: primaryColor }}
+                >
                   <div>
-                    <div className="flex items-center gap-2 text-[#1e3a5f] font-black text-xl tracking-tight">
-                      <Building2 className="w-5 h-5" />
-                      {effectiveCompanyName}
-                    </div>
-                    {companyLegalName &&
-                      companyLegalName !== effectiveCompanyName && (
-                        <div className="text-xs text-slate-500 mt-0.5">
-                          {companyLegalName}
-                        </div>
+                    <div className="flex items-center gap-3">
+                      {logoSrc && (
+                        <img
+                          src={logoSrc}
+                          alt={`${effectiveCompanyName} logo`}
+                          className="h-11 max-w-[140px] object-contain"
+                        />
                       )}
-                    <div className="text-[11px] text-slate-500 mt-1">
+                      <div>
+                        <div
+                          className="flex items-center gap-2 font-black text-xl tracking-tight"
+                          style={{ color: primaryColor }}
+                        >
+                          {!logoSrc && <Building2 className="w-5 h-5" />}
+                          {effectiveCompanyName}
+                        </div>
+                        {companyLegalName &&
+                          companyLegalName !== effectiveCompanyName && (
+                            <div className="text-xs text-slate-500 mt-0.5">
+                              {companyLegalName}
+                            </div>
+                          )}
+                      </div>
+                    </div>
+                    <div className="text-[11px] text-slate-500 mt-1.5">
                       {tpl?.header_note?.trim() ||
                         "Official Accounting Document • Generated by Ledger Desktop"}
                     </div>
                   </div>
                   <div className="text-right">
-                    <div className="text-2xl font-black tracking-tight text-[#1e3a5f]">
-                      {packingSlipMode ? "PACKING SLIP" : doc.docTypeTitle}
+                    <div
+                      className="text-2xl font-black tracking-tight"
+                      style={{ color: primaryColor }}
+                    >
+                      {packingSlipMode
+                        ? "PACKING SLIP"
+                        : brandTpl?.header_title?.trim() || doc.docTypeTitle}
                     </div>
                     <div className="mt-1 inline-grid grid-cols-2 border border-slate-300 text-xs">
                       <div className="px-2.5 py-1 bg-slate-100 font-semibold border-r border-b border-slate-300">
@@ -603,7 +747,10 @@ export const PrintableDocumentModal: React.FC<PrintableDocumentModalProps> = ({
                 {/* Party & Terms Row */}
                 <div className="grid grid-cols-2 gap-6 mb-6">
                   <div className="border border-slate-300 rounded-xs">
-                    <div className="bg-[#1e3a5f] text-white text-[11px] font-bold uppercase tracking-wider px-3 py-1">
+                    <div
+                      className="text-white text-[11px] font-bold uppercase tracking-wider px-3 py-1"
+                      style={{ backgroundColor: primaryColor }}
+                    >
                       {doc.partyLabel}
                     </div>
                     <div className="p-3 text-xs space-y-1">
@@ -635,7 +782,10 @@ export const PrintableDocumentModal: React.FC<PrintableDocumentModalProps> = ({
                     </div>
                     {doc.statusBadge && (
                       <div className="text-right mt-2">
-                        <span className="inline-block px-2.5 py-0.5 rounded-xs border border-slate-400 text-[11px] font-bold uppercase tracking-wider text-slate-700">
+                        <span
+                          className="inline-block px-2.5 py-0.5 rounded-xs border text-[11px] font-bold uppercase tracking-wider"
+                          style={{ borderColor: accentColor, color: accentColor }}
+                        >
                           STATUS: {doc.statusBadge}
                         </span>
                       </div>
@@ -646,21 +796,30 @@ export const PrintableDocumentModal: React.FC<PrintableDocumentModalProps> = ({
                 {/* Line Items Table */}
                 <table className="w-full border border-slate-300 text-xs mb-6">
                   <thead>
-                    <tr className="bg-[#1e3a5f] text-white uppercase text-[11px]">
-                      <th className="py-2 px-3 text-left border-r border-slate-400/40">
-                        Item / Account
-                      </th>
+                    <tr
+                      className="text-white uppercase text-[11px]"
+                      style={{ backgroundColor: primaryColor }}
+                    >
+                      {showItemCol && (
+                        <th className="py-2 px-3 text-left border-r border-slate-400/40">
+                          Item / Account
+                        </th>
+                      )}
                       <th className="py-2 px-3 text-left border-r border-slate-400/40">
                         Description
                       </th>
-                      <th className="py-2 px-3 text-right border-r border-slate-400/40 w-20">
-                        Qty
-                      </th>
+                      {showQtyCol && (
+                        <th className="py-2 px-3 text-right border-r border-slate-400/40 w-20">
+                          Qty
+                        </th>
+                      )}
                       {!packingSlipMode && (
                         <>
-                          <th className="py-2 px-3 text-right border-r border-slate-400/40 w-28">
-                            Rate
-                          </th>
+                          {showRateCol && (
+                            <th className="py-2 px-3 text-right border-r border-slate-400/40 w-28">
+                              Rate
+                            </th>
+                          )}
                           <th className="py-2 px-3 text-right w-28">Amount</th>
                         </>
                       )}
@@ -669,26 +828,32 @@ export const PrintableDocumentModal: React.FC<PrintableDocumentModalProps> = ({
                   <tbody className="divide-y divide-slate-200">
                     {doc.lines.map((l, idx) => (
                       <tr key={idx} className="align-top">
-                        <td className="py-2 px-3 font-semibold border-r border-slate-200">
-                          {l.item}
-                        </td>
+                        {showItemCol && (
+                          <td className="py-2 px-3 font-semibold border-r border-slate-200">
+                            {l.item}
+                          </td>
+                        )}
                         <td className="py-2 px-3 text-slate-700 border-r border-slate-200">
                           {l.description}
                         </td>
-                        <td
-                          className={`py-2 px-3 text-right font-mono ${
-                            !packingSlipMode ? "border-r border-slate-200" : ""
-                          }`}
-                        >
-                          {l.qty ?? "1"}
-                        </td>
+                        {showQtyCol && (
+                          <td
+                            className={`py-2 px-3 text-right font-mono ${
+                              !packingSlipMode ? "border-r border-slate-200" : ""
+                            }`}
+                          >
+                            {l.qty ?? "1"}
+                          </td>
+                        )}
                         {!packingSlipMode && (
                           <>
-                            <td className="py-2 px-3 text-right font-mono border-r border-slate-200">
-                              {l.rateCents !== undefined
-                                ? formatCents(l.rateCents)
-                                : formatCents(l.amountCents)}
-                            </td>
+                            {showRateCol && (
+                              <td className="py-2 px-3 text-right font-mono border-r border-slate-200">
+                                {l.rateCents !== undefined
+                                  ? formatCents(l.rateCents)
+                                  : formatCents(l.amountCents)}
+                              </td>
+                            )}
                             <td className="py-2 px-3 text-right font-mono font-semibold">
                               {formatCents(l.amountCents)}
                             </td>
@@ -701,7 +866,7 @@ export const PrintableDocumentModal: React.FC<PrintableDocumentModalProps> = ({
 
                 {/* Footer & Totals */}
                 <div className="grid grid-cols-2 gap-6 items-end pt-2 border-t border-slate-300">
-                  <div className="text-xs space-y-2">
+                  <div className="text-xs space-y-2.5">
                     {doc.customerMessage && (
                       <div>
                         <div className="font-bold text-slate-700 uppercase text-[10px]">
@@ -712,7 +877,7 @@ export const PrintableDocumentModal: React.FC<PrintableDocumentModalProps> = ({
                         </div>
                       </div>
                     )}
-                    {doc.memo && (
+                    {showMemo && doc.memo && (
                       <div>
                         <div className="font-bold text-slate-700 uppercase text-[10px]">
                           Memo
@@ -720,9 +885,60 @@ export const PrintableDocumentModal: React.FC<PrintableDocumentModalProps> = ({
                         <div className="text-slate-600">{doc.memo}</div>
                       </div>
                     )}
-                    {tpl?.footer_note?.trim() && (
+                    {brandTpl?.payment_instructions?.trim() && (
+                      <div className="rounded border border-slate-200 bg-slate-50 p-2 text-[11px] text-slate-700">
+                        <div className="font-bold uppercase text-[10px] text-slate-500 mb-0.5">
+                          Payment Instructions
+                        </div>
+                        <div className="whitespace-pre-line">
+                          {brandTpl.payment_instructions}
+                        </div>
+                      </div>
+                    )}
+                    {payLink?.ach_summary && !brandTpl?.payment_instructions?.trim() && (
+                      <div className="rounded border border-slate-200 bg-slate-50 p-2 text-[11px] text-slate-700">
+                        <div className="font-bold uppercase text-[10px] text-slate-500 mb-0.5">
+                          ACH / Bank Transfer
+                        </div>
+                        <div>{payLink.ach_summary}</div>
+                      </div>
+                    )}
+                    {(safePayUrl || qrDataUrl) && !packingSlipMode && (
+                      <div className="flex items-center gap-3 rounded border border-slate-200 bg-slate-50 p-2.5">
+                        {qrDataUrl && (
+                          <img
+                            src={qrDataUrl}
+                            alt="Scan to pay QR code"
+                            className="w-20 h-20 border border-slate-200 bg-white p-0.5 shrink-0"
+                          />
+                        )}
+                        <div className="space-y-1 min-w-0">
+                          <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                            Pay Online ({payLink?.provider || "LINK"})
+                          </div>
+                          {safePayUrl && (
+                            <a
+                              href={safePayUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-white text-[11px] font-bold no-underline"
+                              style={{ backgroundColor: accentColor }}
+                            >
+                              Pay Now
+                              <ExternalLink className="w-3 h-3" />
+                            </a>
+                          )}
+                          {qrDataUrl && (
+                            <div className="text-[10px] text-slate-500">
+                              Scan QR code with phone camera to pay
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                    {(brandTpl?.footer_note?.trim() || tpl?.footer_note?.trim()) && (
                       <div className="text-[11px] text-slate-500 pt-1">
-                        {tpl.footer_note}
+                        {brandTpl?.footer_note?.trim() || tpl?.footer_note}
                       </div>
                     )}
                   </div>
@@ -735,7 +951,7 @@ export const PrintableDocumentModal: React.FC<PrintableDocumentModalProps> = ({
                           {formatCents(doc.subtotalCents)}
                         </span>
                       </div>
-                      {(doc.taxCents ?? 0) > 0 && (
+                      {showTaxCol && (doc.taxCents ?? 0) > 0 && (
                         <div className="flex justify-between px-3 py-1.5">
                           <span className="text-slate-600">Sales Tax</span>
                           <span className="font-mono">
@@ -758,7 +974,10 @@ export const PrintableDocumentModal: React.FC<PrintableDocumentModalProps> = ({
                         </div>
                       )}
                       {doc.balanceDueCents !== undefined && (
-                        <div className="flex justify-between px-3 py-2 bg-[#1e3a5f] text-white font-bold text-sm">
+                        <div
+                          className="flex justify-between px-3 py-2 text-white font-bold text-sm"
+                          style={{ backgroundColor: primaryColor }}
+                        >
                           <span>Balance Due</span>
                           <span className="font-mono">
                             {formatCents(doc.balanceDueCents)}
@@ -1029,18 +1248,36 @@ export const PrintableDocumentModal: React.FC<PrintableDocumentModalProps> = ({
 
             {doc.kind === "STATEMENT" && (
               <div>
-                <div className="flex items-start justify-between border-b-2 border-[#1e3a5f] pb-4 mb-5">
-                  <div>
-                    <div className="text-xl font-black text-[#1e3a5f]">
-                      {companyName}
-                    </div>
-                    <div className="text-xs text-slate-500 mt-0.5">
-                      Customer Billing Statement & Account Activity
+                <div
+                  className="flex items-start justify-between border-b-2 pb-4 mb-5"
+                  style={{ borderColor: primaryColor }}
+                >
+                  <div className="flex items-center gap-3">
+                    {logoSrc && (
+                      <img
+                        src={logoSrc}
+                        alt={`${companyName} logo`}
+                        className="h-10 max-w-[130px] object-contain"
+                      />
+                    )}
+                    <div>
+                      <div
+                        className="text-xl font-black"
+                        style={{ color: primaryColor }}
+                      >
+                        {companyName}
+                      </div>
+                      <div className="text-xs text-slate-500 mt-0.5">
+                        Customer Billing Statement & Account Activity
+                      </div>
                     </div>
                   </div>
                   <div className="text-right">
-                    <div className="text-xl font-black text-[#1e3a5f]">
-                      STATEMENT
+                    <div
+                      className="text-xl font-black"
+                      style={{ color: primaryColor }}
+                    >
+                      {brandTpl?.header_title?.trim() || "STATEMENT"}
                     </div>
                     <div className="text-xs font-mono mt-1">
                       Statement Date: <strong>{doc.statementDate}</strong>
@@ -1067,7 +1304,10 @@ export const PrintableDocumentModal: React.FC<PrintableDocumentModalProps> = ({
                     <div className="text-[10px] font-bold uppercase text-slate-500">
                       TOTAL AMOUNT DUE
                     </div>
-                    <div className="text-lg font-mono font-black text-[#1e3a5f]">
+                    <div
+                      className="text-lg font-mono font-black"
+                      style={{ color: primaryColor }}
+                    >
                       {formatCents(doc.totalBalanceDueCents)}
                     </div>
                   </div>
@@ -1075,7 +1315,10 @@ export const PrintableDocumentModal: React.FC<PrintableDocumentModalProps> = ({
 
                 <table className="w-full border border-slate-300 text-xs">
                   <thead>
-                    <tr className="bg-[#1e3a5f] text-white text-[11px] uppercase">
+                    <tr
+                      className="text-white text-[11px] uppercase"
+                      style={{ backgroundColor: primaryColor }}
+                    >
                       <th className="py-2 px-2.5 text-left">Date</th>
                       <th className="py-2 px-2.5 text-left">Type</th>
                       <th className="py-2 px-2.5 text-left">Ref #</th>
@@ -1123,6 +1366,22 @@ export const PrintableDocumentModal: React.FC<PrintableDocumentModalProps> = ({
                     </tr>
                   </tfoot>
                 </table>
+
+                {(brandTpl?.payment_instructions?.trim() || brandTpl?.footer_note?.trim()) && (
+                  <div className="mt-5 pt-3 border-t border-slate-200 text-[11px] text-slate-600 space-y-1.5">
+                    {brandTpl?.payment_instructions?.trim() && (
+                      <div className="whitespace-pre-line">
+                        <strong className="uppercase text-[10px] text-slate-500 mr-1.5">
+                          Payment Instructions:
+                        </strong>
+                        {brandTpl.payment_instructions}
+                      </div>
+                    )}
+                    {brandTpl?.footer_note?.trim() && (
+                      <div className="text-slate-500">{brandTpl.footer_note}</div>
+                    )}
+                  </div>
+                )}
               </div>
             )}
 
@@ -1203,6 +1462,106 @@ export const PrintableDocumentModal: React.FC<PrintableDocumentModalProps> = ({
                     </span>
                     <span className="font-mono">
                       {formatCents(doc.totalTaxesCents)}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-6 pt-4 text-[11px] text-slate-600">
+                  <div>
+                    <div className="border-b border-slate-500 h-7" />
+                    <div className="mt-1">Authorized Officer Signature &amp; Title</div>
+                  </div>
+                  <div>
+                    <div className="border-b border-slate-500 h-7" />
+                    <div className="mt-1">Date Signed</div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {doc.kind === "TAX_940" && (
+              <div className="space-y-5 text-xs">
+                <div className="flex items-start justify-between border-b-2 border-slate-900 pb-3">
+                  <div>
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                      Department of the Treasury — Internal Revenue Service (Worksheet)
+                    </div>
+                    <div className="text-xl font-black text-slate-900 mt-0.5">
+                      Form 940: Employer&apos;s Annual Federal Unemployment (FUTA) Tax Return
+                    </div>
+                    <div className="text-xs font-semibold text-slate-700 mt-1">
+                      Employer: {effectiveCompanyName}
+                      {companyLegalName && companyLegalName !== effectiveCompanyName
+                        ? ` (${companyLegalName})`
+                        : ""}
+                    </div>
+                  </div>
+                  <div className="border-2 border-slate-900 px-3 py-2 text-right">
+                    <div className="text-[10px] font-bold uppercase text-slate-600">
+                      Tax Year
+                    </div>
+                    <div className="text-lg font-mono font-black">
+                      {doc.year}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="border border-slate-400 divide-y divide-slate-300">
+                  <div className="bg-slate-900 text-white px-3 py-1.5 font-bold uppercase text-[11px]">
+                    Part 2: Determine your FUTA tax before adjustments
+                  </div>
+                  <div className="flex justify-between px-3 py-2">
+                    <span>
+                      <strong>Employees Covered</strong> (active/paid in tax year)
+                    </span>
+                    <span className="font-mono font-bold">{doc.employeeCount}</span>
+                  </div>
+                  <div className="flex justify-between px-3 py-2">
+                    <span>
+                      <strong>3.</strong> Total payments to all employees
+                    </span>
+                    <span className="font-mono font-bold">
+                      {formatCents(doc.totalPaymentsCents)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between px-3 py-2">
+                    <span>
+                      <strong>4.</strong> Payments exempt from FUTA tax
+                    </span>
+                    <span className="font-mono font-bold">
+                      {formatCents(doc.exemptPaymentsCents)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between px-3 py-2">
+                    <span>
+                      <strong>5.</strong> Total of payments made to each employee in excess of $7,000
+                    </span>
+                    <span className="font-mono font-bold">
+                      {formatCents(doc.excessPaymentsCents)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between px-3 py-2 bg-slate-50">
+                    <span>
+                      <strong>6.</strong> Subtotal (Line 4 + Line 5)
+                    </span>
+                    <span className="font-mono font-bold">
+                      {formatCents(doc.exemptPaymentsCents + doc.excessPaymentsCents)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between px-3 py-2 bg-slate-50">
+                    <span>
+                      <strong>7.</strong> Total taxable FUTA wages (Line 3 − Line 6)
+                    </span>
+                    <span className="font-mono font-bold">
+                      {formatCents(doc.taxableFutaWagesCents)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between px-3 py-2.5 bg-slate-100 text-sm font-black border-t-2 border-slate-900">
+                    <span>
+                      <strong>8.</strong> FUTA tax before adjustments (Line 7 × {doc.ratePct.toFixed(2)}%)
+                    </span>
+                    <span className="font-mono">
+                      {formatCents(doc.futaTaxCents)}
                     </span>
                   </div>
                 </div>

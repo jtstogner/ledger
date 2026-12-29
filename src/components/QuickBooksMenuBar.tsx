@@ -28,16 +28,18 @@ import {
   ScrollText,
   Search,
   Settings,
+  ShieldCheck,
   Sun,
   TrendingUp,
   Upload,
   User,
+  UserCheck,
   Users,
   Wallet,
   X,
 } from "lucide-react";
 import { NavSection } from "../App";
-import { WorkspaceViewMode } from "../types/ledger";
+import { ActiveUserSession, WorkspaceViewMode } from "../types/ledger";
 import { ArSubTab } from "./CustomersArView";
 import { ApSubTab } from "./VendorsApView";
 import { BankingSubTab } from "./BankingView";
@@ -76,6 +78,8 @@ export interface QuickBooksMenuActionProps {
       | "PLANNING"
       | "AI_AGENTS"
       | "POWER_SUITE"
+      | "BRANDING_AUTOMATION"
+      | "SECURITY_BACKUPS"
       | "QB_IMPORT",
     options?: {
       accountId?: string;
@@ -99,6 +103,8 @@ export interface QuickBooksMenuActionProps {
   isSplitView?: boolean;
   onToggleSplitView?: () => void;
   onLockApp?: () => void;
+  activeUser?: ActiveUserSession | null;
+  onOpenSecurityBackups?: () => void;
   onOpenSettingsTab: (tab: SettingsTab) => void;
   onOpenAccountantTool?: (tab: AccountantToolTab) => void;
   onOpenFormsModal?: (tab: "CHECKS" | "TEMPLATES" | "ATTACHMENTS") => void;
@@ -140,6 +146,8 @@ export const QuickBooksMenuBar: React.FC<QuickBooksMenuActionProps> = ({
   isSplitView = false,
   onToggleSplitView,
   onLockApp,
+  activeUser,
+  onOpenSecurityBackups,
   onOpenSettingsTab,
   onOpenAccountantTool,
   onOpenFormsModal,
@@ -224,6 +232,10 @@ export const QuickBooksMenuBar: React.FC<QuickBooksMenuActionProps> = ({
         {
           label: "Set Closing Date & Period Lock...",
           onClick: () => onOpenSettingsTab("SETTINGS"),
+        },
+        {
+          label: "Security & Backups (Vault, Off-Site, Users)...",
+          onClick: () => onNavigate("SECURITY_BACKUPS"),
         },
         { divider: true },
         {
@@ -410,6 +422,14 @@ export const QuickBooksMenuBar: React.FC<QuickBooksMenuActionProps> = ({
           label: "Role Permissions (RBAC)",
           onClick: () => onNavigate("POWER_SUITE", { powerSuiteTab: "RBAC" }),
         },
+        {
+          label: "Branding & Automation (Templates, Pay Links)",
+          onClick: () => onNavigate("BRANDING_AUTOMATION"),
+        },
+        {
+          label: "Security & Backups (Vault, Off-Site, Users)",
+          onClick: () => onNavigate("SECURITY_BACKUPS"),
+        },
       ],
     },
     {
@@ -418,13 +438,16 @@ export const QuickBooksMenuBar: React.FC<QuickBooksMenuActionProps> = ({
       items: [
         {
           label: "Customer Center",
-          shortcut: "Ctrl+J",
           onClick: () => onNavigate("CUSTOMERS", { arSubTab: "CENTER" }),
         },
         {
           label: "QB Power Suite → Entity Centers & CRM",
           onClick: () =>
             onNavigate("POWER_SUITE", { powerSuiteTab: "CENTERS" }),
+        },
+        {
+          label: "Branding & Automation (Templates, Pay Links, Reminders)",
+          onClick: () => onNavigate("BRANDING_AUTOMATION"),
         },
         { divider: true },
         {
@@ -1108,6 +1131,39 @@ export const QuickBooksMenuBar: React.FC<QuickBooksMenuActionProps> = ({
 
           <button
             type="button"
+            onClick={() =>
+              onOpenSecurityBackups
+                ? onOpenSecurityBackups()
+                : onNavigate("SECURITY_BACKUPS")
+            }
+            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold cursor-pointer border transition ${
+              activeUser
+                ? "bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border-emerald-500/35"
+                : "bg-slate-800/90 hover:bg-slate-700 text-slate-300 border-slate-700"
+            }`}
+            title={
+              activeUser
+                ? `Signed in as ${activeUser.display_name || activeUser.username} (${activeUser.role}) — Click to manage Users & Security`
+                : "Sign in or configure Security Vault & Users"
+            }
+          >
+            {activeUser ? (
+              <>
+                <UserCheck className="w-3 h-3 text-emerald-400 shrink-0" />
+                <span className="max-w-[140px] truncate">
+                  {activeUser.username} · {activeUser.role}
+                </span>
+              </>
+            ) : (
+              <>
+                <ShieldCheck className="w-3 h-3 text-sky-400 shrink-0" />
+                <span>Sign In</span>
+              </>
+            )}
+          </button>
+
+          <button
+            type="button"
             onClick={() => onLockApp?.()}
             className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-800/90 hover:bg-slate-700 text-[10px] font-semibold text-amber-300 cursor-pointer border border-slate-700"
             title="Lock Application (Ctrl+Shift+L)"
@@ -1258,10 +1314,11 @@ export const QuickBooksMenuBar: React.FC<QuickBooksMenuActionProps> = ({
             </div>
             <div className="mt-3 space-y-2 text-xs">
               {[
+                ["Ctrl + K", "Command Palette & Quick Log"],
                 ["Ctrl + I", "Create Invoices (Customers → Create Invoices)"],
-                ["Ctrl + W", "Write Checks (Banking → Write Checks)"],
-                ["Ctrl + A", "Chart of Accounts (Lists → Chart of Accounts)"],
-                ["Ctrl + J", "Customer Center (Customers → Customer Center)"],
+                ["Ctrl + J", "General Journal Entries"],
+                ["Alt + W", "Write Checks (also Ctrl+Shift+W)"],
+                ["Alt + A", "Chart of Accounts (also Ctrl+Shift+A)"],
                 [
                   "Ctrl + T",
                   "Memorized Transaction List (Lists → Memorized Transaction List)",
@@ -1277,7 +1334,7 @@ export const QuickBooksMenuBar: React.FC<QuickBooksMenuActionProps> = ({
                 ],
                 ["Alt + N", "+ New Quick-Create Transaction Menu"],
                 ["Alt + S", "Toggle Side-by-Side Split View"],
-                ["Ctrl + K", "Command Palette & Quick Log"],
+                ["Ctrl + Shift + L", "Lock Vault / Application"],
                 ["Ctrl + Enter", "Save & New inside Invoice / Bill / Check / JE"],
                 [
                   "Ctrl + Shift + Enter",

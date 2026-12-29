@@ -56,36 +56,47 @@ use ledger_storage::enterprise_parity::{
     PostFxRevaluationInput,
 };
 use ledger_storage::{
-    execute_prepared_connection_test, execute_prepared_list_llm_models, execute_prepared_llm_call,
+    build_followup_tool_call, execute_prepared_connection_test, execute_prepared_list_llm_models,
+    execute_prepared_llm_call, execute_prepared_llm_call_streaming,
+    execute_prepared_offsite_backup, extract_agent_tool_call,
     inspect_csv_headers as storage_inspect_csv_headers, is_backup_due, AccountTaxMapping,
-    AgentChatInput, AgentChatResponse, AgentCustomPrompt, AgentMessageRecord, AgentProposal,
-    AgentSessionSummary, AmortizationRow, AppUpdateStatus, AuditLogEntry, BackupScheduleConfig,
-    BatchEnterInput, BatchEnterResult, BillCalendarReport, BulkCleanupResult,
-    ClientDataReviewReport, ComparativeFinancialReport, Compliance1099Report,
-    CreateSplitTransactionInput, CsvColumnMapping, CsvHeaderInspection, CustomReportTemplate,
-    EmailOutboxLogEntry, EmailSettings, EntityCenterDossier, EntityCrmNote, Form1099FilingSummary,
-    Form940Summary, Form941Summary, InitCompanyInput, InvestmentHolding, LandedCostInput,
-    LandedCostRecord, LedgerArchiveImportResult, LedgerArchivePreview, LedgerExportFilter,
-    LedgerStorage, ListLlmModelsInput, ListLlmModelsResult, LlmConnectionTestResult,
-    LlmProviderConfigSummary, LoanPaymentRecord,
-    LoanRecord, MonthEndAuditReport, NachaBatchInput, NetWorthSnapshot, NewEntityCrmNoteInput,
-    NewLoanInput, OverdueInvoiceReminder, PayrollCalcInput, PayrollTaxBreakdown,
-    PayrollTaxRunRecord, QbDuplicateReport, QbExportScope, QbExportValidationReport,
-    QbImportCommitResult, QbImportPreview, QboApiConfigSummary, QboSyncResult,
-    QuickZoomDrilldownReport, RecordEmailDispatchInput, RecordLoanPaymentInput,
-    ReorderPoGenerationResult, RoleModulePermission, RunFullPayrollInput, SaveAgentPromptInput,
-    SaveBackupScheduleInput, SaveCustomReportTemplateInput, SaveLlmProviderConfigInput,
-    SaveQboApiConfigInput, SaveRolePermissionInput, SaveScannerSettingsInput, ScanReceiptInput,
-    ScannedReceiptDraft, ScannerSettings, SetWarehouseStockInput, TaxLineSummaryReport,
-    UpsertInvestmentHoldingInput, UpsertTaxMappingInput, UpsertWarehouseInput, VendorW9Input,
+    ActiveUserSession, AgentChatInput, AgentChatResponse, AgentCustomPrompt, AgentMessageRecord,
+    AgentProposal, AgentSessionSummary, AmortizationRow, AppUpdateStatus, AttributedAuditLogEntry,
+    AuditLogEntry, AutomationBatchRunResult, AutomationRunHistoryEntry, AutomationRunnerSettings,
+    BackupScheduleConfig, BatchEnterInput, BatchEnterResult, BillCalendarReport,
+    BudgetEnvelopeSummary, BulkCleanupResult, ClientDataReviewReport, ComparativeFinancialReport,
+    Compliance1099Report, CpaCloseBinderResult, CreateSplitTransactionInput, CsvColumnMapping,
+    CsvHeaderInspection, CustomReportTemplate, EmailOutboxLogEntry, EmailSettings,
+    EntityCenterDossier, EntityCrmNote, EnvelopeBudgetMonthReport, FireSimulationInput,
+    FireSimulationResult, Form1099FilingSummary, Form940Summary, Form941Summary, InitCompanyInput,
+    InvestmentHolding, InvoiceBrandTemplate, LandedCostInput, LandedCostRecord,
+    LedgerArchiveImportResult, LedgerArchivePreview, LedgerExportFilter, LedgerStorage,
+    ListLlmModelsInput, ListLlmModelsResult, LlmConnectionTestResult, LlmProviderConfigSummary,
+    LlmProviderVaultEntry, LoanPaymentRecord, LoanRecord, MonthEndAuditReport, NachaBatchInput,
+    NetWorthSnapshot, NewEntityCrmNoteInput, NewLoanInput, OffsiteBackupRunRecord,
+    OffsiteBackupTargetSummary, OverdueInvoiceReminder, PaletteSearchResult, PaymentLinkSettings,
+    PayrollCalcInput, PayrollTaxBreakdown, PayrollTaxRunRecord, QbDuplicateReport, QbExportScope,
+    QbExportValidationReport, QbImportCommitResult, QbImportPreview, QboApiConfigSummary,
+    QboSyncResult, QuickZoomDrilldownReport, ReceiptBankFeedMatch, ReceiptMatchConfirmResult,
+    RecordEmailDispatchInput, RecordLoanPaymentInput, RecurringBillingSchedule,
+    ReorderPoGenerationResult, ResolvedInvoicePayLink, RoleModulePermission, RunFullPayrollInput,
+    SalesTaxFilingWorksheet, SalesTaxJurisdiction, SalesTaxNexusReport, SalesTaxNexusStateRow,
+    SaveAgentPromptInput, SaveBackupScheduleInput, SaveCustomReportTemplateInput,
+    SaveLlmProviderConfigInput, SaveQboApiConfigInput, SaveRolePermissionInput,
+    SaveScannerSettingsInput, ScanReceiptInput, ScannedReceiptDraft, ScannerSettings,
+    SecurityVaultStatus, SetWarehouseStockInput, SubscriptionAuditReport, TaxLineSummaryReport,
+    UpsertBudgetEnvelopeInput, UpsertInvestmentHoldingInput, UpsertOffsiteBackupTargetInput,
+    UpsertRecurringBillingScheduleInput, UpsertSalesTaxJurisdictionInput,
+    UpsertSalesTaxNexusStateInput, UpsertTaxMappingInput, UpsertWarehouseInput, VendorW9Input,
     VendorW9Record, VoidedDeletedRow, W2W3SummaryReport, WarehouseRecord, WarehouseStockMatrix,
     WarehouseStockRow, WarehouseTransferInput, WarehouseTransferRecord,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use tauri::utils::config::BundleType;
 use tauri::{AppHandle, Emitter, State};
 
@@ -94,6 +105,7 @@ pub struct AppState {
     pub db_path: Mutex<PathBuf>,
     pub preferences_dir: PathBuf,
     pub companies_dir: Mutex<PathBuf>,
+    pub active_chat_cancels: Mutex<HashMap<String, Arc<AtomicBool>>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -6042,6 +6054,950 @@ fn check_role_permission(
         .map_err(|e| e.to_string())
 }
 
+// ============================================================================
+// Wave 3 — Pillar 1: LLM Provider Vault, Streaming Chat & Cancel (4)
+// ============================================================================
+
+#[derive(Debug, Clone, Serialize)]
+struct LlmChatChunkEvent {
+    pub request_id: String,
+    pub delta: String,
+    pub tool_step: Option<String>,
+    pub done: bool,
+    pub cancelled: bool,
+}
+
+struct ChatCancelGuard<'a> {
+    map: &'a Mutex<HashMap<String, Arc<AtomicBool>>>,
+    request_id: String,
+}
+
+impl Drop for ChatCancelGuard<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut guard) = self.map.lock() {
+            guard.remove(&self.request_id);
+        }
+    }
+}
+
+#[tauri::command]
+fn list_llm_provider_vault(
+    state: State<'_, AppState>,
+) -> Result<Vec<LlmProviderVaultEntry>, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .list_llm_provider_vault()
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn delete_llm_provider_vault_key(
+    state: State<'_, AppState>,
+    provider: String,
+) -> Result<Vec<LlmProviderVaultEntry>, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .delete_llm_provider_vault_key(&provider)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn cancel_agent_chat_stream(
+    state: State<'_, AppState>,
+    request_id: String,
+) -> Result<bool, String> {
+    let map = state
+        .active_chat_cancels
+        .lock()
+        .map_err(|_| "Failed to lock active_chat_cancels mutex".to_string())?;
+    if let Some(flag) = map.get(&request_id) {
+        flag.store(true, Ordering::Relaxed);
+        Ok(true)
+    } else {
+        Ok(false)
+    }
+}
+
+#[tauri::command]
+async fn run_agent_chat_turn_stream(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    input: AgentChatInput,
+    request_id: String,
+) -> Result<AgentChatResponse, String> {
+    let cancel = Arc::new(AtomicBool::new(false));
+    {
+        let mut map = state
+            .active_chat_cancels
+            .lock()
+            .map_err(|_| "Failed to lock active_chat_cancels mutex".to_string())?;
+        map.insert(request_id.clone(), cancel.clone());
+    }
+    let _guard = ChatCancelGuard {
+        map: &state.active_chat_cancels,
+        request_id: request_id.clone(),
+    };
+
+    let mut prepared = {
+        let mut storage = state
+            .storage
+            .lock()
+            .map_err(|_| "Failed to lock storage mutex".to_string())?;
+        storage
+            .prepare_agent_chat_turn(input)
+            .map_err(|e| e.to_string())?
+    };
+
+    let mut remote_result: Option<Result<String, String>> = None;
+    let mut final_cancelled = false;
+
+    for step in 0..=4usize {
+        let Some(call) = prepared.remote_call.clone() else {
+            remote_result = None;
+            break;
+        };
+
+        let call_for_blocking = call.clone();
+        let cancel_clone = cancel.clone();
+        let app_clone = app.clone();
+        let req_id_clone = request_id.clone();
+
+        let stream_res = tauri::async_runtime::spawn_blocking(move || {
+            execute_prepared_llm_call_streaming(&call_for_blocking, &cancel_clone, |delta| {
+                let _ = app_clone.emit(
+                    "llm-chat-chunk",
+                    LlmChatChunkEvent {
+                        request_id: req_id_clone.clone(),
+                        delta: delta.to_string(),
+                        tool_step: None,
+                        done: false,
+                        cancelled: false,
+                    },
+                );
+            })
+            .map_err(|e| e.to_string())
+        })
+        .await
+        .map_err(|e| format!("Task join error: {e}"))?;
+
+        match stream_res {
+            Ok((reply, was_cancelled)) => {
+                final_cancelled = was_cancelled;
+                if !was_cancelled && step < 4 {
+                    if let Some((tool_name, args)) = extract_agent_tool_call(&reply) {
+                        let _ = app.emit(
+                            "llm-chat-chunk",
+                            LlmChatChunkEvent {
+                                request_id: request_id.clone(),
+                                delta: String::new(),
+                                tool_step: Some(tool_name.clone()),
+                                done: false,
+                                cancelled: false,
+                            },
+                        );
+                        let tool_out = {
+                            let storage = state
+                                .storage
+                                .lock()
+                                .map_err(|_| "Failed to lock storage mutex".to_string())?;
+                            storage
+                                .execute_agent_readonly_tool(&tool_name, &args)
+                                .unwrap_or_else(|e| serde_json::json!({ "error": e.to_string() }))
+                        };
+                        if !prepared.tools_used.iter().any(|t| t == &tool_name) {
+                            prepared.tools_used.push(tool_name.clone());
+                        }
+                        prepared.remote_call = Some(build_followup_tool_call(
+                            &call,
+                            &reply,
+                            &tool_name,
+                            &tool_out,
+                        ));
+                        continue;
+                    }
+                }
+                remote_result = Some(Ok(reply));
+                break;
+            }
+            Err(e) => {
+                remote_result = Some(Err(e));
+                break;
+            }
+        }
+    }
+
+    let response = {
+        let mut storage = state
+            .storage
+            .lock()
+            .map_err(|_| "Failed to lock storage mutex".to_string())?;
+        storage
+            .finalize_agent_chat_turn(prepared, remote_result)
+            .map_err(|e| e.to_string())?
+    };
+
+    let _ = app.emit(
+        "llm-chat-chunk",
+        LlmChatChunkEvent {
+            request_id,
+            delta: String::new(),
+            tool_step: None,
+            done: true,
+            cancelled: final_cancelled,
+        },
+    );
+
+    Ok(response)
+}
+
+// ============================================================================
+// Wave 3 — Pillar 2: Tax TXF by Form, CPA Close Binder & Sales Tax Nexus (8)
+// ============================================================================
+
+#[tauri::command]
+fn export_tax_txf_by_form(
+    state: State<'_, AppState>,
+    start_date: String,
+    end_date: String,
+    tax_form: String,
+) -> Result<String, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .export_tax_txf_by_form(&start_date, &end_date, &tax_form)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn export_cpa_close_binder_zip(
+    state: State<'_, AppState>,
+    start_date: String,
+    end_date: String,
+) -> Result<CpaCloseBinderResult, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .export_cpa_close_binder_zip(&start_date, &end_date)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_sales_tax_jurisdictions(
+    state: State<'_, AppState>,
+) -> Result<Vec<SalesTaxJurisdiction>, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .list_sales_tax_jurisdictions()
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn upsert_sales_tax_jurisdiction(
+    state: State<'_, AppState>,
+    input: UpsertSalesTaxJurisdictionInput,
+) -> Result<SalesTaxJurisdiction, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .upsert_sales_tax_jurisdiction(input)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn delete_sales_tax_jurisdiction(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<(), String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .delete_sales_tax_jurisdiction(&id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_sales_tax_nexus_report(
+    state: State<'_, AppState>,
+    start_date: String,
+    end_date: String,
+) -> Result<SalesTaxNexusReport, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .get_sales_tax_nexus_report(&start_date, &end_date)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn upsert_sales_tax_nexus_state(
+    state: State<'_, AppState>,
+    input: UpsertSalesTaxNexusStateInput,
+) -> Result<SalesTaxNexusStateRow, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .upsert_sales_tax_nexus_state(input)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_sales_tax_filing_worksheet(
+    state: State<'_, AppState>,
+    start_date: String,
+    end_date: String,
+) -> Result<SalesTaxFilingWorksheet, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .get_sales_tax_filing_worksheet(&start_date, &end_date)
+        .map_err(|e| e.to_string())
+}
+
+// ============================================================================
+// Wave 3 — Pillar 3: Branding, Pay-Now Links & Billing Automation (14)
+// ============================================================================
+
+#[tauri::command]
+fn get_invoice_brand_template(
+    state: State<'_, AppState>,
+    form_type: String,
+) -> Result<InvoiceBrandTemplate, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .get_invoice_brand_template(&form_type)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_invoice_brand_templates(
+    state: State<'_, AppState>,
+) -> Result<Vec<InvoiceBrandTemplate>, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .list_invoice_brand_templates()
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn save_invoice_brand_template(
+    state: State<'_, AppState>,
+    input: InvoiceBrandTemplate,
+) -> Result<InvoiceBrandTemplate, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .save_invoice_brand_template(input)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_payment_link_settings(
+    state: State<'_, AppState>,
+) -> Result<PaymentLinkSettings, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .get_payment_link_settings()
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn save_payment_link_settings(
+    state: State<'_, AppState>,
+    input: PaymentLinkSettings,
+) -> Result<PaymentLinkSettings, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .save_payment_link_settings(input)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn build_invoice_pay_link(
+    state: State<'_, AppState>,
+    invoice_number: String,
+    amount_cents: i64,
+    customer_name: String,
+    customer_email: Option<String>,
+) -> Result<ResolvedInvoicePayLink, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .build_invoice_pay_link(
+            &invoice_number,
+            amount_cents,
+            &customer_name,
+            customer_email.as_deref(),
+        )
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_recurring_billing_schedules(
+    state: State<'_, AppState>,
+) -> Result<Vec<RecurringBillingSchedule>, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .list_recurring_billing_schedules()
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn upsert_recurring_billing_schedule(
+    state: State<'_, AppState>,
+    input: UpsertRecurringBillingScheduleInput,
+) -> Result<RecurringBillingSchedule, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .upsert_recurring_billing_schedule(input)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn delete_recurring_billing_schedule(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<(), String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .delete_recurring_billing_schedule(&id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_automation_runner_settings(
+    state: State<'_, AppState>,
+) -> Result<AutomationRunnerSettings, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .get_automation_runner_settings()
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn save_automation_runner_settings(
+    state: State<'_, AppState>,
+    input: AutomationRunnerSettings,
+) -> Result<AutomationRunnerSettings, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .save_automation_runner_settings(input)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn run_recurring_billing_batch(
+    state: State<'_, AppState>,
+    as_of_date: String,
+    dry_run: bool,
+) -> Result<AutomationBatchRunResult, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .run_recurring_billing_batch(&as_of_date, dry_run)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn run_overdue_reminders_batch(
+    state: State<'_, AppState>,
+    as_of_date: String,
+    dry_run: bool,
+) -> Result<AutomationBatchRunResult, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .run_overdue_reminders_batch(&as_of_date, dry_run)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_automation_run_history(
+    state: State<'_, AppState>,
+    limit: usize,
+) -> Result<Vec<AutomationRunHistoryEntry>, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .list_automation_run_history(limit)
+        .map_err(|e| e.to_string())
+}
+
+// ============================================================================
+// Wave 3 — Pillar 4: Security Vault, Off-Site Backups & RBAC Auth (19)
+// ============================================================================
+
+#[tauri::command]
+fn get_security_vault_status(
+    state: State<'_, AppState>,
+) -> Result<SecurityVaultStatus, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .get_security_vault_status()
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn configure_master_passphrase(
+    state: State<'_, AppState>,
+    passphrase: String,
+    idle_timeout_minutes: i64,
+    encrypt_secrets_at_rest: bool,
+) -> Result<SecurityVaultStatus, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .configure_master_passphrase(&passphrase, idle_timeout_minutes, encrypt_secrets_at_rest)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn unlock_security_vault(
+    state: State<'_, AppState>,
+    passphrase: String,
+) -> Result<bool, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .unlock_security_vault(&passphrase)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn lock_security_vault(state: State<'_, AppState>) -> Result<SecurityVaultStatus, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage.lock_security_vault().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn disable_master_passphrase(
+    state: State<'_, AppState>,
+    current_passphrase: String,
+) -> Result<SecurityVaultStatus, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .disable_master_passphrase(&current_passphrase)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn store_vault_secret(
+    state: State<'_, AppState>,
+    secret_key: String,
+    plaintext: String,
+) -> Result<(), String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .store_vault_secret(&secret_key, &plaintext)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn read_vault_secret(
+    state: State<'_, AppState>,
+    secret_key: String,
+) -> Result<Option<String>, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .read_vault_secret(&secret_key)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_offsite_backup_targets(
+    state: State<'_, AppState>,
+) -> Result<Vec<OffsiteBackupTargetSummary>, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .list_offsite_backup_targets()
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn upsert_offsite_backup_target(
+    state: State<'_, AppState>,
+    input: UpsertOffsiteBackupTargetInput,
+) -> Result<OffsiteBackupTargetSummary, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .upsert_offsite_backup_target(input)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn delete_offsite_backup_target(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<(), String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .delete_offsite_backup_target(&id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_offsite_backup_runs(
+    state: State<'_, AppState>,
+    limit: usize,
+) -> Result<Vec<OffsiteBackupRunRecord>, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .list_offsite_backup_runs(limit)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn run_offsite_encrypted_backup(
+    state: State<'_, AppState>,
+    target_id: String,
+) -> Result<OffsiteBackupRunRecord, String> {
+    let prepared = {
+        let storage = state
+            .storage
+            .lock()
+            .map_err(|_| "Failed to lock storage mutex".to_string())?;
+        storage
+            .prepare_offsite_encrypted_backup(&target_id)
+            .map_err(|e| e.to_string())?
+    };
+    let outcome = tauri::async_runtime::spawn_blocking(move || {
+        execute_prepared_offsite_backup(prepared)
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))?;
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .finalize_offsite_encrypted_backup(outcome)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn restore_from_offsite_backup_file(
+    state: State<'_, AppState>,
+    file_path: String,
+    passphrase: String,
+) -> Result<LedgerArchiveImportResult, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .restore_from_offsite_backup_file(&file_path, &passphrase)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn set_app_user_password(
+    state: State<'_, AppState>,
+    user_id: String,
+    password: String,
+) -> Result<(), String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .set_app_user_password(&user_id, &password)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn sign_in_app_user(
+    state: State<'_, AppState>,
+    username: String,
+    password: String,
+) -> Result<ActiveUserSession, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .sign_in_app_user(&username, &password)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn sign_out_app_user(state: State<'_, AppState>) -> Result<(), String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage.sign_out_app_user().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_active_app_user(
+    state: State<'_, AppState>,
+) -> Result<Option<ActiveUserSession>, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage.get_active_app_user().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn check_active_user_permission(
+    state: State<'_, AppState>,
+    module: String,
+    action: String,
+) -> Result<bool, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .check_active_user_permission(&module, &action)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_audit_log_with_actors(
+    state: State<'_, AppState>,
+    limit: usize,
+) -> Result<Vec<AttributedAuditLogEntry>, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .list_audit_log_with_actors(limit)
+        .map_err(|e| e.to_string())
+}
+
+// ============================================================================
+// Wave 3 — Pillar 5: Global Search, Receipt Match, Envelopes, Subs & FIRE (10)
+// ============================================================================
+
+#[tauri::command]
+fn global_palette_search(
+    state: State<'_, AppState>,
+    query: String,
+    limit: usize,
+) -> Result<Vec<PaletteSearchResult>, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .global_palette_search(&query, limit)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn find_receipt_bank_feed_matches(
+    state: State<'_, AppState>,
+    date_tolerance_days: i64,
+    amount_tolerance_cents: i64,
+) -> Result<Vec<ReceiptBankFeedMatch>, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .find_receipt_bank_feed_matches(date_tolerance_days, amount_tolerance_cents)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn confirm_receipt_bank_match(
+    state: State<'_, AppState>,
+    attachment_id: String,
+    bank_feed_item_id: String,
+) -> Result<ReceiptMatchConfirmResult, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .confirm_receipt_bank_match(&attachment_id, &bank_feed_item_id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_envelope_budget_month(
+    state: State<'_, AppState>,
+    month_ym: String,
+) -> Result<EnvelopeBudgetMonthReport, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .get_envelope_budget_month(&month_ym)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn upsert_budget_envelope(
+    state: State<'_, AppState>,
+    input: UpsertBudgetEnvelopeInput,
+) -> Result<BudgetEnvelopeSummary, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .upsert_budget_envelope(input)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn delete_budget_envelope(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .delete_budget_envelope(&id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn assign_envelope_funds(
+    state: State<'_, AppState>,
+    envelope_id: String,
+    month_ym: String,
+    assigned_cents: i64,
+) -> Result<EnvelopeBudgetMonthReport, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .assign_envelope_funds(&envelope_id, &month_ym, assigned_cents)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn move_envelope_funds(
+    state: State<'_, AppState>,
+    from_envelope_id: String,
+    to_envelope_id: String,
+    month_ym: String,
+    amount_cents: i64,
+) -> Result<EnvelopeBudgetMonthReport, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .move_envelope_funds(&from_envelope_id, &to_envelope_id, &month_ym, amount_cents)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn detect_recurring_subscriptions(
+    state: State<'_, AppState>,
+    lookback_days: i64,
+) -> Result<SubscriptionAuditReport, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .detect_recurring_subscriptions(lookback_days)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn simulate_fire_projection(input: FireSimulationInput) -> Result<FireSimulationResult, String> {
+    ledger_storage::simulate_fire_projection(input).map_err(|e| e.to_string())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let preferences_dir = resolve_ledger_preferences_dir();
@@ -6163,6 +7119,7 @@ pub fn run() {
             db_path: Mutex::new(db_path),
             preferences_dir,
             companies_dir: Mutex::new(companies_dir),
+            active_chat_cancels: Mutex::new(HashMap::new()),
         })
         .invoke_handler(tauri::generate_handler![
             get_company_status,
@@ -6487,6 +7444,61 @@ pub fn run() {
             list_role_permissions,
             save_role_permission,
             check_role_permission,
+            list_llm_provider_vault,
+            delete_llm_provider_vault_key,
+            run_agent_chat_turn_stream,
+            cancel_agent_chat_stream,
+            export_tax_txf_by_form,
+            export_cpa_close_binder_zip,
+            list_sales_tax_jurisdictions,
+            upsert_sales_tax_jurisdiction,
+            delete_sales_tax_jurisdiction,
+            get_sales_tax_nexus_report,
+            upsert_sales_tax_nexus_state,
+            get_sales_tax_filing_worksheet,
+            get_invoice_brand_template,
+            list_invoice_brand_templates,
+            save_invoice_brand_template,
+            get_payment_link_settings,
+            save_payment_link_settings,
+            build_invoice_pay_link,
+            list_recurring_billing_schedules,
+            upsert_recurring_billing_schedule,
+            delete_recurring_billing_schedule,
+            get_automation_runner_settings,
+            save_automation_runner_settings,
+            run_recurring_billing_batch,
+            run_overdue_reminders_batch,
+            list_automation_run_history,
+            get_security_vault_status,
+            configure_master_passphrase,
+            unlock_security_vault,
+            lock_security_vault,
+            disable_master_passphrase,
+            store_vault_secret,
+            read_vault_secret,
+            list_offsite_backup_targets,
+            upsert_offsite_backup_target,
+            delete_offsite_backup_target,
+            list_offsite_backup_runs,
+            run_offsite_encrypted_backup,
+            restore_from_offsite_backup_file,
+            set_app_user_password,
+            sign_in_app_user,
+            sign_out_app_user,
+            get_active_app_user,
+            check_active_user_permission,
+            list_audit_log_with_actors,
+            global_palette_search,
+            find_receipt_bank_feed_matches,
+            confirm_receipt_bank_match,
+            get_envelope_budget_month,
+            upsert_budget_envelope,
+            delete_budget_envelope,
+            assign_envelope_funds,
+            move_envelope_funds,
+            detect_recurring_subscriptions,
+            simulate_fire_projection,
         ]);
 
     if let Err(err) = app_result.run(tauri::generate_context!()) {

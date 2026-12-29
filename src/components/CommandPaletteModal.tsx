@@ -4,16 +4,25 @@ import {
   BarChart3,
   BookOpen,
   Briefcase,
+  Building2,
   Database,
+  FileSpreadsheet,
+  FileText,
+  Flame,
   LayoutDashboard,
   Lock,
+  Palette,
+  Receipt,
   Search,
+  ShieldCheck,
   Sparkles,
   User,
+  Users,
   Zap,
 } from "lucide-react";
 import {
   AccountWithBalance,
+  PaletteSearchResult,
   WorkspaceViewMode,
   formatCents,
   parseDollarsToCents,
@@ -38,9 +47,57 @@ interface PaletteItem {
   group: string;
   label: string;
   sublabel: string;
+  amountCents?: number | null;
   icon: React.ReactNode;
   run: () => void | Promise<void>;
 }
+
+const ENTITY_GROUP_ORDER = [
+  "ACCOUNT",
+  "CUSTOMER",
+  "VENDOR",
+  "INVOICE",
+  "VENDOR_BILL",
+  "JOURNAL_ENTRY",
+] as const;
+
+const ENTITY_META: Record<
+  string,
+  { group: string; icon: React.ReactNode }
+> = {
+  ACCOUNT: {
+    group: "Accounts",
+    icon: <BookOpen className="w-4 h-4 text-sky-400" />,
+  },
+  CUSTOMER: {
+    group: "Customers",
+    icon: <Users className="w-4 h-4 text-emerald-400" />,
+  },
+  VENDOR: {
+    group: "Vendors",
+    icon: <Building2 className="w-4 h-4 text-amber-400" />,
+  },
+  INVOICE: {
+    group: "Invoices",
+    icon: <FileText className="w-4 h-4 text-violet-400" />,
+  },
+  VENDOR_BILL: {
+    group: "Vendor Bills",
+    icon: <Receipt className="w-4 h-4 text-rose-400" />,
+  },
+  JOURNAL_ENTRY: {
+    group: "Journal Entries",
+    icon: <FileSpreadsheet className="w-4 h-4 text-indigo-400" />,
+  },
+};
+
+const SHORTCUT_HINTS = [
+  { key: "Ctrl+K", label: "Palette" },
+  { key: "Ctrl+I", label: "Invoice" },
+  { key: "Ctrl+J", label: "Journal" },
+  { key: "Alt+W", label: "Check" },
+  { key: "Alt+A", label: "Accounts" },
+];
 
 export const CommandPaletteModal: React.FC<Props> = ({
   isOpen,
@@ -55,13 +112,51 @@ export const CommandPaletteModal: React.FC<Props> = ({
 }) => {
   const [query, setQuery] = useState("");
   const [busyMsg, setBusyMsg] = useState<string | null>(null);
+  const [backendHits, setBackendHits] = useState<PaletteSearchResult[]>([]);
+  const [searching, setSearching] = useState(false);
 
   useEffect(() => {
     if (isOpen) {
       setQuery("");
       setBusyMsg(null);
+      setBackendHits([]);
+      setSearching(false);
     }
   }, [isOpen]);
+
+  // Debounced (180ms) live backend global search
+  useEffect(() => {
+    if (!isOpen) return;
+    const trimmed = query.trim();
+    if (trimmed.length < 2) {
+      setBackendHits([]);
+      setSearching(false);
+      return;
+    }
+    let cancelled = false;
+    setSearching(true);
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await ledgerApi.globalPaletteSearch(trimmed, 20);
+        if (!cancelled) {
+          setBackendHits(res);
+        }
+      } catch {
+        if (!cancelled) {
+          setBackendHits([]);
+        }
+      } finally {
+        if (!cancelled) {
+          setSearching(false);
+        }
+      }
+    }, 180);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [isOpen, query]);
 
   const parsedQuickEntry = useMemo(() => {
     const m = query
@@ -75,6 +170,32 @@ export const CommandPaletteModal: React.FC<Props> = ({
     if (cents <= 0 || !memo) return null;
     return { isIncome, cents, memo };
   }, [query]);
+
+  const navigateSearchResult = (item: PaletteSearchResult) => {
+    if (item.entity_type === "ACCOUNT") {
+      onNavigate("REGISTER", { accountId: item.id });
+      onClose();
+      return;
+    }
+    switch (item.target_tab) {
+      case "CHART_OF_ACCOUNTS":
+        onNavigate("COA");
+        break;
+      case "CUSTOMERS_AR":
+        onNavigate("CUSTOMERS");
+        break;
+      case "VENDORS_AP":
+        onNavigate("VENDORS_AP");
+        break;
+      case "JOURNAL_ENTRIES":
+        onNavigate("JOURNAL");
+        break;
+      default:
+        onNavigate(item.target_tab);
+        break;
+    }
+    onClose();
+  };
 
   const commands: PaletteItem[] = useMemo(() => {
     const items: PaletteItem[] = [];
@@ -155,6 +276,51 @@ export const CommandPaletteModal: React.FC<Props> = ({
         },
       },
       {
+        id: "nav_personal_fire",
+        group: "Personal Finance",
+        label: "Envelopes, Subscriptions & FIRE Simulator",
+        sublabel: "PERSONAL · Zero-based budgets, price-hike alerts & retirement chart",
+        icon: <Flame className="w-4 h-4 text-emerald-400" />,
+        run: () => {
+          onSetViewMode("PERSONAL");
+          onNavigate("HOME");
+          onClose();
+        },
+      },
+      {
+        id: "nav_branding_auto",
+        group: "Invoicing & Automation",
+        label: "Invoice Branding, Pay-Now Links & Recurring Automation",
+        sublabel: "BRANDING_AUTOMATION · Custom templates, Stripe/ACH links & reminders",
+        icon: <Palette className="w-4 h-4 text-pink-400" />,
+        run: () => {
+          onNavigate("CUSTOMERS", { arSubTab: "CENTER" });
+          onClose();
+        },
+      },
+      {
+        id: "nav_tax_nexus",
+        group: "Reports & Tax",
+        label: "Tax Exports (.TXF), CPA Close Binder & Sales Tax Nexus",
+        sublabel: "REPORTS · Schedule C/1120/1065, ZIP close binder & economic nexus",
+        icon: <BarChart3 className="w-4 h-4 text-indigo-400" />,
+        run: () => {
+          onNavigate("REPORTS", { reportSubTab: "TAX_CPA" });
+          onClose();
+        },
+      },
+      {
+        id: "nav_security_backups",
+        group: "Safety & Security",
+        label: "Security Vault & Off-Site Encrypted Backups",
+        sublabel: "SECURITY_BACKUPS · Master passphrase, encrypted secrets & RBAC audit",
+        icon: <ShieldCheck className="w-4 h-4 text-emerald-400" />,
+        run: () => {
+          onNavigate("PLANNING", { planningSubTab: "BACKUPS_LOCK" });
+          onClose();
+        },
+      },
+      {
         id: "nav_forecast",
         group: "Dashboards & Planning",
         label: "30 / 60 / 90-Day Cash Flow Forecast",
@@ -212,17 +378,17 @@ export const CommandPaletteModal: React.FC<Props> = ({
       {
         id: "nav_live_sync",
         group: "Banking",
-        label: "Live Bank Sync (SimpleFIN Bridge & Plaid)",
-        sublabel: "Connect or sync live checking & credit card feeds",
+        label: "Live Bank Sync & Receipt Auto-Match",
+        sublabel: "SimpleFIN / Plaid feeds & one-click receipt linking",
         icon: <Zap className="w-4 h-4 text-emerald-400" />,
         run: () => {
-          onNavigate("BANKING", { bankingSubTab: "LIVE_SYNC" });
+          onNavigate("BANKING", { bankingSubTab: "BANK_FEEDS" });
           onClose();
         },
       },
       {
         id: "nav_reports",
-        group: "Reports",
+        group: "Reports & Tax",
         label: "Reports Center (P&L, Balance Sheet, CSV/Excel Export)",
         sublabel: "Dual SQLite + DuckDB financial statements",
         icon: <BarChart3 className="w-4 h-4 text-indigo-400" />,
@@ -280,6 +446,7 @@ export const CommandPaletteModal: React.FC<Props> = ({
         group: "Account Registers",
         label: `Open Register: ${a.account.code} · ${a.account.name}`,
         sublabel: `Balance: ${formatCents(a.balance_cents)}`,
+        amountCents: a.balance_cents,
         icon: <BookOpen className="w-4 h-4 text-slate-400" />,
         run: () => {
           onNavigate("REGISTER", { accountId: a.account.id });
@@ -301,7 +468,7 @@ export const CommandPaletteModal: React.FC<Props> = ({
     viewMode,
   ]);
 
-  const filtered = useMemo(() => {
+  const filteredCommands = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return commands.slice(0, 14);
     return commands
@@ -312,18 +479,65 @@ export const CommandPaletteModal: React.FC<Props> = ({
           c.sublabel.toLowerCase().includes(q) ||
           c.group.toLowerCase().includes(q)
       )
-      .slice(0, 14);
+      .slice(0, 10);
   }, [commands, query]);
+
+  const groupedBackendHits = useMemo(() => {
+    if (backendHits.length === 0) return [];
+    const byType = new Map<string, PaletteSearchResult[]>();
+    for (const hit of backendHits) {
+      const list = byType.get(hit.entity_type) ?? [];
+      list.push(hit);
+      byType.set(hit.entity_type, list);
+    }
+    const groups: { entityType: string; label: string; items: PaletteSearchResult[] }[] = [];
+    for (const et of ENTITY_GROUP_ORDER) {
+      const list = byType.get(et);
+      if (list && list.length > 0) {
+        groups.push({
+          entityType: et,
+          label: ENTITY_META[et]?.group ?? et,
+          items: list,
+        });
+        byType.delete(et);
+      }
+    }
+    for (const [et, list] of byType.entries()) {
+      groups.push({
+        entityType: et,
+        label: ENTITY_META[et]?.group ?? et,
+        items: list,
+      });
+    }
+    return groups;
+  }, [backendHits]);
+
+  const firstAction = useMemo(() => {
+    if (filteredCommands[0]?.id === "quick_add") {
+      return filteredCommands[0].run;
+    }
+    if (groupedBackendHits[0]?.items[0]) {
+      const hit = groupedBackendHits[0].items[0];
+      return () => navigateSearchResult(hit);
+    }
+    if (filteredCommands[0]) {
+      return filteredCommands[0].run;
+    }
+    return null;
+  }, [filteredCommands, groupedBackendHits]);
 
   if (!isOpen) return null;
 
+  const hasResults =
+    filteredCommands.length > 0 || groupedBackendHits.length > 0;
+
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-start justify-center pt-20 p-4"
+      className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-start justify-center pt-16 p-4"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-2xl rounded-2xl border border-slate-700 bg-slate-900 shadow-2xl overflow-hidden"
+        className="w-full max-w-2xl rounded-2xl border border-slate-700 bg-slate-900 shadow-2xl overflow-hidden flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="px-4 py-3 border-b border-slate-800 flex items-center gap-3">
@@ -334,13 +548,18 @@ export const CommandPaletteModal: React.FC<Props> = ({
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Escape") onClose();
-              if (e.key === "Enter" && filtered[0]) {
-                void filtered[0].run();
+              if (e.key === "Enter" && firstAction) {
+                void firstAction();
               }
             }}
-            placeholder='Jump anywhere or type "expense 42.50 coffee" / "income 1500 salary"...'
+            placeholder='Search accounts, invoices, vendors, journals or type "expense 42.50 coffee"...'
             className="flex-1 bg-transparent text-sm text-white placeholder-slate-500 focus:outline-none"
           />
+          {searching && (
+            <span className="text-[10px] font-mono text-emerald-400 shrink-0">
+              Searching...
+            </span>
+          )}
           <span className="text-[10px] font-mono text-slate-500 px-1.5 py-0.5 rounded border border-slate-700">
             ESC
           </span>
@@ -352,34 +571,148 @@ export const CommandPaletteModal: React.FC<Props> = ({
           </div>
         )}
 
-        <div className="max-h-96 overflow-y-auto divide-y divide-slate-800/60">
-          {filtered.length === 0 ? (
+        <div className="max-h-[420px] overflow-y-auto divide-y divide-slate-800/60">
+          {!hasResults ? (
             <div className="p-8 text-center text-xs text-slate-500">
-              No matching commands or accounts. Try typing &quot;forecast&quot;, &quot;dashboard&quot;, &quot;backup&quot;, or &quot;expense 25.00 lunch&quot;.
+              {searching
+                ? "Searching ledger records..."
+                : 'No matching commands or records. Try typing "tax", "envelopes", "security", or "expense 25.00 lunch".'}
             </div>
           ) : (
-            filtered.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => void item.run()}
-                className="w-full px-4 py-2.5 flex items-center justify-between gap-3 text-left hover:bg-slate-800/80 cursor-pointer transition"
-              >
-                <div className="flex items-center gap-3 min-w-0">
-                  {item.icon}
-                  <div className="min-w-0">
-                    <div className="text-xs font-semibold text-white truncate">
-                      {item.label}
+            <>
+              {/* Quick Log always floats to the top if present */}
+              {filteredCommands
+                .filter((c) => c.id === "quick_add")
+                .map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => void item.run()}
+                    className="w-full px-4 py-2.5 flex items-center justify-between gap-3 text-left bg-amber-500/10 hover:bg-amber-500/20 cursor-pointer transition"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      {item.icon}
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-white truncate">
+                          {item.label}
+                        </div>
+                        <div className="text-[11px] text-amber-200/80 truncate">
+                          {item.group} · {item.sublabel}
+                        </div>
+                      </div>
                     </div>
-                    <div className="text-[11px] text-slate-400 truncate">
-                      {item.group} · {item.sublabel}
-                    </div>
+                    <ArrowRight className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                  </button>
+                ))}
+
+              {/* Grouped live backend search hits */}
+              {groupedBackendHits.map((group) => (
+                <div key={group.entityType}>
+                  <div className="px-4 py-1.5 bg-slate-950/80 text-[10px] font-bold uppercase tracking-wider text-slate-400 flex items-center justify-between">
+                    <span>{group.label}</span>
+                    <span className="font-mono text-slate-500">
+                      {group.items.length}
+                    </span>
+                  </div>
+                  <div className="divide-y divide-slate-800/40">
+                    {group.items.map((hit) => {
+                      const meta = ENTITY_META[hit.entity_type];
+                      return (
+                        <button
+                          key={`${hit.entity_type}-${hit.id}`}
+                          type="button"
+                          onClick={() => navigateSearchResult(hit)}
+                          className="w-full px-4 py-2.5 flex items-center justify-between gap-3 text-left hover:bg-slate-800/80 cursor-pointer transition"
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            {meta?.icon ?? (
+                              <Search className="w-4 h-4 text-slate-400" />
+                            )}
+                            <div className="min-w-0">
+                              <div className="text-xs font-semibold text-white truncate">
+                                {hit.title}
+                              </div>
+                              <div className="text-[11px] text-slate-400 truncate">
+                                {hit.subtitle}
+                              </div>
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            {hit.amount_cents !== null && (
+                              <span className="px-2 py-0.5 rounded-full bg-slate-950 border border-slate-700 font-mono text-[11px] font-semibold text-emerald-300">
+                                {formatCents(hit.amount_cents)}
+                              </span>
+                            )}
+                            <ArrowRight className="w-3.5 h-3.5 text-slate-500" />
+                          </div>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
-                <ArrowRight className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-              </button>
-            ))
+              ))}
+
+              {/* Standard & quick navigation commands */}
+              {filteredCommands.filter((c) => c.id !== "quick_add").length >
+                0 && (
+                <div>
+                  {groupedBackendHits.length > 0 && (
+                    <div className="px-4 py-1.5 bg-slate-950/80 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                      Commands &amp; Navigation
+                    </div>
+                  )}
+                  <div className="divide-y divide-slate-800/40">
+                    {filteredCommands
+                      .filter((c) => c.id !== "quick_add")
+                      .map((item) => (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => void item.run()}
+                          className="w-full px-4 py-2.5 flex items-center justify-between gap-3 text-left hover:bg-slate-800/80 cursor-pointer transition"
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            {item.icon}
+                            <div className="min-w-0">
+                              <div className="text-xs font-semibold text-white truncate">
+                                {item.label}
+                              </div>
+                              <div className="text-[11px] text-slate-400 truncate">
+                                {item.group} · {item.sublabel}
+                              </div>
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            {item.amountCents !== undefined &&
+                              item.amountCents !== null && (
+                                <span className="px-2 py-0.5 rounded-full bg-slate-950 border border-slate-700 font-mono text-[11px] font-semibold text-slate-300">
+                                  {formatCents(item.amountCents)}
+                                </span>
+                              )}
+                            <ArrowRight className="w-3.5 h-3.5 text-slate-500" />
+                          </div>
+                        </button>
+                      ))}
+                  </div>
+                </div>
+              )}
+            </>
           )}
+        </div>
+
+        {/* Compact Keyboard Shortcuts Footer Strip */}
+        <div className="px-4 py-2 border-t border-slate-800 bg-slate-950/90 flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-400">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            {SHORTCUT_HINTS.map((sc) => (
+              <span key={sc.key} className="inline-flex items-center gap-1">
+                <kbd className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 font-mono text-slate-300">
+                  {sc.key}
+                </kbd>
+                <span>{sc.label}</span>
+              </span>
+            ))}
+          </div>
+          <span className="font-mono text-slate-500">Enter to open</span>
         </div>
       </div>
     </div>

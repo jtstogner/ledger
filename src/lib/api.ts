@@ -2085,4 +2085,362 @@ export const ledgerApi = {
   ): Promise<boolean> {
     return invoke("check_role_permission", { role, module, action });
   },
+
+  // ── Pillar 1: LLM Vault, True Streaming & Cancel ──
+  listLlmProviderVault(): Promise<
+    import("../types/ledger").LlmProviderVaultEntry[]
+  > {
+    return invoke("list_llm_provider_vault");
+  },
+
+  deleteLlmProviderVaultKey(
+    provider: string
+  ): Promise<import("../types/ledger").LlmProviderVaultEntry[]> {
+    return invoke("delete_llm_provider_vault_key", { provider });
+  },
+
+  runAgentChatTurnStream(
+    input: import("../types/ledger").AgentChatInput,
+    requestId: string
+  ): Promise<import("../types/ledger").AgentChatResponse> {
+    return invoke("run_agent_chat_turn_stream", { input, requestId });
+  },
+
+  cancelAgentChatStream(requestId: string): Promise<boolean> {
+    return invoke("cancel_agent_chat_stream", { requestId });
+  },
+
+  // ── Pillar 2: Tax .TXF Export, CPA Close Binder & Sales Tax / Economic Nexus ──
+  exportTaxTxfByForm(
+    startDate: string,
+    endDate: string,
+    taxForm: string
+  ): Promise<string> {
+    return invoke("export_tax_txf_by_form", { startDate, endDate, taxForm });
+  },
+
+  exportCpaCloseBinderZip(
+    startDate: string,
+    endDate: string
+  ): Promise<import("../types/ledger").CpaCloseBinderResult> {
+    return invoke("export_cpa_close_binder_zip", { startDate, endDate });
+  },
+
+  listSalesTaxJurisdictions(): Promise<
+    import("../types/ledger").SalesTaxJurisdiction[]
+  > {
+    return invoke("list_sales_tax_jurisdictions");
+  },
+
+  upsertSalesTaxJurisdiction(
+    input: import("../types/ledger").UpsertSalesTaxJurisdictionInput
+  ): Promise<import("../types/ledger").SalesTaxJurisdiction> {
+    return invoke("upsert_sales_tax_jurisdiction", { input });
+  },
+
+  deleteSalesTaxJurisdiction(id: string): Promise<void> {
+    return invoke("delete_sales_tax_jurisdiction", { id });
+  },
+
+  getSalesTaxNexusReport(
+    startDate: string,
+    endDate: string
+  ): Promise<import("../types/ledger").SalesTaxNexusReport> {
+    return invoke("get_sales_tax_nexus_report", { startDate, endDate });
+  },
+
+  upsertSalesTaxNexusState(
+    input: import("../types/ledger").UpsertSalesTaxNexusStateInput
+  ): Promise<import("../types/ledger").SalesTaxNexusStateRow> {
+    return invoke("upsert_sales_tax_nexus_state", { input });
+  },
+
+  getSalesTaxFilingWorksheet(
+    startDate: string,
+    endDate: string
+  ): Promise<import("../types/ledger").SalesTaxFilingWorksheet> {
+    return invoke("get_sales_tax_filing_worksheet", { startDate, endDate });
+  },
+
+  // ── Pillar 3: Visual Invoice Designer, Pay-Now Links & Recurring Automation ──
+  getInvoiceBrandTemplate(
+    formType: string
+  ): Promise<import("../types/ledger").InvoiceBrandTemplate> {
+    return invoke("get_invoice_brand_template", { formType });
+  },
+
+  listInvoiceBrandTemplates(): Promise<
+    import("../types/ledger").InvoiceBrandTemplate[]
+  > {
+    return invoke("list_invoice_brand_templates");
+  },
+
+  saveInvoiceBrandTemplate(
+    input: import("../types/ledger").InvoiceBrandTemplate
+  ): Promise<import("../types/ledger").InvoiceBrandTemplate> {
+    return invoke("save_invoice_brand_template", { input });
+  },
+
+  getPaymentLinkSettings(): Promise<
+    import("../types/ledger").PaymentLinkSettings
+  > {
+    return invoke("get_payment_link_settings");
+  },
+
+  savePaymentLinkSettings(
+    input: import("../types/ledger").PaymentLinkSettings
+  ): Promise<import("../types/ledger").PaymentLinkSettings> {
+    return invoke("save_payment_link_settings", { input });
+  },
+
+  buildInvoicePayLink(
+    invoiceNumber: string,
+    amountCents: number,
+    customerName: string,
+    customerEmail?: string | null
+  ): Promise<import("../types/ledger").ResolvedInvoicePayLink> {
+    return invoke("build_invoice_pay_link", {
+      invoiceNumber,
+      amountCents,
+      customerName,
+      customerEmail: customerEmail ?? null,
+    });
+  },
+
+  listRecurringBillingSchedules(): Promise<
+    import("../types/ledger").RecurringBillingSchedule[]
+  > {
+    return invoke("list_recurring_billing_schedules");
+  },
+
+  upsertRecurringBillingSchedule(
+    input: import("../types/ledger").UpsertRecurringBillingScheduleInput
+  ): Promise<import("../types/ledger").RecurringBillingSchedule> {
+    return invoke("upsert_recurring_billing_schedule", { input });
+  },
+
+  deleteRecurringBillingSchedule(id: string): Promise<void> {
+    return invoke("delete_recurring_billing_schedule", { id });
+  },
+
+  getAutomationRunnerSettings(): Promise<
+    import("../types/ledger").AutomationRunnerSettings
+  > {
+    return invoke("get_automation_runner_settings");
+  },
+
+  saveAutomationRunnerSettings(
+    input: import("../types/ledger").AutomationRunnerSettings
+  ): Promise<import("../types/ledger").AutomationRunnerSettings> {
+    return invoke("save_automation_runner_settings", { input });
+  },
+
+  runRecurringBillingBatch(
+    asOfDate: string,
+    dryRun: boolean
+  ): Promise<import("../types/ledger").AutomationBatchRunResult> {
+    return invoke("run_recurring_billing_batch", { asOfDate, dryRun });
+  },
+
+  runOverdueRemindersBatch(
+    asOfDate: string,
+    dryRun: boolean
+  ): Promise<import("../types/ledger").AutomationBatchRunResult> {
+    return invoke("run_overdue_reminders_batch", { asOfDate, dryRun });
+  },
+
+  listAutomationRunHistory(
+    limit: number
+  ): Promise<import("../types/ledger").AutomationRunHistoryEntry[]> {
+    return invoke("list_automation_run_history", { limit });
+  },
+
+  // ── Pillar 4: Security Vault, Off-Site Encrypted Backups & RBAC Auth Attribution ──
+  getSecurityVaultStatus(): Promise<
+    import("../types/ledger").SecurityVaultStatus
+  > {
+    return invoke("get_security_vault_status");
+  },
+
+  configureMasterPassphrase(
+    passphrase: string,
+    idleTimeoutMinutes: number,
+    encryptSecretsAtRest: boolean
+  ): Promise<import("../types/ledger").SecurityVaultStatus> {
+    return invoke("configure_master_passphrase", {
+      passphrase,
+      idleTimeoutMinutes,
+      encryptSecretsAtRest,
+    });
+  },
+
+  unlockSecurityVault(passphrase: string): Promise<boolean> {
+    return invoke("unlock_security_vault", { passphrase });
+  },
+
+  lockSecurityVault(): Promise<import("../types/ledger").SecurityVaultStatus> {
+    return invoke("lock_security_vault");
+  },
+
+  disableMasterPassphrase(
+    currentPassphrase: string
+  ): Promise<import("../types/ledger").SecurityVaultStatus> {
+    return invoke("disable_master_passphrase", { currentPassphrase });
+  },
+
+  storeVaultSecret(secretKey: string, plaintext: string): Promise<void> {
+    return invoke("store_vault_secret", { secretKey, plaintext });
+  },
+
+  readVaultSecret(secretKey: string): Promise<string | null> {
+    return invoke("read_vault_secret", { secretKey });
+  },
+
+  listOffsiteBackupTargets(): Promise<
+    import("../types/ledger").OffsiteBackupTargetSummary[]
+  > {
+    return invoke("list_offsite_backup_targets");
+  },
+
+  upsertOffsiteBackupTarget(
+    input: import("../types/ledger").UpsertOffsiteBackupTargetInput
+  ): Promise<import("../types/ledger").OffsiteBackupTargetSummary> {
+    return invoke("upsert_offsite_backup_target", { input });
+  },
+
+  deleteOffsiteBackupTarget(id: string): Promise<void> {
+    return invoke("delete_offsite_backup_target", { id });
+  },
+
+  listOffsiteBackupRuns(
+    limit: number
+  ): Promise<import("../types/ledger").OffsiteBackupRunRecord[]> {
+    return invoke("list_offsite_backup_runs", { limit });
+  },
+
+  runOffsiteEncryptedBackup(
+    targetId: string
+  ): Promise<import("../types/ledger").OffsiteBackupRunRecord> {
+    return invoke("run_offsite_encrypted_backup", { targetId });
+  },
+
+  restoreFromOffsiteBackupFile(
+    filePath: string,
+    passphrase: string
+  ): Promise<import("../types/ledger").LedgerArchiveImportResult> {
+    return invoke("restore_from_offsite_backup_file", { filePath, passphrase });
+  },
+
+  setAppUserPassword(userId: string, password: string): Promise<void> {
+    return invoke("set_app_user_password", { userId, password });
+  },
+
+  signInAppUser(
+    username: string,
+    password: string
+  ): Promise<import("../types/ledger").ActiveUserSession> {
+    return invoke("sign_in_app_user", { username, password });
+  },
+
+  signOutAppUser(): Promise<void> {
+    return invoke("sign_out_app_user");
+  },
+
+  getActiveAppUser(): Promise<
+    import("../types/ledger").ActiveUserSession | null
+  > {
+    return invoke("get_active_app_user");
+  },
+
+  checkActiveUserPermission(module: string, action: string): Promise<boolean> {
+    return invoke("check_active_user_permission", { module, action });
+  },
+
+  listAuditLogWithActors(
+    limit: number
+  ): Promise<import("../types/ledger").AttributedAuditLogEntry[]> {
+    return invoke("list_audit_log_with_actors", { limit });
+  },
+
+  // ── Pillar 5: Global Command Palette, Receipt Auto-Match, Envelopes, Subscriptions & FIRE ──
+  globalPaletteSearch(
+    query: string,
+    limit: number
+  ): Promise<import("../types/ledger").PaletteSearchResult[]> {
+    return invoke("global_palette_search", { query, limit });
+  },
+
+  findReceiptBankFeedMatches(
+    dateToleranceDays: number,
+    amountToleranceCents: number
+  ): Promise<import("../types/ledger").ReceiptBankFeedMatch[]> {
+    return invoke("find_receipt_bank_feed_matches", {
+      dateToleranceDays,
+      amountToleranceCents,
+    });
+  },
+
+  confirmReceiptBankMatch(
+    attachmentId: string,
+    bankFeedItemId: string
+  ): Promise<import("../types/ledger").ReceiptMatchConfirmResult> {
+    return invoke("confirm_receipt_bank_match", {
+      attachmentId,
+      bankFeedItemId,
+    });
+  },
+
+  getEnvelopeBudgetMonth(
+    monthYm: string
+  ): Promise<import("../types/ledger").EnvelopeBudgetMonthReport> {
+    return invoke("get_envelope_budget_month", { monthYm });
+  },
+
+  upsertBudgetEnvelope(
+    input: import("../types/ledger").UpsertBudgetEnvelopeInput
+  ): Promise<import("../types/ledger").BudgetEnvelopeSummary> {
+    return invoke("upsert_budget_envelope", { input });
+  },
+
+  deleteBudgetEnvelope(id: string): Promise<void> {
+    return invoke("delete_budget_envelope", { id });
+  },
+
+  assignEnvelopeFunds(
+    envelopeId: string,
+    monthYm: string,
+    assignedCents: number
+  ): Promise<import("../types/ledger").EnvelopeBudgetMonthReport> {
+    return invoke("assign_envelope_funds", {
+      envelopeId,
+      monthYm,
+      assignedCents,
+    });
+  },
+
+  moveEnvelopeFunds(
+    fromEnvelopeId: string,
+    toEnvelopeId: string,
+    monthYm: string,
+    amountCents: number
+  ): Promise<import("../types/ledger").EnvelopeBudgetMonthReport> {
+    return invoke("move_envelope_funds", {
+      fromEnvelopeId,
+      toEnvelopeId,
+      monthYm,
+      amountCents,
+    });
+  },
+
+  detectRecurringSubscriptions(
+    lookbackDays: number
+  ): Promise<import("../types/ledger").SubscriptionAuditReport> {
+    return invoke("detect_recurring_subscriptions", { lookbackDays });
+  },
+
+  simulateFireProjection(
+    input: import("../types/ledger").FireSimulationInput
+  ): Promise<import("../types/ledger").FireSimulationResult> {
+    return invoke("simulate_fire_projection", { input });
+  },
 };

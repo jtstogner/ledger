@@ -3329,11 +3329,37 @@ export interface AgentProposal {
   reviewed_at: string | null;
 }
 
+export interface LlmProviderVaultEntry {
+  provider: string;
+  base_url: string;
+  model: string;
+  api_key_masked: string;
+  has_api_key: boolean;
+  updated_at: string;
+}
+
+export interface AgentChatAttachment {
+  file_name: string;
+  mime_type: string;
+  text_content?: string | null;
+  base64_data?: string | null;
+}
+
+export interface LlmChatChunkEvent {
+  request_id: string;
+  delta: string;
+  tool_step: string | null;
+  done: boolean;
+  cancelled: boolean;
+}
+
 export interface AgentChatInput {
   session_id?: string | null;
   persona?: string | null;
   message: string;
   include_live_context: boolean;
+  enable_tool_loop?: boolean | null;
+  attachments?: AgentChatAttachment[] | null;
 }
 
 export interface AgentChatResponse {
@@ -3907,6 +3933,458 @@ export interface SaveRolePermissionInput {
   can_edit: boolean;
   can_delete: boolean;
   can_approve: boolean;
+}
+
+// ── Pillar 2: Tax .TXF Export, CPA Close Binder & Multi-Jurisdiction Sales Tax / Nexus ──
+
+export interface CpaCloseBinderResult {
+  file_name: string;
+  zip_base64: string;
+  size_bytes: number;
+  sha256: string;
+  included_files: string[];
+  generated_at: string;
+}
+
+export interface SalesTaxJurisdiction {
+  id: string;
+  state_code: string;
+  county: string;
+  city: string;
+  jurisdiction_name: string;
+  state_rate_bps: number;
+  county_rate_bps: number;
+  city_rate_bps: number;
+  special_rate_bps: number;
+  combined_rate_bps: number;
+  filing_frequency: string;
+  active: boolean;
+  created_at: string;
+}
+
+export interface UpsertSalesTaxJurisdictionInput {
+  id?: string | null;
+  state_code: string;
+  county?: string | null;
+  city?: string | null;
+  jurisdiction_name: string;
+  state_rate_bps: number;
+  county_rate_bps: number;
+  city_rate_bps: number;
+  special_rate_bps: number;
+  filing_frequency?: string | null;
+  active?: boolean | null;
+}
+
+export interface SalesTaxNexusStateRow {
+  state_code: string;
+  state_name: string;
+  sales_threshold_cents: number;
+  txn_threshold: number;
+  period_rule: string;
+  registered: boolean;
+  registration_id: string;
+  sales_cents: number;
+  txn_count: number;
+  pct_sales_threshold: number;
+  pct_txn_threshold: number;
+  status: string;
+  updated_at: string;
+}
+
+export interface SalesTaxNexusReport {
+  start_date: string;
+  end_date: string;
+  total_sales_cents: number;
+  total_txn_count: number;
+  unmapped_sales_cents: number;
+  unmapped_txn_count: number;
+  exceeded_count: number;
+  approaching_count: number;
+  registered_count: number;
+  states: SalesTaxNexusStateRow[];
+}
+
+export interface UpsertSalesTaxNexusStateInput {
+  state_code: string;
+  state_name: string;
+  sales_threshold_cents: number;
+  txn_threshold: number;
+  period_rule?: string | null;
+  registered: boolean;
+  registration_id?: string | null;
+}
+
+export interface SalesTaxFilingWorksheetRow {
+  state_code: string;
+  jurisdiction_id: string | null;
+  jurisdiction_name: string;
+  filing_frequency: string;
+  combined_rate_bps: number;
+  invoice_count: number;
+  gross_sales_cents: number;
+  taxable_sales_cents: number;
+  exempt_sales_cents: number;
+  tax_collected_cents: number;
+  estimated_tax_due_cents: number;
+  variance_cents: number;
+}
+
+export interface SalesTaxFilingWorksheet {
+  start_date: string;
+  end_date: string;
+  total_gross_sales_cents: number;
+  total_taxable_sales_cents: number;
+  total_exempt_sales_cents: number;
+  total_tax_collected_cents: number;
+  total_estimated_tax_due_cents: number;
+  total_variance_cents: number;
+  rows: SalesTaxFilingWorksheetRow[];
+}
+
+// ── Pillar 3: Visual Invoice Designer, Pay-Now Links & Recurring Automation ──
+
+export interface InvoiceBrandTemplate {
+  form_type: string;
+  logo_data_url: string;
+  primary_color: string;
+  accent_color: string;
+  font_family: string;
+  show_logo: boolean;
+  show_item_col: boolean;
+  show_qty_col: boolean;
+  show_rate_col: boolean;
+  show_tax_col: boolean;
+  show_memo: boolean;
+  show_qr_payment: boolean;
+  header_title: string;
+  footer_note: string;
+  payment_instructions: string;
+  updated_at: string;
+}
+
+export interface PaymentLinkSettings {
+  id: string;
+  provider: string;
+  stripe_payment_link_base: string;
+  paypal_me_handle: string;
+  ach_bank_name: string;
+  ach_routing_masked: string;
+  ach_account_masked: string;
+  ach_instructions: string;
+  custom_pay_url_template: string;
+  enabled: boolean;
+  updated_at: string;
+}
+
+export interface ResolvedInvoicePayLink {
+  invoice_number: string;
+  amount_cents: number;
+  pay_url: string | null;
+  provider: string;
+  ach_summary: string | null;
+}
+
+export interface RecurringBillingSchedule {
+  id: string;
+  customer_id: string;
+  customer_name: string;
+  template_name: string;
+  frequency: string;
+  next_run_date: string;
+  days_until_due: number;
+  auto_send_email: boolean;
+  active: boolean;
+  lines_json: string;
+  memo: string;
+  last_run_at: string | null;
+  total_runs: number;
+  created_at: string;
+}
+
+export interface UpsertRecurringBillingScheduleInput {
+  id?: string | null;
+  customer_id: string;
+  customer_name: string;
+  template_name: string;
+  frequency: string;
+  next_run_date: string;
+  days_until_due: number;
+  auto_send_email: boolean;
+  active: boolean;
+  lines_json: string;
+  memo: string;
+}
+
+export interface AutomationRunnerSettings {
+  id: string;
+  recurring_enabled: boolean;
+  reminders_enabled: boolean;
+  reminder_buckets_csv: string;
+  auto_send_smtp: boolean;
+  last_recurring_run_at: string | null;
+  last_reminder_run_at: string | null;
+  updated_at: string;
+}
+
+export interface AutomationRunHistoryEntry {
+  id: string;
+  job_type: string;
+  dry_run: boolean;
+  items_processed: number;
+  items_emailed: number;
+  summary: string;
+  details_json: string;
+  created_at: string;
+}
+
+export interface AutomationBatchItemPreview {
+  entity_id: string;
+  label: string;
+  customer_name: string;
+  customer_email: string;
+  amount_cents: number;
+  due_date: string;
+  bucket_days: number | null;
+  pay_url: string | null;
+  would_email: boolean;
+  created_doc_number: string | null;
+  next_run_date: string | null;
+  status: string;
+  note: string;
+}
+
+export interface AutomationBatchRunResult {
+  job_type: string;
+  dry_run: boolean;
+  as_of_date: string;
+  items_processed: number;
+  items_emailed: number;
+  summary: string;
+  history_id: string | null;
+  items: AutomationBatchItemPreview[];
+}
+
+// ── Pillar 4: Security Vault, Off-Site Encrypted Backups & RBAC Auth Attribution ──
+
+export interface SecurityVaultStatus {
+  configured: boolean;
+  unlocked: boolean;
+  idle_timeout_minutes: number;
+  encrypt_secrets_at_rest: boolean;
+  encrypted_secret_count: number;
+}
+
+export interface OffsiteBackupTargetSummary {
+  id: string;
+  name: string;
+  target_type: string;
+  endpoint_url: string;
+  bucket_or_path: string;
+  region: string;
+  access_key: string;
+  secret_key_masked: string;
+  backup_passphrase_masked: string;
+  has_secret_key: boolean;
+  has_backup_passphrase: boolean;
+  retention_count: number;
+  schedule_frequency: string;
+  enabled: boolean;
+  last_backup_at: string | null;
+  last_status: string | null;
+  updated_at: string;
+}
+
+export interface UpsertOffsiteBackupTargetInput {
+  id?: string | null;
+  name: string;
+  target_type: string;
+  endpoint_url?: string | null;
+  bucket_or_path: string;
+  region?: string | null;
+  access_key?: string | null;
+  secret_key?: string | null;
+  backup_passphrase?: string | null;
+  retention_count?: number | null;
+  schedule_frequency?: string | null;
+  enabled?: boolean | null;
+}
+
+export interface OffsiteBackupRunRecord {
+  id: string;
+  target_id: string;
+  target_name: string;
+  file_name: string;
+  size_bytes: number;
+  sha256: string;
+  status: string;
+  message: string;
+  created_at: string;
+}
+
+export interface ActiveUserSession {
+  user_id: string;
+  username: string;
+  display_name: string;
+  role: string;
+  signed_in_at: string;
+}
+
+export interface AttributedAuditLogEntry {
+  id: string;
+  event_type: string;
+  entity_type: string;
+  entity_id: string;
+  summary: string;
+  created_at: string;
+  actor_user_id: string | null;
+  actor_username: string | null;
+  actor_role: string | null;
+}
+
+// ── Pillar 5: Global Command Palette, Receipt Auto-Match, Envelopes, Subscriptions & FIRE ──
+
+export interface PaletteSearchResult {
+  entity_type: string;
+  id: string;
+  title: string;
+  subtitle: string;
+  amount_cents: number | null;
+  target_tab: string;
+}
+
+export interface ReceiptBankFeedMatch {
+  attachment_id: string;
+  attachment_file_name: string;
+  attachment_entity_type: string;
+  attachment_entity_id: string;
+  attachment_created_at: string;
+  extracted_date: string | null;
+  extracted_amount_cents: number | null;
+  bank_feed_item_id: string;
+  bank_posted_date: string;
+  bank_payee_name: string;
+  bank_memo: string;
+  bank_amount_cents: number;
+  bank_status: string;
+  matched_journal_entry_id: string | null;
+  date_diff_days: number | null;
+  amount_diff_cents: number | null;
+  confidence: number;
+  match_reason: string;
+}
+
+export interface ReceiptMatchConfirmResult {
+  match_id: string;
+  attachment_id: string;
+  bank_feed_item_id: string;
+  journal_entry_id: string | null;
+  linked_entity_type: string;
+  linked_entity_id: string;
+  confidence: number;
+  matched_at: string;
+}
+
+export interface UpsertBudgetEnvelopeInput {
+  id?: string | null;
+  name: string;
+  category_account_id?: string | null;
+  monthly_target_cents: number;
+  rollover_enabled: boolean;
+  color?: string | null;
+  sort_order?: number | null;
+}
+
+export interface BudgetEnvelopeSummary {
+  id: string;
+  name: string;
+  category_account_id: string | null;
+  category_account_name: string | null;
+  monthly_target_cents: number;
+  rollover_enabled: boolean;
+  color: string;
+  sort_order: number;
+  rollover_cents: number;
+  assigned_cents: number;
+  spent_cents: number;
+  available_cents: number;
+  created_at: string;
+}
+
+export interface EnvelopeBudgetMonthReport {
+  month_ym: string;
+  inflow_cents: number;
+  total_assigned_cents: number;
+  total_spent_cents: number;
+  total_rollover_cents: number;
+  total_available_cents: number;
+  ready_to_assign_cents: number;
+  envelopes: BudgetEnvelopeSummary[];
+}
+
+export interface DetectedSubscription {
+  merchant_key: string;
+  merchant_name: string;
+  source_kind: string;
+  cadence: string;
+  avg_interval_days: number;
+  occurrence_count: number;
+  first_date: string;
+  last_date: string;
+  next_expected_date: string;
+  previous_amount_cents: number;
+  latest_amount_cents: number;
+  monthly_equivalent_cents: number;
+  annual_cost_cents: number;
+  price_hike_detected: boolean;
+  price_hike_pct: number;
+  extra_annual_cost_cents: number;
+}
+
+export interface SubscriptionAuditReport {
+  lookback_days: number;
+  cutoff_date: string;
+  total_subscriptions: number;
+  price_hike_count: number;
+  total_monthly_equivalent_cents: number;
+  total_annual_cost_cents: number;
+  total_extra_annual_cost_cents: number;
+  subscriptions: DetectedSubscription[];
+}
+
+export interface FireSimulationInput {
+  current_age: number;
+  target_retirement_age: number;
+  current_portfolio_cents: number;
+  annual_contribution_cents: number;
+  annual_expenses_cents: number;
+  expected_annual_return_pct: number;
+  inflation_rate_pct: number;
+  safe_withdrawal_rate_pct: number;
+}
+
+export interface FireProjectionYear {
+  year_index: number;
+  age: number;
+  starting_balance_cents: number;
+  contribution_cents: number;
+  investment_growth_cents: number;
+  ending_balance_cents: number;
+  fire_target_cents: number;
+  funded_pct: number;
+  reached_fire: boolean;
+}
+
+export interface FireSimulationResult {
+  fire_number_cents: number;
+  lean_fire_cents: number;
+  fat_fire_cents: number;
+  coast_fire_cents: number;
+  real_annual_return_pct: number;
+  projected_fire_age: number | null;
+  years_to_fire: number | null;
+  safe_monthly_withdrawal_at_target_cents: number;
+  projections: FireProjectionYear[];
 }
 
 
