@@ -218,6 +218,21 @@ impl CodeGenerator {
     }
 }
 
+fn decode_prefixed_base64(content: &str, prefix: &str) -> Vec<u8> {
+    let trimmed = content.trim();
+    if let Some(b64) = trimmed.strip_prefix(prefix) {
+        if let Ok(bytes) = BASE64.decode(b64.trim()) {
+            return bytes;
+        }
+    }
+    if let Ok(bytes) = BASE64.decode(trimmed) {
+        if bytes.starts_with(b"PK") {
+            return bytes;
+        }
+    }
+    decode_input_bytes(content)
+}
+
 impl LedgerStorage {
     /// Parses a QuickBooks file (.iif, .qbo/.ofx/.qfx, .qbj, .csv, or .qbb/.qbw) into an interactive staging preview.
     pub fn preview_qb_import(
@@ -280,6 +295,12 @@ impl LedgerStorage {
                 &existing_by_code,
                 used_codes,
             )
+        } else if lower_name.ends_with(".zip") || trimmed_content.starts_with("ZIP_BASE64:") {
+            let bytes = decode_prefixed_base64(content, "ZIP_BASE64:");
+            self.parse_qbo_zip_preview(file_name, &bytes)
+        } else if lower_name.ends_with(".xlsx") || trimmed_content.starts_with("XLSX_BASE64:") {
+            let bytes = decode_prefixed_base64(content, "XLSX_BASE64:");
+            self.parse_xlsx_preview(file_name, &bytes)
         } else if lower_name.ends_with(".iif")
             || trimmed_content.starts_with("!ACCNT")
             || trimmed_content.starts_with("!TRNS")
@@ -305,6 +326,11 @@ impl LedgerStorage {
                 &existing_by_code,
                 used_codes,
             )
+        } else if lower_name.ends_with(".qbxml")
+            || trimmed_content.starts_with("<?xml")
+            || trimmed_content.starts_with("<QBXML")
+        {
+            self.parse_qbxml_preview(file_name, content)
         } else if lower_name.ends_with(".qbj") || trimmed_content.starts_with('{') {
             self.parse_qbj_preview(
                 file_name,
@@ -2615,6 +2641,50 @@ impl LedgerStorage {
             trial_balance_total_credits_cents: tb.total_credit_cents,
             is_trial_balance_verified: tb.is_balanced,
         })
+    }
+
+    /// Commits a staged QuickBooks import preview applying `duplicate_policy`
+    /// (`"SKIP"` removes matched duplicate transactions before committing).
+    pub fn commit_qb_import_with_policy(
+        &mut self,
+        preview: &QbImportPreview,
+        duplicate_policy: &str,
+    ) -> LedgerResult<QbImportCommitResult> {
+        if duplicate_policy.eq_ignore_ascii_case("SKIP") {
+            let report = self.analyze_qb_import_duplicates(preview)?;
+            let skip_indices: HashSet<usize> =
+                report.matches.iter().map(|m| m.staged_index).collect();
+            let mut filtered = preview.clone();
+            if !skip_indices.is_empty() {
+                filtered.transactions = filtered
+                    .transactions
+                    .into_iter()
+                    .enumerate()
+                    .filter(|(idx, _)| !skip_indices.contains(idx))
+                    .map(|(_, tx)| tx)
+                    .collect();
+                filtered.total_debit_cents = filtered
+                    .transactions
+                    .iter()
+                    .map(|t| t.total_debit_cents)
+                    .sum();
+                filtered.total_credit_cents = filtered
+                    .transactions
+                    .iter()
+                    .map(|t| t.total_credit_cents)
+                    .sum();
+                filtered.trial_balance_discrepancy_cents =
+                    (filtered.total_debit_cents - filtered.total_credit_cents).abs();
+                filtered.is_balanced = filtered.trial_balance_discrepancy_cents == 0;
+                filtered.warnings.push(format!(
+                    "Skipped {} duplicate transaction(s) per duplicate policy.",
+                    skip_indices.len()
+                ));
+            }
+            self.commit_qb_import(filtered, false, None)
+        } else {
+            self.commit_qb_import(preview.clone(), false, None)
+        }
     }
 
     /// Exports the current Ledger company (Accounts, Terms, Classes, Customers, Vendors, Employees, Items,

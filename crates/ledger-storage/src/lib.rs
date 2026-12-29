@@ -12,11 +12,15 @@ pub mod enterprise_repo;
 pub mod entities_repo;
 pub mod extended_reports;
 pub mod forms_repo;
+pub mod internal_archive;
 pub mod operations_repo;
 pub mod parity_workflows;
 pub mod personal_power_repo;
 pub mod qb_export;
+pub mod qb_roundtrip;
+pub mod qb_xlsx_zip;
 pub mod qbb_crypto;
+pub mod qbo_sync;
 pub mod qbx;
 pub mod scanner_repo;
 pub mod schema;
@@ -27,11 +31,26 @@ pub use automation_repo::{
     check_github_latest_release, is_backup_due, AppUpdateStatus, BackupScheduleConfig,
     SaveBackupScheduleInput,
 };
+pub use internal_archive::{
+    LedgerArchiveImportResult, LedgerArchivePreview, LedgerExportFilter,
+};
 pub use personal_power_repo::{
     BillCalendarDay, BillCalendarReport, CalendarScheduledItem, CreateSplitTransactionInput,
     InvestmentHolding, NetWorthSnapshot, SplitLineInput, UpsertInvestmentHoldingInput,
 };
 pub use qb_export::QbExportValidationReport;
+pub use qb_roundtrip::{
+    build_account_full_name_map, sanitize_qb_desktop_name, QbDuplicateMatch, QbDuplicateReport,
+    QbExportScope,
+};
+pub use qb_xlsx_zip::{
+    build_xlsx_workbook, inspect_csv_headers, parse_xlsx_sheets, read_zip_entries,
+    CsvColumnMapping, CsvHeaderInspection,
+};
+pub use qbo_sync::{
+    build_qbo_push_payloads, ingest_qbo_query_payloads, QboApiConfigSummary, QboSyncResult,
+    SaveQboApiConfigInput,
+};
 pub use qbx::{
     QbImportCommitResult, QbImportPreview, StagedQbAccount, StagedQbEntity, StagedQbLine,
     StagedQbTransaction,

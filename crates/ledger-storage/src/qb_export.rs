@@ -405,13 +405,56 @@ impl LedgerStorage {
 
     /// Generates a 7-file QuickBooks Online (QBO) CSV Migration Pack archived in a `.zip` (Base64).
     pub fn export_qbo_migration_pack_zip(&self) -> LedgerResult<String> {
+        self.export_qbo_migration_pack_zip_scoped(None, None)
+    }
+
+    /// Generates a 7-file QuickBooks Online (QBO) CSV Migration Pack archived in a `.zip` (Base64),
+    /// filtering Invoices, Bills, and Journal Entries by optional ISO `date_from`/`date_to` bounds.
+    pub fn export_qbo_migration_pack_zip_scoped(
+        &self,
+        date_from: Option<&str>,
+        date_to: Option<&str>,
+    ) -> LedgerResult<String> {
+        let start_bound = date_from
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let end_bound = date_to
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let in_range = |date: &str| -> bool {
+            let d = date.trim();
+            if let Some(s) = start_bound {
+                if d < s {
+                    return false;
+                }
+            }
+            if let Some(e) = end_bound {
+                if d > e {
+                    return false;
+                }
+            }
+            true
+        };
+
         let accounts = self.list_accounts_with_balances(true, None)?;
         let customers = self.list_customers()?;
         let vendors = self.list_vendors()?;
         let items = self.list_items()?;
-        let invoices = self.list_invoices(None, None)?;
-        let bills = self.list_vendor_bills(None, None)?;
-        let entries = self.list_journal_entries(None, None)?;
+        let invoices: Vec<_> = self
+            .list_invoices(None, None)?
+            .into_iter()
+            .filter(|inv| in_range(&inv.invoice_date))
+            .collect();
+        let bills: Vec<_> = self
+            .list_vendor_bills(None, None)?
+            .into_iter()
+            .filter(|bill| in_range(&bill.bill_date))
+            .collect();
+        let entries: Vec<_> = self
+            .list_journal_entries(None, None)?
+            .into_iter()
+            .filter(|je| in_range(&je.entry_date))
+            .collect();
 
         let mut acc_id_map: HashMap<String, String> = HashMap::new();
         for a in &accounts {

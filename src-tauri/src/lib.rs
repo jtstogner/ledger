@@ -56,13 +56,16 @@ use ledger_storage::enterprise_parity::{
     PostFxRevaluationInput,
 };
 use ledger_storage::{
-    is_backup_due, AccountTaxMapping, AppUpdateStatus, AuditLogEntry,
-    BackupScheduleConfig, BillCalendarReport, CreateSplitTransactionInput, EmailOutboxLogEntry,
-    EmailSettings, Form1099FilingSummary, InitCompanyInput, InvestmentHolding, LedgerStorage,
-    NetWorthSnapshot, OverdueInvoiceReminder, QbExportValidationReport, QbImportCommitResult,
-    QbImportPreview, RecordEmailDispatchInput, SaveBackupScheduleInput, SaveScannerSettingsInput,
-    ScanReceiptInput, ScannedReceiptDraft, ScannerSettings, TaxLineSummaryReport,
-    UpsertInvestmentHoldingInput, UpsertTaxMappingInput,
+    inspect_csv_headers as storage_inspect_csv_headers, is_backup_due, AccountTaxMapping,
+    AppUpdateStatus, AuditLogEntry, BackupScheduleConfig, BillCalendarReport,
+    CreateSplitTransactionInput, CsvColumnMapping, CsvHeaderInspection, EmailOutboxLogEntry,
+    EmailSettings, Form1099FilingSummary, InitCompanyInput, InvestmentHolding,
+    LedgerArchiveImportResult, LedgerArchivePreview, LedgerExportFilter, LedgerStorage,
+    NetWorthSnapshot, OverdueInvoiceReminder, QbDuplicateReport, QbExportScope,
+    QbExportValidationReport, QbImportCommitResult, QbImportPreview, QboApiConfigSummary,
+    QboSyncResult, RecordEmailDispatchInput, SaveBackupScheduleInput, SaveQboApiConfigInput,
+    SaveScannerSettingsInput, ScanReceiptInput, ScannedReceiptDraft, ScannerSettings,
+    TaxLineSummaryReport, UpsertInvestmentHoldingInput, UpsertTaxMappingInput,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -3821,6 +3824,312 @@ fn export_account_to_qbo(
         .map_err(|e| e.to_string())
 }
 
+fn encode_base64(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(((input.len() + 2) / 3) * 4);
+    for chunk in input.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let triple = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((triple >> 18) & 0x3F) as usize] as char);
+        out.push(TABLE[((triple >> 12) & 0x3F) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(TABLE[((triple >> 6) & 0x3F) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(TABLE[(triple & 0x3F) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
+}
+
+#[tauri::command]
+fn export_company_ledger_db_snapshot(state: State<'_, AppState>) -> Result<String, String> {
+    let tmp_path = std::env::temp_dir().join(format!(
+        "ledger_snapshot_{}_{}.ledger.db",
+        std::process::id(),
+        chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default()
+    ));
+    let backup_res = {
+        let storage = state
+            .storage
+            .lock()
+            .map_err(|_| "Failed to lock storage mutex".to_string())?;
+        storage
+            .vacuum_backup_to(&tmp_path)
+            .map_err(|e| e.to_string())
+    };
+    if let Err(err) = backup_res {
+        remove_sqlite_file_and_sidecars(&tmp_path);
+        return Err(err);
+    }
+    let read_res = std::fs::read(&tmp_path).map_err(|e| e.to_string());
+    remove_sqlite_file_and_sidecars(&tmp_path);
+    Ok(encode_base64(&read_res?))
+}
+
+#[tauri::command]
+fn export_company_ledger_json(
+    state: State<'_, AppState>,
+    filter: Option<LedgerExportFilter>,
+) -> Result<String, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .export_company_to_ledger_json(filter)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn export_company_ledger_enc(
+    state: State<'_, AppState>,
+    password: String,
+    filter: Option<LedgerExportFilter>,
+) -> Result<String, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .export_company_to_ledger_enc(&password, filter)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn preview_ledger_archive(
+    state: State<'_, AppState>,
+    content: String,
+    password: Option<String>,
+) -> Result<LedgerArchivePreview, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .preview_ledger_archive(&content, password.as_deref())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn import_ledger_archive(
+    state: State<'_, AppState>,
+    content: String,
+    password: Option<String>,
+    duplicate_policy: String,
+) -> Result<LedgerArchiveImportResult, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .import_ledger_archive(&content, password.as_deref(), &duplicate_policy)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn export_company_qbj(
+    state: State<'_, AppState>,
+    scope: Option<QbExportScope>,
+) -> Result<String, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .export_company_to_qbj(scope)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn export_company_iif_scoped(
+    state: State<'_, AppState>,
+    scope: Option<QbExportScope>,
+) -> Result<String, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .export_company_to_iif_scoped(scope)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn export_company_qbxml_scoped(
+    state: State<'_, AppState>,
+    scope: Option<QbExportScope>,
+) -> Result<String, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .export_company_to_qbxml_scoped(scope)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn export_qbo_workbook_xlsx(
+    state: State<'_, AppState>,
+    date_from: Option<String>,
+    date_to: Option<String>,
+) -> Result<String, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .export_qbo_workbook_xlsx(date_from.as_deref(), date_to.as_deref())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn export_qbo_migration_pack_zip_scoped(
+    state: State<'_, AppState>,
+    date_from: Option<String>,
+    date_to: Option<String>,
+) -> Result<String, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .export_qbo_migration_pack_zip_scoped(date_from.as_deref(), date_to.as_deref())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn analyze_qb_import_duplicates(
+    state: State<'_, AppState>,
+    preview: QbImportPreview,
+) -> Result<QbDuplicateReport, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .analyze_qb_import_duplicates(&preview)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn commit_qb_import_with_policy(
+    state: State<'_, AppState>,
+    preview: QbImportPreview,
+    duplicate_policy: String,
+) -> Result<QbImportCommitResult, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .commit_qb_import_with_policy(&preview, &duplicate_policy)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn inspect_csv_headers(content: String) -> CsvHeaderInspection {
+    storage_inspect_csv_headers(&content)
+}
+
+#[tauri::command]
+fn preview_csv_with_mapping(
+    state: State<'_, AppState>,
+    file_name: String,
+    content: String,
+    mapping: CsvColumnMapping,
+) -> Result<QbImportPreview, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .preview_csv_with_mapping(&file_name, &content, &mapping)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_qbo_api_config(state: State<'_, AppState>) -> Result<QboApiConfigSummary, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .get_qbo_api_config_summary()
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn save_qbo_api_config(
+    state: State<'_, AppState>,
+    input: SaveQboApiConfigInput,
+) -> Result<QboApiConfigSummary, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .save_qbo_api_config(input)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn build_qbo_authorize_url(
+    state: State<'_, AppState>,
+    redirect_uri: String,
+    state_token: String,
+) -> Result<String, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .build_qbo_authorize_url(&redirect_uri, &state_token)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn refresh_qbo_oauth_token(state: State<'_, AppState>) -> Result<QboApiConfigSummary, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .refresh_qbo_oauth_token()
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn pull_from_qbo_api(state: State<'_, AppState>) -> Result<QboSyncResult, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage.pull_from_qbo_api().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn push_to_qbo_api(
+    state: State<'_, AppState>,
+    date_from: Option<String>,
+    date_to: Option<String>,
+) -> Result<QboSyncResult, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .push_to_qbo_api(date_from.as_deref(), date_to.as_deref())
+        .map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 fn get_1099_filing_summary(
     state: State<'_, AppState>,
@@ -5229,6 +5538,26 @@ pub fn run() {
             export_qbo_migration_pack_zip,
             export_company_qbxml,
             export_account_to_qbo,
+            export_company_ledger_db_snapshot,
+            export_company_ledger_json,
+            export_company_ledger_enc,
+            preview_ledger_archive,
+            import_ledger_archive,
+            export_company_qbj,
+            export_company_iif_scoped,
+            export_company_qbxml_scoped,
+            export_qbo_workbook_xlsx,
+            export_qbo_migration_pack_zip_scoped,
+            analyze_qb_import_duplicates,
+            commit_qb_import_with_policy,
+            inspect_csv_headers,
+            preview_csv_with_mapping,
+            get_qbo_api_config,
+            save_qbo_api_config,
+            build_qbo_authorize_url,
+            refresh_qbo_oauth_token,
+            pull_from_qbo_api,
+            push_to_qbo_api,
             get_1099_filing_summary,
             export_1099_iris_csv,
             list_account_tax_mappings,

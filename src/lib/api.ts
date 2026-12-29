@@ -1570,4 +1570,149 @@ export const ledgerApi = {
   openExternalUrl(url: string): Promise<void> {
     return invoke("open_external_url", { url });
   },
+
+  // ── Unified Export & Import Center (Internal Archives, QB Roundtrip, XLSX/ZIP, QBO API) ──
+  exportCompanyLedgerDbSnapshot(): Promise<string> {
+    return invoke("export_company_ledger_db_snapshot");
+  },
+
+  exportCompanyLedgerJson(
+    filter?: import("../types/ledger").LedgerExportFilter | null
+  ): Promise<string> {
+    return invoke("export_company_ledger_json", { filter: filter ?? null });
+  },
+
+  exportCompanyLedgerEnc(
+    password: string,
+    filter?: import("../types/ledger").LedgerExportFilter | null
+  ): Promise<string> {
+    return invoke("export_company_ledger_enc", {
+      password,
+      filter: filter ?? null,
+    });
+  },
+
+  previewLedgerArchive(
+    content: string,
+    password?: string | null
+  ): Promise<import("../types/ledger").LedgerArchivePreview> {
+    return invoke("preview_ledger_archive", {
+      content,
+      password: password && password.trim().length > 0 ? password : null,
+    });
+  },
+
+  importLedgerArchive(
+    content: string,
+    password: string | null | undefined,
+    duplicatePolicy: string
+  ): Promise<import("../types/ledger").LedgerArchiveImportResult> {
+    return invoke("import_ledger_archive", {
+      content,
+      password: password && password.trim().length > 0 ? password : null,
+      duplicatePolicy,
+    });
+  },
+
+  exportCompanyQbj(
+    scope?: import("../types/ledger").QbExportScope | null
+  ): Promise<string> {
+    return invoke("export_company_qbj", { scope: scope ?? null });
+  },
+
+  exportCompanyIifScoped(
+    scope?: import("../types/ledger").QbExportScope | null
+  ): Promise<string> {
+    return invoke("export_company_iif_scoped", { scope: scope ?? null });
+  },
+
+  exportCompanyQbxmlScoped(
+    scope?: import("../types/ledger").QbExportScope | null
+  ): Promise<string> {
+    return invoke("export_company_qbxml_scoped", { scope: scope ?? null });
+  },
+
+  exportQboWorkbookXlsx(
+    dateFrom?: string | null,
+    dateTo?: string | null
+  ): Promise<string> {
+    return invoke("export_qbo_workbook_xlsx", {
+      dateFrom: dateFrom ?? null,
+      dateTo: dateTo ?? null,
+    });
+  },
+
+  exportQboMigrationPackZipScoped(
+    dateFrom?: string | null,
+    dateTo?: string | null
+  ): Promise<string> {
+    return invoke("export_qbo_migration_pack_zip_scoped", {
+      dateFrom: dateFrom ?? null,
+      dateTo: dateTo ?? null,
+    });
+  },
+
+  analyzeQbImportDuplicates(
+    preview: QbImportPreview
+  ): Promise<import("../types/ledger").QbDuplicateReport> {
+    return invoke("analyze_qb_import_duplicates", { preview });
+  },
+
+  commitQbImportWithPolicy(
+    preview: QbImportPreview,
+    duplicatePolicy: string
+  ): Promise<QbImportCommitResult> {
+    return invoke("commit_qb_import_with_policy", { preview, duplicatePolicy });
+  },
+
+  inspectCsvHeaders(
+    content: string
+  ): Promise<import("../types/ledger").CsvHeaderInspection> {
+    return invoke("inspect_csv_headers", { content });
+  },
+
+  previewCsvWithMapping(
+    fileName: string,
+    content: string,
+    mapping: import("../types/ledger").CsvColumnMapping
+  ): Promise<QbImportPreview> {
+    return invoke("preview_csv_with_mapping", { fileName, content, mapping });
+  },
+
+  getQboApiConfig(): Promise<import("../types/ledger").QboApiConfigSummary> {
+    return invoke("get_qbo_api_config");
+  },
+
+  saveQboApiConfig(
+    input: import("../types/ledger").SaveQboApiConfigInput
+  ): Promise<import("../types/ledger").QboApiConfigSummary> {
+    return invoke("save_qbo_api_config", { input });
+  },
+
+  buildQboAuthorizeUrl(
+    redirectUri: string,
+    stateToken: string
+  ): Promise<string> {
+    return invoke("build_qbo_authorize_url", { redirectUri, stateToken });
+  },
+
+  refreshQboOauthToken(): Promise<
+    import("../types/ledger").QboApiConfigSummary
+  > {
+    return invoke("refresh_qbo_oauth_token");
+  },
+
+  pullFromQboApi(): Promise<import("../types/ledger").QboSyncResult> {
+    return invoke("pull_from_qbo_api");
+  },
+
+  pushToQboApi(
+    dateFrom?: string | null,
+    dateTo?: string | null
+  ): Promise<import("../types/ledger").QboSyncResult> {
+    return invoke("push_to_qbo_api", {
+      dateFrom: dateFrom ?? null,
+      dateTo: dateTo ?? null,
+    });
+  },
 };

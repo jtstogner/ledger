@@ -3125,4 +3125,120 @@ export function todayIsoDate(): string {
   return `${yyyy}-${mm}-${dd}`;
 }
 
+// ── Unified Export & Import Center (Internal Archives, QB Roundtrip, XLSX/ZIP, QBO API) ──
+
+export interface LedgerExportFilter {
+  date_from: string | null;
+  date_to: string | null;
+  adjusting_only: boolean;
+  include_inactive: boolean;
+}
+
+export interface LedgerArchivePreview {
+  schema_version: number;
+  company_name: string;
+  exported_at: string;
+  encrypted: boolean;
+  checksum_valid: boolean;
+  accounts_count: number;
+  customers_count: number;
+  vendors_count: number;
+  employees_count: number;
+  items_count: number;
+  journal_entries_count: number;
+  invoices_count: number;
+  bills_count: number;
+  warnings: string[];
+}
+
+export interface LedgerArchiveImportResult {
+  imported_accounts: number;
+  imported_customers: number;
+  imported_vendors: number;
+  imported_items: number;
+  imported_journal_entries: number;
+  skipped_duplicates: number;
+  warnings: string[];
+}
+
+export interface QbExportScope {
+  date_from: string | null;
+  date_to: string | null;
+  adjusting_only: boolean;
+  enforce_qb_name_limits: boolean;
+}
+
+export interface QbDuplicateMatch {
+  staged_index: number;
+  doc_number: string;
+  entry_date: string;
+  amount_cents: number;
+  existing_entry_id: string;
+  reason: string;
+}
+
+export interface QbDuplicateReport {
+  total_staged: number;
+  duplicate_count: number;
+  matches: QbDuplicateMatch[];
+}
+
+export interface CsvColumnMapping {
+  preset_name: string;
+  has_header: boolean;
+  delimiter: string;
+  date_col: number | null;
+  description_col: number | null;
+  amount_col: number | null;
+  debit_col: number | null;
+  credit_col: number | null;
+  account_col: number | null;
+  offset_account_col: number | null;
+  counterparty_col: number | null;
+  doc_number_col: number | null;
+  class_col: number | null;
+  memo_col: number | null;
+}
+
+export interface CsvHeaderInspection {
+  delimiter: string;
+  headers: string[];
+  sample_rows: string[][];
+  suggested_preset: string;
+  suggested_mapping: CsvColumnMapping;
+}
+
+export interface QboApiConfigSummary {
+  environment: string;
+  realm_id: string;
+  client_id: string;
+  client_secret_masked: string;
+  access_token_masked: string;
+  refresh_token_masked: string;
+  has_credentials: boolean;
+  has_tokens: boolean;
+  token_expires_at: string | null;
+  last_sync_at: string | null;
+}
+
+export interface SaveQboApiConfigInput {
+  environment: string;
+  realm_id: string;
+  client_id: string;
+  client_secret: string | null;
+  access_token: string | null;
+  refresh_token: string | null;
+}
+
+export interface QboSyncResult {
+  direction: string;
+  accounts_synced: number;
+  customers_synced: number;
+  vendors_synced: number;
+  items_synced: number;
+  journal_entries_synced: number;
+  warnings: string[];
+  synced_at: string;
+}
+
 
