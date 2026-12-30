@@ -4387,4 +4387,1106 @@ export interface FireSimulationResult {
   projections: FireProjectionYear[];
 }
 
+// ── Area 1: Accounting Workflows (Credit Cards, NSF, Amortization, Batch Invoicing, Consolidation) ──
 
+export interface CreditCardTxnRecord {
+  id: string;
+  card_account_id: string;
+  card_account_name: string;
+  txn_type: string;
+  txn_date: string;
+  vendor_id: string | null;
+  payee_name: string;
+  ref_no: string;
+  expense_account_id: string;
+  expense_account_name: string;
+  amount_cents: number;
+  memo: string;
+  customer_job_id: string | null;
+  is_billable: boolean;
+  markup_pct: number;
+  journal_entry_id: string | null;
+  reconciled: boolean;
+  created_at: string;
+}
+
+export interface NewCreditCardTxnInput {
+  card_account_id: string;
+  txn_type: string;
+  txn_date: string;
+  vendor_id?: string | null;
+  payee_name: string;
+  ref_no: string;
+  expense_account_id: string;
+  amount_cents: number;
+  memo: string;
+  customer_job_id?: string | null;
+  is_billable: boolean;
+  markup_pct: number;
+}
+
+export interface ReconcileCreditCardPayInput {
+  card_account_id: string;
+  statement_date: string;
+  statement_ending_balance_cents: number;
+  txn_ids: string[];
+  payment_action: string;
+  payment_amount_cents: number;
+  bank_account_id?: string | null;
+  vendor_id?: string | null;
+  payment_date?: string | null;
+  due_date?: string | null;
+  ref_no: string;
+  memo: string;
+}
+
+export interface ReconcileCreditCardResult {
+  card_account_id: string;
+  statement_date: string;
+  reconciled_txn_count: number;
+  net_reconciled_cents: number;
+  payment_action: string;
+  payment_amount_cents: number;
+  payment_je_id: string | null;
+  vendor_bill_id: string | null;
+  vendor_bill_number: string | null;
+}
+
+export interface BouncedCheckNsfRecord {
+  id: string;
+  customer_payment_id: string;
+  customer_id: string;
+  customer_name: string;
+  invoice_id: string | null;
+  check_amount_cents: number;
+  bank_nsf_fee_cents: number;
+  customer_nsf_fee_cents: number;
+  nsf_date: string;
+  reversal_je_id: string | null;
+  fee_invoice_id: string | null;
+  memo: string;
+  created_at: string;
+}
+
+export interface RecordBouncedCheckNsfInput {
+  customer_payment_id: string;
+  nsf_date: string;
+  bank_account_id?: string | null;
+  ar_account_id?: string | null;
+  bank_fee_expense_account_id?: string | null;
+  fee_income_account_id?: string | null;
+  bank_nsf_fee_cents: number;
+  customer_nsf_fee_cents: number;
+  memo: string;
+}
+
+export interface CreateAmortizationScheduleInput {
+  name: string;
+  schedule_type: string;
+  source_account_id: string;
+  target_account_id: string;
+  total_amount_cents: number;
+  start_date: string;
+  months: number;
+  memo: string;
+}
+
+export interface AmortizationScheduleRecord {
+  id: string;
+  name: string;
+  schedule_type: string;
+  source_account_id: string;
+  source_account_name: string;
+  target_account_id: string;
+  target_account_name: string;
+  total_amount_cents: number;
+  start_date: string;
+  months: number;
+  posted_months: number;
+  posted_amount_cents: number;
+  remaining_amount_cents: number;
+  status: string;
+  memo: string;
+  created_at: string;
+}
+
+export interface AmortizationPeriodPreview {
+  period_number: number;
+  period_date: string;
+  amount_cents: number;
+  cumulative_cents: number;
+  remaining_cents: number;
+  posted: boolean;
+  journal_entry_id: string | null;
+}
+
+export interface AmortizationBatchPostedItem {
+  kind: string;
+  reference_id: string;
+  name: string;
+  period_date: string;
+  amount_cents: number;
+  journal_entry_id: string | null;
+}
+
+export interface AmortizationBatchPostResult {
+  as_of_date: string;
+  dry_run: boolean;
+  amortization_posted_count: number;
+  amortization_total_cents: number;
+  depreciation_posted_count: number;
+  depreciation_total_cents: number;
+  items: AmortizationBatchPostedItem[];
+}
+
+export interface BatchInvoiceTemplateLine {
+  item_id: string | null;
+  item_name: string;
+  description: string;
+  quantity_hundredths: number;
+  unit_price_cents: number;
+  income_account_id: string | null;
+  class_name: string | null;
+  is_taxable: boolean;
+}
+
+export interface BatchInvoicingInput {
+  mode: string;
+  invoice_date: string;
+  due_date: string;
+  terms: string;
+  ar_account_id?: string | null;
+  tax_rate_bps: number;
+  memo: string;
+  customer_message: string;
+  post_immediately: boolean;
+  dry_run: boolean;
+  customer_ids: string[];
+  template_lines: BatchInvoiceTemplateLine[];
+  default_income_account_id?: string | null;
+}
+
+export interface BatchInvoiceCreatedRow {
+  customer_id: string;
+  customer_name: string;
+  invoice_id: string | null;
+  invoice_number: string | null;
+  line_count: number;
+  subtotal_cents: number;
+  tax_cents: number;
+  total_cents: number;
+  time_entry_ids: string[];
+}
+
+export interface BatchInvoicingResult {
+  mode: string;
+  dry_run: boolean;
+  invoice_count: number;
+  total_billed_cents: number;
+  invoices: BatchInvoiceCreatedRow[];
+}
+
+export interface ConsolidatedEliminationInput {
+  account_code: string;
+  description: string;
+  amount_cents: number;
+}
+
+export interface ConsolidatedReportInput {
+  company_db_paths: string[];
+  start_date: string;
+  end_date: string;
+  as_of_date: string;
+  basis: string;
+  eliminations: ConsolidatedEliminationInput[];
+}
+
+export interface ConsolidatedCompanyColumn {
+  company_id: string;
+  company_name: string;
+  source_path: string | null;
+  is_primary: boolean;
+}
+
+export interface ConsolidatedLineRow {
+  account_code: string;
+  account_name: string;
+  account_type: string;
+  account_subtype: string;
+  company_amounts_cents: number[];
+  combined_cents: number;
+  elimination_cents: number;
+  consolidated_cents: number;
+}
+
+export interface ConsolidatedEliminationApplied {
+  account_code: string;
+  description: string;
+  elimination_cents: number;
+  section: string;
+}
+
+export interface ConsolidatedFinancialReport {
+  start_date: string;
+  end_date: string;
+  as_of_date: string;
+  basis: string;
+  companies: ConsolidatedCompanyColumn[];
+  pl_rows: ConsolidatedLineRow[];
+  pl_total_income_cents: number;
+  pl_total_expense_cents: number;
+  pl_net_income_cents: number;
+  bs_rows: ConsolidatedLineRow[];
+  bs_total_assets_cents: number;
+  bs_total_liabilities_cents: number;
+  bs_total_equity_cents: number;
+  bs_total_liabilities_and_equity_cents: number;
+  bs_balanced: boolean;
+  total_eliminations_count: number;
+  eliminations_applied: ConsolidatedEliminationApplied[];
+}
+
+// ── Area 2: Contractor Jobs, Retainers, WIP, Billable Expenses & COI Compliance ──
+
+export interface NewCustomerRetainerInput {
+  customer_id: string;
+  received_date: string;
+  amount_cents: number;
+  bank_account_id?: string | null;
+  liability_account_id?: string | null;
+  reference_number: string;
+  memo: string;
+}
+
+export interface CustomerRetainerRecord {
+  id: string;
+  retainer_number: string;
+  customer_id: string;
+  customer_name: string;
+  received_date: string;
+  bank_account_id: string;
+  liability_account_id: string;
+  original_amount_cents: number;
+  drawn_amount_cents: number;
+  remaining_cents: number;
+  status: string;
+  reference_number: string;
+  memo: string;
+  journal_entry_id: string;
+  created_at: string;
+}
+
+export interface RetainerDrawdownInput {
+  retainer_id: string;
+  drawdown_date: string;
+  amount_cents: number;
+  offset_account_id?: string | null;
+  invoice_id?: string | null;
+  memo: string;
+}
+
+export interface RetainerDrawdownRecord {
+  id: string;
+  retainer_id: string;
+  drawdown_date: string;
+  amount_cents: number;
+  offset_account_id: string;
+  invoice_id: string | null;
+  invoice_number: string | null;
+  memo: string;
+  journal_entry_id: string;
+  created_at: string;
+}
+
+export interface RetainerStatementLine {
+  entry_date: string;
+  entry_type: string;
+  reference: string;
+  description: string;
+  deposit_cents: number;
+  drawdown_cents: number;
+  running_balance_cents: number;
+  journal_entry_id: string;
+}
+
+export interface RetainerActivityStatement {
+  retainer: CustomerRetainerRecord;
+  drawdowns: RetainerDrawdownRecord[];
+  total_deposited_cents: number;
+  total_drawn_cents: number;
+  ending_balance_cents: number;
+  lines: RetainerStatementLine[];
+}
+
+export interface UpsertJobCostBudgetInput {
+  customer_job_id: string;
+  estimated_revenue_cents: number;
+  estimated_cost_cents: number;
+  estimated_labor_cents: number;
+  estimated_materials_cents: number;
+  estimated_subcontractor_cents: number;
+  notes: string;
+}
+
+export interface JobCostBudgetRow {
+  customer_job_id: string;
+  customer_job_name: string;
+  estimated_revenue_cents: number;
+  estimated_cost_cents: number;
+  estimated_labor_cents: number;
+  estimated_materials_cents: number;
+  estimated_subcontractor_cents: number;
+  notes: string;
+  updated_at: string;
+}
+
+export interface NewJobChangeOrderInput {
+  customer_job_id: string;
+  co_number?: string | null;
+  order_date: string;
+  description: string;
+  revenue_delta_cents: number;
+  cost_delta_cents: number;
+  status: string;
+  approved_by: string;
+}
+
+export interface JobChangeOrderRecord {
+  id: string;
+  co_number: string;
+  customer_job_id: string;
+  customer_job_name: string;
+  order_date: string;
+  description: string;
+  revenue_delta_cents: number;
+  cost_delta_cents: number;
+  status: string;
+  approved_by: string;
+  created_at: string;
+}
+
+export interface JobWipReport {
+  customer_job_id: string;
+  customer_job_name: string;
+  as_of_date: string;
+  original_estimated_revenue_cents: number;
+  original_estimated_cost_cents: number;
+  approved_co_revenue_cents: number;
+  approved_co_cost_cents: number;
+  approved_co_count: number;
+  pending_co_count: number;
+  revised_estimated_revenue_cents: number;
+  revised_estimated_cost_cents: number;
+  actual_bill_cost_cents: number;
+  actual_disbursement_cost_cents: number;
+  actual_billable_expense_cost_cents: number;
+  actual_je_cost_cents: number;
+  actual_total_cost_cents: number;
+  actual_billed_revenue_cents: number;
+  unbilled_billable_expense_cents: number;
+  percent_complete: number;
+  earned_revenue_wip_cents: number;
+  over_under_billing_cents: number;
+  billing_status: string;
+  estimated_gross_margin_cents: number;
+  actual_gross_margin_cents: number;
+  earned_gross_margin_cents: number;
+  cost_variance_cents: number;
+  margin_variance_cents: number;
+  estimated_remaining_cost_cents: number;
+}
+
+export interface NewBillableExpenseInput {
+  customer_job_id: string;
+  vendor_id?: string | null;
+  expense_date: string;
+  expense_account_id?: string | null;
+  income_account_id?: string | null;
+  description: string;
+  cost_cents: number;
+  markup_pct: number;
+  source_ref: string;
+}
+
+export interface BillableExpenseItem {
+  id: string;
+  customer_job_id: string;
+  customer_job_name: string;
+  vendor_id: string | null;
+  vendor_name: string | null;
+  expense_date: string;
+  expense_account_id: string;
+  income_account_id: string;
+  description: string;
+  cost_cents: number;
+  markup_pct: number;
+  billable_amount_cents: number;
+  billing_status: string;
+  invoice_id: string | null;
+  source_ref: string;
+  created_at: string;
+}
+
+export interface InvoiceBillableExpensesInput {
+  customer_job_id: string;
+  item_ids: string[];
+  invoice_date: string;
+  due_date: string;
+  terms: string;
+  tax_rate_bps: number;
+  memo: string;
+  customer_message: string;
+  post_immediately: boolean;
+}
+
+export interface UpsertVendorCertInput {
+  id?: string | null;
+  vendor_id: string;
+  cert_type: string;
+  policy_or_license_number: string;
+  carrier_or_issuer: string;
+  coverage_limit_cents: number;
+  effective_date: string;
+  expiration_date: string;
+  notes: string;
+}
+
+export interface VendorComplianceCert {
+  id: string;
+  vendor_id: string;
+  vendor_name: string;
+  cert_type: string;
+  policy_or_license_number: string;
+  carrier_or_issuer: string;
+  coverage_limit_cents: number;
+  effective_date: string;
+  expiration_date: string;
+  status: string;
+  days_until_expiry: number;
+  notes: string;
+  updated_at: string;
+}
+
+// ── Area 3: Inventory Fulfillment (Cycle Counts, Barcodes, Drop-Ship, Backorders, Serials & Recall) ──
+
+export interface InventoryCycleCountSummary {
+  id: string;
+  count_number: string;
+  warehouse_id: string | null;
+  warehouse_name: string | null;
+  count_date: string;
+  status: string;
+  notes: string;
+  line_count: number;
+  counted_line_count: number;
+  total_variance_value_cents: number;
+  adjustment_journal_entry_id: string | null;
+  created_at: string;
+  posted_at: string | null;
+}
+
+export interface InventoryCycleCountLine {
+  id: string;
+  cycle_count_id: string;
+  item_id: string;
+  item_name: string;
+  sku: string;
+  warehouse_id: string | null;
+  warehouse_name: string | null;
+  system_qty: number;
+  counted_qty: number | null;
+  unit_cost_cents: number;
+  variance_qty: number;
+  variance_value_cents: number;
+  notes: string;
+}
+
+export interface InventoryCycleCountDetail {
+  summary: InventoryCycleCountSummary;
+  lines: InventoryCycleCountLine[];
+}
+
+export interface UpdateCycleCountLineInput {
+  line_id?: string | null;
+  item_id?: string | null;
+  warehouse_id?: string | null;
+  counted_qty: number;
+  notes?: string | null;
+}
+
+export interface ItemBarcodeRecord {
+  item_id: string;
+  item_name: string;
+  sku: string;
+  barcode_value: string;
+  barcode_format: string;
+  sales_price_cents: number;
+  quantity_on_hand: number;
+  updated_at: string;
+}
+
+export interface CreateDropShipPoInput {
+  sales_order_id: string;
+  vendor_id: string;
+  po_date: string;
+  expected_date: string;
+  ship_to_name?: string | null;
+  ship_to_address?: string | null;
+  memo?: string | null;
+  default_unit_cost_cents?: number | null;
+}
+
+export interface DropShipOrderRecord {
+  id: string;
+  sales_order_id: string;
+  so_number: string;
+  purchase_order_id: string;
+  po_number: string;
+  vendor_id: string;
+  vendor_name: string;
+  customer_id: string;
+  customer_name: string;
+  ship_to_name: string;
+  ship_to_address: string;
+  order_date: string;
+  status: string;
+  total_cost_cents: number;
+  memo: string;
+  created_at: string;
+}
+
+export interface BackorderSalesLine {
+  sales_order_id: string;
+  so_number: string;
+  customer_id: string;
+  customer_name: string;
+  ship_date: string;
+  item_id: string | null;
+  item_name: string;
+  ordered_qty: number;
+  fulfilled_qty: number;
+  open_qty: number;
+  unit_price_cents: number;
+  open_amount_cents: number;
+}
+
+export interface BackorderPoLine {
+  po_id: string;
+  po_number: string;
+  vendor_id: string;
+  vendor_name: string;
+  expected_date: string;
+  item_id: string | null;
+  item_name: string;
+  ordered_qty: number;
+  received_qty: number;
+  open_qty: number;
+  unit_cost_cents: number;
+  open_amount_cents: number;
+}
+
+export interface BackorderReport {
+  sales_backorder_line_count: number;
+  sales_backorder_total_qty: number;
+  sales_backorder_total_cents: number;
+  po_backorder_line_count: number;
+  po_backorder_total_qty: number;
+  po_backorder_total_cents: number;
+  sales_order_lines: BackorderSalesLine[];
+  purchase_order_lines: BackorderPoLine[];
+  generated_at: string;
+}
+
+export interface RegisterSerialNumbersInput {
+  item_id: string;
+  serial_numbers: string[];
+  lot_number?: string | null;
+  warehouse_id?: string | null;
+  received_date: string;
+  notes?: string | null;
+}
+
+export interface InventorySerialRecord {
+  id: string;
+  item_id: string;
+  item_name: string;
+  sku: string;
+  serial_number: string;
+  lot_number: string;
+  warehouse_id: string | null;
+  warehouse_name: string | null;
+  status: string;
+  received_date: string;
+  sold_date: string | null;
+  customer_id: string | null;
+  customer_name: string | null;
+  invoice_id: string | null;
+  invoice_number: string | null;
+  notes: string;
+  created_at: string;
+}
+
+export interface RecallAffectedCustomer {
+  customer_id: string;
+  customer_name: string;
+  customer_email: string;
+  customer_phone: string;
+  serial_count: number;
+  serial_numbers: string[];
+}
+
+export interface RecallAffectedInvoice {
+  invoice_id: string;
+  invoice_number: string;
+  invoice_date: string;
+  customer_name: string;
+  serial_numbers: string[];
+}
+
+export interface RecallWarehouseStock {
+  item_id: string;
+  item_name: string;
+  warehouse_id: string | null;
+  warehouse_name: string;
+  serial_count: number;
+  warehouse_qty_on_hand: number;
+}
+
+export interface RecallTraceReport {
+  query: string;
+  matched_serial_count: number;
+  in_stock_count: number;
+  sold_count: number;
+  quarantined_count: number;
+  serials: InventorySerialRecord[];
+  affected_customers: RecallAffectedCustomer[];
+  affected_invoices: RecallAffectedInvoice[];
+  warehouse_stock: RecallWarehouseStock[];
+  generated_at: string;
+}
+
+// ── Area 4: Payroll & Time Tracking (Pay Stubs, Timesheets, Benefits, State Tax & Workers Comp) ──
+
+export interface PayStubBenefitLine {
+  benefit_id: string;
+  name: string;
+  benefit_type: string;
+  is_pre_tax: boolean;
+  employee_amount_cents: number;
+  employer_match_cents: number;
+}
+
+export interface EmployeePayStub {
+  id: string;
+  source_type: string;
+  employee_id: string;
+  employee_name: string;
+  role_title: string;
+  check_number: string;
+  pay_date: string;
+  period_start: string;
+  period_end: string;
+  filing_status: string;
+  pay_year: number;
+  gross_pay_cents: number;
+  pre_tax_401k_cents: number;
+  pre_tax_health_cents: number;
+  pre_tax_deductions_cents: number;
+  federal_taxable_cents: number;
+  federal_withholding_cents: number;
+  state_withholding_cents: number;
+  social_security_cents: number;
+  medicare_cents: number;
+  additional_medicare_cents: number;
+  post_tax_deductions_cents: number;
+  employer_match_cents: number;
+  total_employer_tax_cents: number;
+  net_pay_cents: number;
+  ytd_gross_cents: number;
+  ytd_pre_tax_deductions_cents: number;
+  ytd_federal_withholding_cents: number;
+  ytd_state_withholding_cents: number;
+  ytd_social_security_cents: number;
+  ytd_medicare_cents: number;
+  ytd_post_tax_deductions_cents: number;
+  ytd_employer_match_cents: number;
+  ytd_net_pay_cents: number;
+  pto_accrued_hours: number;
+  pto_used_hours: number;
+  pto_balance_after_hours: number;
+  journal_entry_id: string;
+  benefit_lines: PayStubBenefitLine[];
+}
+
+export interface WeeklyTimesheetRowInput {
+  id?: string | null;
+  customer_id?: string | null;
+  service_item_id?: string | null;
+  description: string;
+  hourly_rate_cents: number;
+  is_billable: boolean;
+  mon_hours: number;
+  tue_hours: number;
+  wed_hours: number;
+  thu_hours: number;
+  fri_hours: number;
+  sat_hours: number;
+  sun_hours: number;
+}
+
+export interface WeeklyTimesheetRow {
+  id: string;
+  employee_id: string;
+  week_start_date: string;
+  line_order: number;
+  customer_id: string | null;
+  customer_name: string;
+  service_item_id: string | null;
+  service_item_name: string;
+  description: string;
+  hourly_rate_cents: number;
+  is_billable: boolean;
+  mon_hours: number;
+  tue_hours: number;
+  wed_hours: number;
+  thu_hours: number;
+  fri_hours: number;
+  sat_hours: number;
+  sun_hours: number;
+  row_total_hours: number;
+  status: string;
+  synced_at: string | null;
+}
+
+export interface WeeklyTimesheetReport {
+  employee_id: string;
+  employee_name: string;
+  week_start_date: string;
+  week_end_date: string;
+  status: string;
+  rows: WeeklyTimesheetRow[];
+  daily_totals: [number, number, number, number, number, number, number];
+  total_hours: number;
+  billable_hours: number;
+  non_billable_hours: number;
+  regular_hours: number;
+  overtime_hours: number;
+  estimated_billable_cents: number;
+}
+
+export interface WeeklyTimesheetSyncResult {
+  employee_id: string;
+  employee_name: string;
+  week_start_date: string;
+  week_end_date: string;
+  created_time_entry_ids: string[];
+  synced_entry_count: number;
+  total_hours: number;
+  regular_hours: number;
+  overtime_hours: number;
+  billable_hours: number;
+  non_billable_hours: number;
+}
+
+export interface EmployeeBenefitDeduction {
+  id: string;
+  employee_id: string;
+  employee_name: string;
+  name: string;
+  benefit_type: string;
+  calc_mode: string;
+  amount_cents: number;
+  rate_bps: number;
+  is_pre_tax: boolean;
+  employer_match_bps: number;
+  employer_match_cap_bps: number;
+  annual_cap_cents: number;
+  ytd_deducted_cents: number;
+  is_active: boolean;
+  notes: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface UpsertEmployeeBenefitInput {
+  id?: string | null;
+  employee_id: string;
+  name: string;
+  benefit_type: string;
+  calc_mode: string;
+  amount_cents: number;
+  rate_bps: number;
+  is_pre_tax: boolean;
+  employer_match_bps: number;
+  employer_match_cap_bps: number;
+  annual_cap_cents: number;
+  ytd_deducted_cents: number;
+  is_active: boolean;
+  notes: string;
+}
+
+export interface BenefitCalcLine {
+  benefit_id: string;
+  name: string;
+  benefit_type: string;
+  is_pre_tax: boolean;
+  employee_deduction_cents: number;
+  employer_match_cents: number;
+  cap_limited: boolean;
+}
+
+export interface BenefitsAndStateTaxResult {
+  employee_id: string;
+  state_code: string;
+  gross_cents: number;
+  pre_tax_deductions_cents: number;
+  state_taxable_wages_cents: number;
+  post_tax_deductions_cents: number;
+  garnishments_cents: number;
+  employer_match_cents: number;
+  state_income_tax_cents: number;
+  state_sdi_cents: number;
+  state_pfml_employee_cents: number;
+  state_pfml_employer_cents: number;
+  state_suta_employer_cents: number;
+  total_state_employee_tax_cents: number;
+  total_state_employer_tax_cents: number;
+  total_employee_deductions_cents: number;
+  estimated_net_after_benefits_and_state_cents: number;
+  benefit_lines: BenefitCalcLine[];
+}
+
+export interface StatePayrollTaxRate {
+  state_code: string;
+  state_name: string;
+  income_tax_bps: number;
+  sdi_rate_bps: number;
+  sdi_wage_cap_cents: number;
+  pfml_employee_bps: number;
+  pfml_employer_bps: number;
+  suta_rate_bps: number;
+  suta_wage_cap_cents: number;
+  has_state_income_tax: boolean;
+  updated_at: string;
+}
+
+export interface UpsertStatePayrollTaxRateInput {
+  state_code: string;
+  state_name: string;
+  income_tax_bps: number;
+  sdi_rate_bps: number;
+  sdi_wage_cap_cents: number;
+  pfml_employee_bps: number;
+  pfml_employer_bps: number;
+  suta_rate_bps: number;
+  suta_wage_cap_cents: number;
+  has_state_income_tax: boolean;
+}
+
+export interface WorkersCompClass {
+  class_code: string;
+  description: string;
+  rate_per_100_cents: number;
+  rate_bps: number;
+  experience_mod_bps: number;
+  is_active: boolean;
+  updated_at: string;
+}
+
+export interface UpsertWorkersCompClassInput {
+  class_code: string;
+  description: string;
+  rate_per_100_cents: number;
+  experience_mod_bps: number;
+  is_active: boolean;
+}
+
+export interface WorkersCompEmployeeRow {
+  employee_id: string;
+  employee_name: string;
+  class_code: string;
+  gross_payroll_cents: number;
+  premium_cents: number;
+}
+
+export interface WorkersCompClassSummaryRow {
+  class_code: string;
+  description: string;
+  rate_per_100_cents: number;
+  experience_mod_bps: number;
+  employee_count: number;
+  total_payroll_cents: number;
+  estimated_premium_cents: number;
+}
+
+export interface WorkersCompReport {
+  start_date: string;
+  end_date: string;
+  total_payroll_cents: number;
+  total_premium_cents: number;
+  class_rows: WorkersCompClassSummaryRow[];
+  employee_rows: WorkersCompEmployeeRow[];
+}
+
+// ── Area 5: Enterprise Controls (Merge Records, Spend Approvals & Custom Fields) ──
+
+export interface MergeTableImpact {
+  table_name: string;
+  column_name: string;
+  affected_rows: number;
+}
+
+export interface MergeRecordsPreview {
+  entity_type: string;
+  source_id: string;
+  source_name: string;
+  target_id: string;
+  target_name: string;
+  total_affected_rows: number;
+  table_impacts: MergeTableImpact[];
+  warnings: string[];
+}
+
+export interface MergeRecordsResult {
+  entity_type: string;
+  source_id: string;
+  source_name: string;
+  target_id: string;
+  target_name: string;
+  total_repointed_rows: number;
+  table_impacts: MergeTableImpact[];
+  source_removed: boolean;
+  source_deactivated: boolean;
+  completed_at: string;
+}
+
+export interface SpendApprovalRule {
+  id: string;
+  name: string;
+  doc_type: string;
+  threshold_cents: number;
+  required_role: string;
+  step_order: number;
+  active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface UpsertSpendApprovalRuleInput {
+  id?: string | null;
+  name: string;
+  doc_type: string;
+  threshold_cents: number;
+  required_role: string;
+  step_order?: number | null;
+  active?: boolean | null;
+}
+
+export interface SpendApprovalStepRecord {
+  step_number: number;
+  rule_id: string;
+  rule_name: string;
+  required_role: string;
+  status: string;
+  decided_by: string | null;
+  decided_at: string | null;
+  decision_note: string | null;
+}
+
+export interface SubmitSpendApprovalInput {
+  doc_type: string;
+  doc_id: string;
+  doc_number?: string | null;
+  amount_cents: number;
+  vendor_or_payee?: string | null;
+  memo?: string | null;
+}
+
+export interface SpendApprovalRequestRecord {
+  id: string;
+  doc_type: string;
+  doc_id: string;
+  doc_number: string;
+  amount_cents: number;
+  vendor_or_payee: string;
+  memo: string;
+  matched_rule_id: string | null;
+  matched_rule_name: string | null;
+  required_role: string | null;
+  current_step: number;
+  total_steps: number;
+  steps: SpendApprovalStepRecord[];
+  status: string;
+  requested_by: string;
+  decided_by: string | null;
+  decided_at: string | null;
+  decision_note: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CustomFieldDefinition {
+  id: string;
+  name: string;
+  field_key: string;
+  data_type: string;
+  applies_to: string;
+  dropdown_options: string[];
+  is_required: boolean;
+  active: boolean;
+  sort_order: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface UpsertCustomFieldDefinitionInput {
+  id?: string | null;
+  name: string;
+  field_key?: string | null;
+  data_type: string;
+  applies_to: string;
+  dropdown_options?: string[] | null;
+  is_required?: boolean | null;
+  active?: boolean | null;
+  sort_order?: number | null;
+}
+
+export interface CustomFieldValueEntry {
+  definition_id: string;
+  name: string;
+  field_key: string;
+  data_type: string;
+  applies_to: string;
+  dropdown_options: string[];
+  is_required: boolean;
+  entity_type: string;
+  entity_id: string;
+  value_text: string;
+  updated_at: string | null;
+}
+
+export interface SetCustomFieldValueInput {
+  definition_id: string;
+  value_text: string;
+}
+
+export interface CustomFieldReportEntityRow {
+  entity_type: string;
+  entity_id: string;
+  entity_label: string;
+  amount_cents: number;
+}
+
+export interface CustomFieldReportGroup {
+  value: string;
+  entity_count: number;
+  total_amount_cents: number;
+  entities: CustomFieldReportEntityRow[];
+}
+
+export interface CustomFieldSummaryReport {
+  definition: CustomFieldDefinition;
+  total_entities: number;
+  grand_total_cents: number;
+  groups: CustomFieldReportGroup[];
+}

@@ -23,12 +23,15 @@ import {
   Search,
   Settings,
   ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
   Sun,
   TrendingUp,
+  Truck,
   Upload,
   Users,
   Wallet,
+  Workflow,
   X,
   Zap,
 } from "lucide-react";
@@ -94,6 +97,9 @@ import {
 import { QuickZoomReportModal } from "./components/QuickZoomReportModal";
 import { InvoiceBrandingAndAutomationPanel } from "./components/InvoiceBrandingAndAutomationPanel";
 import { SecurityBackupsAuthView } from "./components/SecurityBackupsAuthView";
+import { AccountingWorkflowsAndJobsView } from "./components/AccountingWorkflowsAndJobsView";
+import { InventoryFulfillmentAndPayrollView } from "./components/InventoryFulfillmentAndPayrollView";
+import { EnterpriseControlsView } from "./components/EnterpriseControlsView";
 
 export type NavSection =
   | "HOME"
@@ -112,6 +118,9 @@ export type NavSection =
   | "POWER_SUITE"
   | "BRANDING_AUTOMATION"
   | "SECURITY_BACKUPS"
+  | "ACCOUNTING_JOBS"
+  | "INVENTORY_PAYROLL"
+  | "ENTERPRISE_CONTROLS"
   | "QB_IMPORT";
 
 const NAV_METADATA: Record<
@@ -183,6 +192,21 @@ const NAV_METADATA: Record<
   SECURITY_BACKUPS: {
     title: "Security Vault, Off-Site Encrypted Backups & Users",
     shortLabel: "Security & Backups",
+  },
+  ACCOUNTING_JOBS: {
+    title:
+      "Workflows & Jobs — Credit Cards, NSF, Amortization, Consolidated, Retainers, WIP & COI",
+    shortLabel: "Workflows & Jobs",
+  },
+  INVENTORY_PAYROLL: {
+    title:
+      "Fulfillment & Payroll — Cycle Counts, Barcodes, Drop-Ship, Serials, Pay Stubs, Timesheets & WC",
+    shortLabel: "Fulfillment & Payroll",
+  },
+  ENTERPRISE_CONTROLS: {
+    title:
+      "Enterprise Controls — Merge Duplicates, Spend Approvals & Custom Fields",
+    shortLabel: "Enterprise Controls",
   },
   QB_IMPORT: {
     title: "QuickBooks File Import, Staging & Migration Wizard",
@@ -283,7 +307,10 @@ export const App: React.FC = () => {
           curr === "ITEMS_LIST" ||
           curr === "JOURNAL_ENTRIES" ||
           curr === "POWER_SUITE" ||
-          curr === "BRANDING_AUTOMATION"
+          curr === "BRANDING_AUTOMATION" ||
+          curr === "ACCOUNTING_JOBS" ||
+          curr === "INVENTORY_PAYROLL" ||
+          curr === "ENTERPRISE_CONTROLS"
             ? "HOME"
             : curr
         );
@@ -293,7 +320,10 @@ export const App: React.FC = () => {
           curr === "ITEMS_LIST" ||
           curr === "JOURNAL_ENTRIES" ||
           curr === "POWER_SUITE" ||
-          curr === "BRANDING_AUTOMATION"
+          curr === "BRANDING_AUTOMATION" ||
+          curr === "ACCOUNTING_JOBS" ||
+          curr === "INVENTORY_PAYROLL" ||
+          curr === "ENTERPRISE_CONTROLS"
             ? null
             : curr
         );
@@ -491,10 +521,12 @@ export const App: React.FC = () => {
         | "POWER_SUITE"
         | "BRANDING_AUTOMATION"
         | "SECURITY_BACKUPS"
+        | "ACCOUNTING_JOBS"
+        | "INVENTORY_PAYROLL"
+        | "ENTERPRISE_CONTROLS"
         | "PERSONAL"
         | "CUSTOMERS_AR"
         | "VENDORS"
-        | "VENDORS_AP"
         | "ACCOUNTS"
         | "CHART_OF_ACCOUNTS"
         | "JOURNAL_ENTRIES"
@@ -570,6 +602,9 @@ export const App: React.FC = () => {
         POWER_SUITE: "POWER_SUITE",
         BRANDING_AUTOMATION: "BRANDING_AUTOMATION",
         SECURITY_BACKUPS: "SECURITY_BACKUPS",
+        ACCOUNTING_JOBS: "ACCOUNTING_JOBS",
+        INVENTORY_PAYROLL: "INVENTORY_PAYROLL",
+        ENTERPRISE_CONTROLS: "ENTERPRISE_CONTROLS",
       };
       openNavWindow(map[tab]);
     },
@@ -1381,28 +1416,95 @@ export const App: React.FC = () => {
                   )}
 
                   {viewMode === "BUSINESS" && (
-                    <button
-                      onClick={() => openNavWindow("BRANDING_AUTOMATION")}
-                      title="Invoice Templates, Pay-Now Links & Recurring Reminders"
-                      className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-                        activeNav === "BRANDING_AUTOMATION"
-                          ? "bg-emerald-500 text-slate-950 shadow-sm"
-                          : "text-slate-300 hover:bg-slate-800/80"
-                      }`}
-                    >
-                      <span className="flex items-center gap-2 truncate">
-                        <Palette
-                          className={`w-3.5 h-3.5 shrink-0 ${
-                            activeNav === "BRANDING_AUTOMATION"
-                              ? "text-slate-950"
-                              : "text-pink-400"
-                          }`}
-                        />
-                        <span className="truncate">
-                          Branding &amp; Automation
+                    <>
+                      <button
+                        onClick={() => openNavWindow("BRANDING_AUTOMATION")}
+                        title="Invoice Templates, Pay-Now Links & Recurring Reminders"
+                        className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                          activeNav === "BRANDING_AUTOMATION"
+                            ? "bg-emerald-500 text-slate-950 shadow-sm"
+                            : "text-slate-300 hover:bg-slate-800/80"
+                        }`}
+                      >
+                        <span className="flex items-center gap-2 truncate">
+                          <Palette
+                            className={`w-3.5 h-3.5 shrink-0 ${
+                              activeNav === "BRANDING_AUTOMATION"
+                                ? "text-slate-950"
+                                : "text-pink-400"
+                            }`}
+                          />
+                          <span className="truncate">
+                            Branding &amp; Automation
+                          </span>
                         </span>
-                      </span>
-                    </button>
+                      </button>
+
+                      <button
+                        onClick={() => openNavWindow("ACCOUNTING_JOBS")}
+                        title="Credit Cards, NSF, Amortization, Consolidated, Retainers, WIP & COI"
+                        className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                          activeNav === "ACCOUNTING_JOBS"
+                            ? "bg-emerald-500 text-slate-950 shadow-sm"
+                            : "text-slate-300 hover:bg-slate-800/80"
+                        }`}
+                      >
+                        <span className="flex items-center gap-2 truncate">
+                          <Workflow
+                            className={`w-3.5 h-3.5 shrink-0 ${
+                              activeNav === "ACCOUNTING_JOBS"
+                                ? "text-slate-950"
+                                : "text-sky-400"
+                            }`}
+                          />
+                          <span className="truncate">Workflows &amp; Jobs</span>
+                        </span>
+                      </button>
+
+                      <button
+                        onClick={() => openNavWindow("INVENTORY_PAYROLL")}
+                        title="Cycle Counts, Barcodes, Drop-Ship, Serials, Pay Stubs, Timesheets & WC"
+                        className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                          activeNav === "INVENTORY_PAYROLL"
+                            ? "bg-emerald-500 text-slate-950 shadow-sm"
+                            : "text-slate-300 hover:bg-slate-800/80"
+                        }`}
+                      >
+                        <span className="flex items-center gap-2 truncate">
+                          <Truck
+                            className={`w-3.5 h-3.5 shrink-0 ${
+                              activeNav === "INVENTORY_PAYROLL"
+                                ? "text-slate-950"
+                                : "text-indigo-400"
+                            }`}
+                          />
+                          <span className="truncate">
+                            Fulfillment &amp; Payroll
+                          </span>
+                        </span>
+                      </button>
+
+                      <button
+                        onClick={() => openNavWindow("ENTERPRISE_CONTROLS")}
+                        title="Merge Duplicates, Spend Approval Workflows & Custom Fields"
+                        className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                          activeNav === "ENTERPRISE_CONTROLS"
+                            ? "bg-emerald-500 text-slate-950 shadow-sm"
+                            : "text-slate-300 hover:bg-slate-800/80"
+                        }`}
+                      >
+                        <span className="flex items-center gap-2 truncate">
+                          <SlidersHorizontal
+                            className={`w-3.5 h-3.5 shrink-0 ${
+                              activeNav === "ENTERPRISE_CONTROLS"
+                                ? "text-slate-950"
+                                : "text-amber-400"
+                            }`}
+                          />
+                          <span className="truncate">Enterprise Controls</span>
+                        </span>
+                      </button>
+                    </>
                   )}
 
                   <button
@@ -1948,6 +2050,27 @@ export const App: React.FC = () => {
                   <SecurityBackupsAuthView
                     onAuthChanged={setActiveAppUser}
                     onVaultStatusChanged={setVaultStatus}
+                    onDataChanged={refreshAll}
+                  />
+                )}
+
+                {section === "ACCOUNTING_JOBS" && (
+                  <AccountingWorkflowsAndJobsView
+                    accounts={accounts}
+                    onDataChanged={refreshAll}
+                  />
+                )}
+
+                {section === "INVENTORY_PAYROLL" && (
+                  <InventoryFulfillmentAndPayrollView
+                    accounts={accounts}
+                    onDataChanged={refreshAll}
+                  />
+                )}
+
+                {section === "ENTERPRISE_CONTROLS" && (
+                  <EnterpriseControlsView
+                    accounts={accounts}
                     onDataChanged={refreshAll}
                   />
                 )}

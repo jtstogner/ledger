@@ -2443,4 +2443,294 @@ export const ledgerApi = {
   ): Promise<import("../types/ledger").FireSimulationResult> {
     return invoke("simulate_fire_projection", { input });
   },
+
+  // ── Area 1: Accounting Workflows (Credit Cards, NSF, Amortization, Batch Invoicing, Consolidation) ──
+
+  recordCreditCardTxn(input: import("../types/ledger").NewCreditCardTxnInput): Promise<import("../types/ledger").CreditCardTxnRecord> {
+    return invoke("record_credit_card_txn", { input });
+  },
+
+  listCreditCardTxns(cardAccountId: string | null, limit: number): Promise<import("../types/ledger").CreditCardTxnRecord[]> {
+    return invoke("list_credit_card_txns", { cardAccountId: cardAccountId ?? null, limit });
+  },
+
+  reconcileCreditCardAndPay(input: import("../types/ledger").ReconcileCreditCardPayInput): Promise<import("../types/ledger").ReconcileCreditCardResult> {
+    return invoke("reconcile_credit_card_and_pay", { input });
+  },
+
+  recordBouncedCheckNsf(input: import("../types/ledger").RecordBouncedCheckNsfInput): Promise<import("../types/ledger").BouncedCheckNsfRecord> {
+    return invoke("record_bounced_check_nsf", { input });
+  },
+
+  listBouncedChecks(limit: number): Promise<import("../types/ledger").BouncedCheckNsfRecord[]> {
+    return invoke("list_bounced_checks", { limit });
+  },
+
+  createAmortizationSchedule(input: import("../types/ledger").CreateAmortizationScheduleInput): Promise<import("../types/ledger").AmortizationScheduleRecord> {
+    return invoke("create_amortization_schedule", { input });
+  },
+
+  listAmortizationSchedules(): Promise<import("../types/ledger").AmortizationScheduleRecord[]> {
+    return invoke("list_amortization_schedules");
+  },
+
+  previewAmortizationSchedule(scheduleId: string): Promise<import("../types/ledger").AmortizationPeriodPreview[]> {
+    return invoke("preview_amortization_schedule", { scheduleId });
+  },
+
+  postDueAmortizationAndDepreciation(asOfDate: string, includeFixedAssets: boolean, dryRun: boolean): Promise<import("../types/ledger").AmortizationBatchPostResult> {
+    return invoke("post_due_amortization_and_depreciation", { asOfDate, includeFixedAssets, dryRun });
+  },
+
+  runBatchInvoicing(input: import("../types/ledger").BatchInvoicingInput): Promise<import("../types/ledger").BatchInvoicingResult> {
+    return invoke("run_batch_invoicing", { input });
+  },
+
+  generateConsolidatedFinancials(input: import("../types/ledger").ConsolidatedReportInput): Promise<import("../types/ledger").ConsolidatedFinancialReport> {
+    return invoke("generate_consolidated_financials", { input });
+  },
+
+  // ── Area 2: Contractor Jobs, Retainers, WIP, Billable Expenses & COI Compliance ──
+
+  recordCustomerRetainer(input: import("../types/ledger").NewCustomerRetainerInput): Promise<import("../types/ledger").CustomerRetainerRecord> {
+    return invoke("record_customer_retainer", { input });
+  },
+
+  applyRetainerDrawdown(input: import("../types/ledger").RetainerDrawdownInput): Promise<import("../types/ledger").RetainerDrawdownRecord> {
+    return invoke("apply_retainer_drawdown", { input });
+  },
+
+  listCustomerRetainers(customerId?: string | null): Promise<import("../types/ledger").CustomerRetainerRecord[]> {
+    return invoke("list_customer_retainers", { customerId: customerId ?? null });
+  },
+
+  getRetainerActivityStatement(retainerId: string): Promise<import("../types/ledger").RetainerActivityStatement> {
+    return invoke("get_retainer_activity_statement", { retainerId });
+  },
+
+  upsertJobCostBudget(input: import("../types/ledger").UpsertJobCostBudgetInput): Promise<import("../types/ledger").JobCostBudgetRow> {
+    return invoke("upsert_job_cost_budget", { input });
+  },
+
+  createJobChangeOrder(input: import("../types/ledger").NewJobChangeOrderInput): Promise<import("../types/ledger").JobChangeOrderRecord> {
+    return invoke("create_job_change_order", { input });
+  },
+
+  listJobChangeOrders(customerJobId?: string | null): Promise<import("../types/ledger").JobChangeOrderRecord[]> {
+    return invoke("list_job_change_orders", { customerJobId: customerJobId ?? null });
+  },
+
+  getJobEstimatesVsActualsWip(customerJobId: string, asOfDate: string): Promise<import("../types/ledger").JobWipReport> {
+    return invoke("get_job_estimates_vs_actuals_wip", { customerJobId, asOfDate });
+  },
+
+  recordBillableExpense(input: import("../types/ledger").NewBillableExpenseInput): Promise<import("../types/ledger").BillableExpenseItem> {
+    return invoke("record_billable_expense", { input });
+  },
+
+  listBillableExpenses(customerJobId: string | null, onlyUnbilled: boolean): Promise<import("../types/ledger").BillableExpenseItem[]> {
+    return invoke("list_billable_expenses", { customerJobId: customerJobId ?? null, onlyUnbilled });
+  },
+
+  invoiceBillableExpenses(input: import("../types/ledger").InvoiceBillableExpensesInput): Promise<import("../types/ledger").Invoice> {
+    return invoke("invoice_billable_expenses", { input });
+  },
+
+  upsertVendorComplianceCert(input: import("../types/ledger").UpsertVendorCertInput): Promise<import("../types/ledger").VendorComplianceCert> {
+    return invoke("upsert_vendor_compliance_cert", { input });
+  },
+
+  deleteVendorComplianceCert(id: string): Promise<void> {
+    return invoke("delete_vendor_compliance_cert", { id });
+  },
+
+  listVendorComplianceCerts(asOfDate: string, expiringWithinDays: number): Promise<import("../types/ledger").VendorComplianceCert[]> {
+    return invoke("list_vendor_compliance_certs", { asOfDate, expiringWithinDays });
+  },
+
+  checkVendorCoiWarnings(vendorId: string, asOfDate: string): Promise<string[]> {
+    return invoke("check_vendor_coi_warnings", { vendorId, asOfDate });
+  },
+
+  // ── Area 3: Inventory Fulfillment (Cycle Counts, Barcodes, Drop-Ship, Backorders, Serials & Recall) ──
+
+  createInventoryCycleCount(warehouseId: string | null, countDate: string, notes: string): Promise<import("../types/ledger").InventoryCycleCountDetail> {
+    return invoke("create_inventory_cycle_count", { warehouseId: warehouseId ?? null, countDate, notes });
+  },
+
+  listInventoryCycleCounts(): Promise<import("../types/ledger").InventoryCycleCountSummary[]> {
+    return invoke("list_inventory_cycle_counts");
+  },
+
+  getInventoryCycleCount(countId: string): Promise<import("../types/ledger").InventoryCycleCountDetail> {
+    return invoke("get_inventory_cycle_count", { countId });
+  },
+
+  updateCycleCountLines(countId: string, lines: import("../types/ledger").UpdateCycleCountLineInput[]): Promise<import("../types/ledger").InventoryCycleCountDetail> {
+    return invoke("update_cycle_count_lines", { countId, lines });
+  },
+
+  postInventoryCycleCountAdjustment(countId: string, shrinkageAccountId: string): Promise<import("../types/ledger").InventoryCycleCountDetail> {
+    return invoke("post_inventory_cycle_count_adjustment", { countId, shrinkageAccountId });
+  },
+
+  setItemBarcode(itemId: string, barcodeValue: string, barcodeFormat: string): Promise<import("../types/ledger").ItemBarcodeRecord> {
+    return invoke("set_item_barcode", { itemId, barcodeValue, barcodeFormat });
+  },
+
+  lookupItemByBarcode(barcodeValue: string): Promise<import("../types/ledger").ItemBarcodeRecord | null> {
+    return invoke("lookup_item_by_barcode", { barcodeValue });
+  },
+
+  listItemBarcodes(): Promise<import("../types/ledger").ItemBarcodeRecord[]> {
+    return invoke("list_item_barcodes");
+  },
+
+  createDropShipPoFromSalesOrder(input: import("../types/ledger").CreateDropShipPoInput): Promise<import("../types/ledger").DropShipOrderRecord> {
+    return invoke("create_drop_ship_po_from_sales_order", { input });
+  },
+
+  listDropShipOrders(): Promise<import("../types/ledger").DropShipOrderRecord[]> {
+    return invoke("list_drop_ship_orders");
+  },
+
+  getBackorderReport(): Promise<import("../types/ledger").BackorderReport> {
+    return invoke("get_backorder_report");
+  },
+
+  registerSerialNumbers(input: import("../types/ledger").RegisterSerialNumbersInput): Promise<import("../types/ledger").InventorySerialRecord[]> {
+    return invoke("register_serial_numbers", { input });
+  },
+
+  assignSerialToSale(serialId: string, customerId: string, invoiceId: string | null, soldDate: string): Promise<import("../types/ledger").InventorySerialRecord> {
+    return invoke("assign_serial_to_sale", { serialId, customerId, invoiceId: invoiceId ?? null, soldDate });
+  },
+
+  listSerialNumbers(itemId?: string | null, statusFilter?: string | null): Promise<import("../types/ledger").InventorySerialRecord[]> {
+    return invoke("list_serial_numbers", { itemId: itemId ?? null, statusFilter: statusFilter ?? null });
+  },
+
+  runLotSerialRecallTrace(query: string): Promise<import("../types/ledger").RecallTraceReport> {
+    return invoke("run_lot_serial_recall_trace", { query });
+  },
+
+  // ── Area 4: Payroll & Time Tracking (Pay Stubs, Timesheets, Benefits, State Tax & Workers Comp) ──
+
+  getEmployeePayStub(payrollRunId: string): Promise<import("../types/ledger").EmployeePayStub> {
+    return invoke("get_employee_pay_stub", { payrollRunId });
+  },
+
+  listEmployeePayStubs(employeeId: string | null, year: number): Promise<import("../types/ledger").EmployeePayStub[]> {
+    return invoke("list_employee_pay_stubs", { employeeId: employeeId ?? null, year });
+  },
+
+  getWeeklyTimesheet(employeeId: string, weekStartDate: string): Promise<import("../types/ledger").WeeklyTimesheetReport> {
+    return invoke("get_weekly_timesheet", { employeeId, weekStartDate });
+  },
+
+  saveWeeklyTimesheetRows(employeeId: string, weekStartDate: string, rows: import("../types/ledger").WeeklyTimesheetRowInput[]): Promise<import("../types/ledger").WeeklyTimesheetReport> {
+    return invoke("save_weekly_timesheet_rows", { employeeId, weekStartDate, rows });
+  },
+
+  approveAndSyncWeeklyTimesheet(employeeId: string, weekStartDate: string): Promise<import("../types/ledger").WeeklyTimesheetSyncResult> {
+    return invoke("approve_and_sync_weekly_timesheet", { employeeId, weekStartDate });
+  },
+
+  listEmployeeBenefits(employeeId?: string | null): Promise<import("../types/ledger").EmployeeBenefitDeduction[]> {
+    return invoke("list_employee_benefits", { employeeId: employeeId ?? null });
+  },
+
+  upsertEmployeeBenefit(input: import("../types/ledger").UpsertEmployeeBenefitInput): Promise<import("../types/ledger").EmployeeBenefitDeduction> {
+    return invoke("upsert_employee_benefit", { input });
+  },
+
+  deleteEmployeeBenefit(id: string): Promise<void> {
+    return invoke("delete_employee_benefit", { id });
+  },
+
+  listStatePayrollTaxRates(): Promise<import("../types/ledger").StatePayrollTaxRate[]> {
+    return invoke("list_state_payroll_tax_rates");
+  },
+
+  upsertStatePayrollTaxRate(input: import("../types/ledger").UpsertStatePayrollTaxRateInput): Promise<import("../types/ledger").StatePayrollTaxRate> {
+    return invoke("upsert_state_payroll_tax_rate", { input });
+  },
+
+  calculatePayrollBenefitsAndStateTax(employeeId: string, grossCents: number, stateCode: string): Promise<import("../types/ledger").BenefitsAndStateTaxResult> {
+    return invoke("calculate_payroll_benefits_and_state_tax", { employeeId, grossCents, stateCode });
+  },
+
+  listWorkersCompClasses(): Promise<import("../types/ledger").WorkersCompClass[]> {
+    return invoke("list_workers_comp_classes");
+  },
+
+  upsertWorkersCompClass(input: import("../types/ledger").UpsertWorkersCompClassInput): Promise<import("../types/ledger").WorkersCompClass> {
+    return invoke("upsert_workers_comp_class", { input });
+  },
+
+  assignEmployeeWorkersComp(employeeId: string, classCode: string): Promise<void> {
+    return invoke("assign_employee_workers_comp", { employeeId, classCode });
+  },
+
+  getWorkersCompReport(startDate: string, endDate: string): Promise<import("../types/ledger").WorkersCompReport> {
+    return invoke("get_workers_comp_report", { startDate, endDate });
+  },
+
+  // ── Area 5: Enterprise Controls (Merge Records, Spend Approvals & Custom Fields) ──
+
+  previewMergeRecords(entityType: string, sourceId: string, targetId: string): Promise<import("../types/ledger").MergeRecordsPreview> {
+    return invoke("preview_merge_records", { entityType, sourceId, targetId });
+  },
+
+  executeMergeRecords(entityType: string, sourceId: string, targetId: string): Promise<import("../types/ledger").MergeRecordsResult> {
+    return invoke("execute_merge_records", { entityType, sourceId, targetId });
+  },
+
+  listSpendApprovalRules(): Promise<import("../types/ledger").SpendApprovalRule[]> {
+    return invoke("list_spend_approval_rules");
+  },
+
+  upsertSpendApprovalRule(input: import("../types/ledger").UpsertSpendApprovalRuleInput): Promise<import("../types/ledger").SpendApprovalRule> {
+    return invoke("upsert_spend_approval_rule", { input });
+  },
+
+  deleteSpendApprovalRule(id: string): Promise<void> {
+    return invoke("delete_spend_approval_rule", { id });
+  },
+
+  submitForSpendApproval(input: import("../types/ledger").SubmitSpendApprovalInput): Promise<import("../types/ledger").SpendApprovalRequestRecord> {
+    return invoke("submit_for_spend_approval", { input });
+  },
+
+  listSpendApprovalRequests(statusFilter?: string | null): Promise<import("../types/ledger").SpendApprovalRequestRecord[]> {
+    return invoke("list_spend_approval_requests", { statusFilter: statusFilter ?? null });
+  },
+
+  decideSpendApproval(requestId: string, approve: boolean, decisionNote?: string | null): Promise<import("../types/ledger").SpendApprovalRequestRecord> {
+    return invoke("decide_spend_approval", { requestId, approve, decisionNote: decisionNote ?? null });
+  },
+
+  listCustomFieldDefinitions(appliesTo?: string | null): Promise<import("../types/ledger").CustomFieldDefinition[]> {
+    return invoke("list_custom_field_definitions", { appliesTo: appliesTo ?? null });
+  },
+
+  upsertCustomFieldDefinition(input: import("../types/ledger").UpsertCustomFieldDefinitionInput): Promise<import("../types/ledger").CustomFieldDefinition> {
+    return invoke("upsert_custom_field_definition", { input });
+  },
+
+  deleteCustomFieldDefinition(id: string): Promise<void> {
+    return invoke("delete_custom_field_definition", { id });
+  },
+
+  getEntityCustomFieldValues(entityType: string, entityId: string): Promise<import("../types/ledger").CustomFieldValueEntry[]> {
+    return invoke("get_entity_custom_field_values", { entityType, entityId });
+  },
+
+  setEntityCustomFieldValues(entityType: string, entityId: string, values: import("../types/ledger").SetCustomFieldValueInput[]): Promise<import("../types/ledger").CustomFieldValueEntry[]> {
+    return invoke("set_entity_custom_field_values", { entityType, entityId, values });
+  },
+
+  queryCustomFieldReport(definitionId: string): Promise<import("../types/ledger").CustomFieldSummaryReport> {
+    return invoke("query_custom_field_report", { definitionId });
+  },
 };

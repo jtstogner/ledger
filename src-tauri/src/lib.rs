@@ -61,35 +61,54 @@ use ledger_storage::{
     execute_prepared_offsite_backup, extract_agent_tool_call,
     inspect_csv_headers as storage_inspect_csv_headers, is_backup_due, AccountTaxMapping,
     ActiveUserSession, AgentChatInput, AgentChatResponse, AgentCustomPrompt, AgentMessageRecord,
-    AgentProposal, AgentSessionSummary, AmortizationRow, AppUpdateStatus, AttributedAuditLogEntry,
+    AgentProposal, AgentSessionSummary, AmortizationBatchPostResult, AmortizationPeriodPreview,
+    AmortizationRow, AmortizationScheduleRecord, AppUpdateStatus, AttributedAuditLogEntry,
     AuditLogEntry, AutomationBatchRunResult, AutomationRunHistoryEntry, AutomationRunnerSettings,
-    BackupScheduleConfig, BatchEnterInput, BatchEnterResult, BillCalendarReport,
-    BudgetEnvelopeSummary, BulkCleanupResult, ClientDataReviewReport, ComparativeFinancialReport,
-    Compliance1099Report, CpaCloseBinderResult, CreateSplitTransactionInput, CsvColumnMapping,
-    CsvHeaderInspection, CustomReportTemplate, EmailOutboxLogEntry, EmailSettings,
-    EntityCenterDossier, EntityCrmNote, EnvelopeBudgetMonthReport, FireSimulationInput,
-    FireSimulationResult, Form1099FilingSummary, Form940Summary, Form941Summary, InitCompanyInput,
-    InvestmentHolding, InvoiceBrandTemplate, LandedCostInput, LandedCostRecord,
-    LedgerArchiveImportResult, LedgerArchivePreview, LedgerExportFilter, LedgerStorage,
-    ListLlmModelsInput, ListLlmModelsResult, LlmConnectionTestResult, LlmProviderConfigSummary,
-    LlmProviderVaultEntry, LoanPaymentRecord, LoanRecord, MonthEndAuditReport, NachaBatchInput,
-    NetWorthSnapshot, NewEntityCrmNoteInput, NewLoanInput, OffsiteBackupRunRecord,
-    OffsiteBackupTargetSummary, OverdueInvoiceReminder, PaletteSearchResult, PaymentLinkSettings,
-    PayrollCalcInput, PayrollTaxBreakdown, PayrollTaxRunRecord, QbDuplicateReport, QbExportScope,
-    QbExportValidationReport, QbImportCommitResult, QbImportPreview, QboApiConfigSummary,
-    QboSyncResult, QuickZoomDrilldownReport, ReceiptBankFeedMatch, ReceiptMatchConfirmResult,
+    BackorderReport, BackupScheduleConfig, BatchEnterInput, BatchEnterResult,
+    BatchInvoicingInput, BatchInvoicingResult, BenefitsAndStateTaxResult, BillCalendarReport,
+    BillableExpenseItem, BouncedCheckNsfRecord, BudgetEnvelopeSummary, BulkCleanupResult,
+    ClientDataReviewReport, ComparativeFinancialReport, Compliance1099Report,
+    ConsolidatedFinancialReport, ConsolidatedReportInput, CpaCloseBinderResult,
+    CreateAmortizationScheduleInput, CreateDropShipPoInput, CreateSplitTransactionInput,
+    CreditCardTxnRecord, CsvColumnMapping, CsvHeaderInspection, CustomFieldDefinition,
+    CustomFieldSummaryReport, CustomFieldValueEntry, CustomReportTemplate,
+    CustomerRetainerRecord, DropShipOrderRecord, EmailOutboxLogEntry, EmailSettings,
+    EmployeeBenefitDeduction, EmployeePayStub, EntityCenterDossier, EntityCrmNote,
+    EnvelopeBudgetMonthReport, FireSimulationInput, FireSimulationResult, Form1099FilingSummary,
+    Form940Summary, Form941Summary, InitCompanyInput, InventoryCycleCountDetail,
+    InventoryCycleCountSummary, InventorySerialRecord, InvestmentHolding, InvoiceBrandTemplate,
+    InvoiceBillableExpensesInput, ItemBarcodeRecord, JobChangeOrderRecord, JobCostBudgetRow,
+    JobWipReport, LandedCostInput, LandedCostRecord, LedgerArchiveImportResult,
+    LedgerArchivePreview, LedgerExportFilter, LedgerStorage, ListLlmModelsInput,
+    ListLlmModelsResult, LlmConnectionTestResult, LlmProviderConfigSummary, LlmProviderVaultEntry,
+    LoanPaymentRecord, LoanRecord, MergeRecordsPreview, MergeRecordsResult, MonthEndAuditReport,
+    NachaBatchInput, NetWorthSnapshot, NewBillableExpenseInput, NewCreditCardTxnInput,
+    NewCustomerRetainerInput, NewEntityCrmNoteInput, NewJobChangeOrderInput, NewLoanInput,
+    OffsiteBackupRunRecord, OffsiteBackupTargetSummary, OverdueInvoiceReminder,
+    PaletteSearchResult, PaymentLinkSettings, PayrollCalcInput, PayrollTaxBreakdown,
+    PayrollTaxRunRecord, QbDuplicateReport, QbExportScope, QbExportValidationReport,
+    QbImportCommitResult, QbImportPreview, QboApiConfigSummary, QboSyncResult,
+    QuickZoomDrilldownReport, RecallTraceReport, ReceiptBankFeedMatch, ReceiptMatchConfirmResult,
+    ReconcileCreditCardPayInput, ReconcileCreditCardResult, RecordBouncedCheckNsfInput,
     RecordEmailDispatchInput, RecordLoanPaymentInput, RecurringBillingSchedule,
-    ReorderPoGenerationResult, ResolvedInvoicePayLink, RoleModulePermission, RunFullPayrollInput,
-    SalesTaxFilingWorksheet, SalesTaxJurisdiction, SalesTaxNexusReport, SalesTaxNexusStateRow,
-    SaveAgentPromptInput, SaveBackupScheduleInput, SaveCustomReportTemplateInput,
-    SaveLlmProviderConfigInput, SaveQboApiConfigInput, SaveRolePermissionInput,
-    SaveScannerSettingsInput, ScanReceiptInput, ScannedReceiptDraft, ScannerSettings,
-    SecurityVaultStatus, SetWarehouseStockInput, SubscriptionAuditReport, TaxLineSummaryReport,
-    UpsertBudgetEnvelopeInput, UpsertInvestmentHoldingInput, UpsertOffsiteBackupTargetInput,
+    RegisterSerialNumbersInput, ReorderPoGenerationResult, ResolvedInvoicePayLink,
+    RetainerActivityStatement, RetainerDrawdownInput, RetainerDrawdownRecord, RoleModulePermission,
+    RunFullPayrollInput, SalesTaxFilingWorksheet, SalesTaxJurisdiction, SalesTaxNexusReport,
+    SalesTaxNexusStateRow, SaveAgentPromptInput, SaveBackupScheduleInput,
+    SaveCustomReportTemplateInput, SaveLlmProviderConfigInput, SaveQboApiConfigInput,
+    SaveRolePermissionInput, SaveScannerSettingsInput, ScanReceiptInput, ScannedReceiptDraft,
+    ScannerSettings, SecurityVaultStatus, SetCustomFieldValueInput, SetWarehouseStockInput,
+    SpendApprovalRequestRecord, SpendApprovalRule, StatePayrollTaxRate, SubmitSpendApprovalInput,
+    SubscriptionAuditReport, TaxLineSummaryReport, UpdateCycleCountLineInput,
+    UpsertBudgetEnvelopeInput, UpsertCustomFieldDefinitionInput, UpsertEmployeeBenefitInput,
+    UpsertInvestmentHoldingInput, UpsertJobCostBudgetInput, UpsertOffsiteBackupTargetInput,
     UpsertRecurringBillingScheduleInput, UpsertSalesTaxJurisdictionInput,
-    UpsertSalesTaxNexusStateInput, UpsertTaxMappingInput, UpsertWarehouseInput, VendorW9Input,
-    VendorW9Record, VoidedDeletedRow, W2W3SummaryReport, WarehouseRecord, WarehouseStockMatrix,
-    WarehouseStockRow, WarehouseTransferInput, WarehouseTransferRecord,
+    UpsertSalesTaxNexusStateInput, UpsertSpendApprovalRuleInput, UpsertStatePayrollTaxRateInput,
+    UpsertTaxMappingInput, UpsertVendorCertInput, UpsertWarehouseInput,
+    UpsertWorkersCompClassInput, VendorComplianceCert, VendorW9Input, VendorW9Record,
+    VoidedDeletedRow, W2W3SummaryReport, WarehouseRecord, WarehouseStockMatrix, WarehouseStockRow,
+    WarehouseTransferInput, WarehouseTransferRecord, WeeklyTimesheetReport,
+    WeeklyTimesheetRowInput, WeeklyTimesheetSyncResult, WorkersCompClass, WorkersCompReport,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -6998,6 +7017,1015 @@ fn simulate_fire_projection(input: FireSimulationInput) -> Result<FireSimulation
     ledger_storage::simulate_fire_projection(input).map_err(|e| e.to_string())
 }
 
+// ============================================================================
+// Wave 4 — Area 1: Accounting Workflows (11)
+// ============================================================================
+
+#[tauri::command]
+fn record_credit_card_txn(
+    state: State<'_, AppState>,
+    input: NewCreditCardTxnInput,
+) -> Result<CreditCardTxnRecord, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .record_credit_card_txn(input)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_credit_card_txns(
+    state: State<'_, AppState>,
+    card_account_id: Option<String>,
+    limit: usize,
+) -> Result<Vec<CreditCardTxnRecord>, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .list_credit_card_txns(card_account_id.as_deref(), limit)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn reconcile_credit_card_and_pay(
+    state: State<'_, AppState>,
+    input: ReconcileCreditCardPayInput,
+) -> Result<ReconcileCreditCardResult, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .reconcile_credit_card_and_pay(input)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn record_bounced_check_nsf(
+    state: State<'_, AppState>,
+    input: RecordBouncedCheckNsfInput,
+) -> Result<BouncedCheckNsfRecord, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .record_bounced_check_nsf(input)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_bounced_checks(
+    state: State<'_, AppState>,
+    limit: usize,
+) -> Result<Vec<BouncedCheckNsfRecord>, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage.list_bounced_checks(limit).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn create_amortization_schedule(
+    state: State<'_, AppState>,
+    input: CreateAmortizationScheduleInput,
+) -> Result<AmortizationScheduleRecord, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .create_amortization_schedule(input)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_amortization_schedules(
+    state: State<'_, AppState>,
+) -> Result<Vec<AmortizationScheduleRecord>, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .list_amortization_schedules()
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn preview_amortization_schedule(
+    state: State<'_, AppState>,
+    schedule_id: String,
+) -> Result<Vec<AmortizationPeriodPreview>, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .preview_amortization_schedule(&schedule_id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn post_due_amortization_and_depreciation(
+    state: State<'_, AppState>,
+    as_of_date: String,
+    include_fixed_assets: bool,
+    dry_run: bool,
+) -> Result<AmortizationBatchPostResult, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .post_due_amortization_and_depreciation(&as_of_date, include_fixed_assets, dry_run)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn run_batch_invoicing(
+    state: State<'_, AppState>,
+    input: BatchInvoicingInput,
+) -> Result<BatchInvoicingResult, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .run_batch_invoicing(input)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn generate_consolidated_financials(
+    state: State<'_, AppState>,
+    input: ConsolidatedReportInput,
+) -> Result<ConsolidatedFinancialReport, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .generate_consolidated_financials(input)
+        .map_err(|e| e.to_string())
+}
+
+// ============================================================================
+// Wave 4 — Area 2: Job Costing, Contractors & Retainers (15)
+// ============================================================================
+
+#[tauri::command]
+fn record_customer_retainer(
+    state: State<'_, AppState>,
+    input: NewCustomerRetainerInput,
+) -> Result<CustomerRetainerRecord, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .record_customer_retainer(input)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn apply_retainer_drawdown(
+    state: State<'_, AppState>,
+    input: RetainerDrawdownInput,
+) -> Result<RetainerDrawdownRecord, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .apply_retainer_drawdown(input)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_customer_retainers(
+    state: State<'_, AppState>,
+    customer_id: Option<String>,
+) -> Result<Vec<CustomerRetainerRecord>, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .list_customer_retainers(customer_id.as_deref())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_retainer_activity_statement(
+    state: State<'_, AppState>,
+    retainer_id: String,
+) -> Result<RetainerActivityStatement, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .get_retainer_activity_statement(&retainer_id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn upsert_job_cost_budget(
+    state: State<'_, AppState>,
+    input: UpsertJobCostBudgetInput,
+) -> Result<JobCostBudgetRow, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .upsert_job_cost_budget(input)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn create_job_change_order(
+    state: State<'_, AppState>,
+    input: NewJobChangeOrderInput,
+) -> Result<JobChangeOrderRecord, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .create_job_change_order(input)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_job_change_orders(
+    state: State<'_, AppState>,
+    customer_job_id: Option<String>,
+) -> Result<Vec<JobChangeOrderRecord>, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .list_job_change_orders(customer_job_id.as_deref())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_job_estimates_vs_actuals_wip(
+    state: State<'_, AppState>,
+    customer_job_id: String,
+    as_of_date: String,
+) -> Result<JobWipReport, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .get_job_estimates_vs_actuals_wip(&customer_job_id, &as_of_date)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn record_billable_expense(
+    state: State<'_, AppState>,
+    input: NewBillableExpenseInput,
+) -> Result<BillableExpenseItem, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .record_billable_expense(input)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_billable_expenses(
+    state: State<'_, AppState>,
+    customer_job_id: Option<String>,
+    only_unbilled: bool,
+) -> Result<Vec<BillableExpenseItem>, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .list_billable_expenses(customer_job_id.as_deref(), only_unbilled)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn invoice_billable_expenses(
+    state: State<'_, AppState>,
+    input: InvoiceBillableExpensesInput,
+) -> Result<Invoice, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .invoice_billable_expenses(input)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn upsert_vendor_compliance_cert(
+    state: State<'_, AppState>,
+    input: UpsertVendorCertInput,
+) -> Result<VendorComplianceCert, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .upsert_vendor_compliance_cert(input)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn delete_vendor_compliance_cert(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<(), String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .delete_vendor_compliance_cert(&id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_vendor_compliance_certs(
+    state: State<'_, AppState>,
+    as_of_date: String,
+    expiring_within_days: i64,
+) -> Result<Vec<VendorComplianceCert>, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .list_vendor_compliance_certs(&as_of_date, expiring_within_days)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn check_vendor_coi_warnings(
+    state: State<'_, AppState>,
+    vendor_id: String,
+    as_of_date: String,
+) -> Result<Vec<String>, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .check_vendor_coi_warnings(&vendor_id, &as_of_date)
+        .map_err(|e| e.to_string())
+}
+
+// ============================================================================
+// Wave 4 — Area 3: Inventory & Fulfillment (15)
+// ============================================================================
+
+#[tauri::command]
+fn create_inventory_cycle_count(
+    state: State<'_, AppState>,
+    warehouse_id: Option<String>,
+    count_date: String,
+    notes: String,
+) -> Result<InventoryCycleCountDetail, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .create_inventory_cycle_count(warehouse_id.as_deref(), &count_date, &notes)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_inventory_cycle_counts(
+    state: State<'_, AppState>,
+) -> Result<Vec<InventoryCycleCountSummary>, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .list_inventory_cycle_counts()
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_inventory_cycle_count(
+    state: State<'_, AppState>,
+    count_id: String,
+) -> Result<InventoryCycleCountDetail, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .get_inventory_cycle_count(&count_id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn update_cycle_count_lines(
+    state: State<'_, AppState>,
+    count_id: String,
+    lines: Vec<UpdateCycleCountLineInput>,
+) -> Result<InventoryCycleCountDetail, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .update_cycle_count_lines(&count_id, lines)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn post_inventory_cycle_count_adjustment(
+    state: State<'_, AppState>,
+    count_id: String,
+    shrinkage_account_id: String,
+) -> Result<InventoryCycleCountDetail, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .post_inventory_cycle_count_adjustment(&count_id, &shrinkage_account_id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn set_item_barcode(
+    state: State<'_, AppState>,
+    item_id: String,
+    barcode_value: String,
+    barcode_format: String,
+) -> Result<ItemBarcodeRecord, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .set_item_barcode(&item_id, &barcode_value, &barcode_format)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn lookup_item_by_barcode(
+    state: State<'_, AppState>,
+    barcode_value: String,
+) -> Result<Option<ItemBarcodeRecord>, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .lookup_item_by_barcode(&barcode_value)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_item_barcodes(state: State<'_, AppState>) -> Result<Vec<ItemBarcodeRecord>, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage.list_item_barcodes().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn create_drop_ship_po_from_sales_order(
+    state: State<'_, AppState>,
+    input: CreateDropShipPoInput,
+) -> Result<DropShipOrderRecord, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .create_drop_ship_po_from_sales_order(input)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_drop_ship_orders(
+    state: State<'_, AppState>,
+) -> Result<Vec<DropShipOrderRecord>, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage.list_drop_ship_orders().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_backorder_report(state: State<'_, AppState>) -> Result<BackorderReport, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage.get_backorder_report().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn register_serial_numbers(
+    state: State<'_, AppState>,
+    input: RegisterSerialNumbersInput,
+) -> Result<Vec<InventorySerialRecord>, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .register_serial_numbers(input)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn assign_serial_to_sale(
+    state: State<'_, AppState>,
+    serial_id: String,
+    customer_id: String,
+    invoice_id: Option<String>,
+    sold_date: String,
+) -> Result<InventorySerialRecord, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .assign_serial_to_sale(&serial_id, &customer_id, invoice_id.as_deref(), &sold_date)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_serial_numbers(
+    state: State<'_, AppState>,
+    item_id: Option<String>,
+    status_filter: Option<String>,
+) -> Result<Vec<InventorySerialRecord>, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .list_serial_numbers(item_id.as_deref(), status_filter.as_deref())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn run_lot_serial_recall_trace(
+    state: State<'_, AppState>,
+    query: String,
+) -> Result<RecallTraceReport, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .run_lot_serial_recall_trace(&query)
+        .map_err(|e| e.to_string())
+}
+
+// ============================================================================
+// Wave 4 — Area 4: Payroll & Time Tracking (15)
+// ============================================================================
+
+#[tauri::command]
+fn get_employee_pay_stub(
+    state: State<'_, AppState>,
+    payroll_run_id: String,
+) -> Result<EmployeePayStub, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .get_employee_pay_stub(&payroll_run_id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_employee_pay_stubs(
+    state: State<'_, AppState>,
+    employee_id: Option<String>,
+    year: i32,
+) -> Result<Vec<EmployeePayStub>, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .list_employee_pay_stubs(employee_id.as_deref(), year)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_weekly_timesheet(
+    state: State<'_, AppState>,
+    employee_id: String,
+    week_start_date: String,
+) -> Result<WeeklyTimesheetReport, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .get_weekly_timesheet(&employee_id, &week_start_date)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn save_weekly_timesheet_rows(
+    state: State<'_, AppState>,
+    employee_id: String,
+    week_start_date: String,
+    rows: Vec<WeeklyTimesheetRowInput>,
+) -> Result<WeeklyTimesheetReport, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .save_weekly_timesheet_rows(&employee_id, &week_start_date, rows)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn approve_and_sync_weekly_timesheet(
+    state: State<'_, AppState>,
+    employee_id: String,
+    week_start_date: String,
+) -> Result<WeeklyTimesheetSyncResult, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .approve_and_sync_weekly_timesheet(&employee_id, &week_start_date)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_employee_benefits(
+    state: State<'_, AppState>,
+    employee_id: Option<String>,
+) -> Result<Vec<EmployeeBenefitDeduction>, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .list_employee_benefits(employee_id.as_deref())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn upsert_employee_benefit(
+    state: State<'_, AppState>,
+    input: UpsertEmployeeBenefitInput,
+) -> Result<EmployeeBenefitDeduction, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .upsert_employee_benefit(input)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn delete_employee_benefit(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .delete_employee_benefit(&id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn calculate_payroll_benefits_and_state_tax(
+    state: State<'_, AppState>,
+    employee_id: String,
+    gross_cents: i64,
+    state_code: String,
+) -> Result<BenefitsAndStateTaxResult, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .calculate_payroll_benefits_and_state_tax(&employee_id, gross_cents, &state_code)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_state_payroll_tax_rates(
+    state: State<'_, AppState>,
+) -> Result<Vec<StatePayrollTaxRate>, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .list_state_payroll_tax_rates()
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn upsert_state_payroll_tax_rate(
+    state: State<'_, AppState>,
+    input: UpsertStatePayrollTaxRateInput,
+) -> Result<StatePayrollTaxRate, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .upsert_state_payroll_tax_rate(input)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_workers_comp_classes(
+    state: State<'_, AppState>,
+) -> Result<Vec<WorkersCompClass>, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .list_workers_comp_classes()
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn upsert_workers_comp_class(
+    state: State<'_, AppState>,
+    input: UpsertWorkersCompClassInput,
+) -> Result<WorkersCompClass, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .upsert_workers_comp_class(input)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn assign_employee_workers_comp(
+    state: State<'_, AppState>,
+    employee_id: String,
+    class_code: String,
+) -> Result<(), String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .assign_employee_workers_comp(&employee_id, &class_code)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_workers_comp_report(
+    state: State<'_, AppState>,
+    start_date: String,
+    end_date: String,
+) -> Result<WorkersCompReport, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .get_workers_comp_report(&start_date, &end_date)
+        .map_err(|e| e.to_string())
+}
+
+// ============================================================================
+// Wave 4 — Area 5: Enterprise Controls & List Hygiene (14)
+// ============================================================================
+
+#[tauri::command]
+fn preview_merge_records(
+    state: State<'_, AppState>,
+    entity_type: String,
+    source_id: String,
+    target_id: String,
+) -> Result<MergeRecordsPreview, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .preview_merge_records(&entity_type, &source_id, &target_id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn execute_merge_records(
+    state: State<'_, AppState>,
+    entity_type: String,
+    source_id: String,
+    target_id: String,
+) -> Result<MergeRecordsResult, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .execute_merge_records(&entity_type, &source_id, &target_id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_spend_approval_rules(
+    state: State<'_, AppState>,
+) -> Result<Vec<SpendApprovalRule>, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .list_spend_approval_rules()
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn upsert_spend_approval_rule(
+    state: State<'_, AppState>,
+    input: UpsertSpendApprovalRuleInput,
+) -> Result<SpendApprovalRule, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .upsert_spend_approval_rule(input)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn delete_spend_approval_rule(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .delete_spend_approval_rule(&id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn submit_for_spend_approval(
+    state: State<'_, AppState>,
+    input: SubmitSpendApprovalInput,
+) -> Result<SpendApprovalRequestRecord, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .submit_for_spend_approval(input)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_spend_approval_requests(
+    state: State<'_, AppState>,
+    status_filter: Option<String>,
+) -> Result<Vec<SpendApprovalRequestRecord>, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .list_spend_approval_requests(status_filter.as_deref())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn decide_spend_approval(
+    state: State<'_, AppState>,
+    request_id: String,
+    approve: bool,
+    decision_note: Option<String>,
+) -> Result<SpendApprovalRequestRecord, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .decide_spend_approval(&request_id, approve, decision_note.as_deref())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_custom_field_definitions(
+    state: State<'_, AppState>,
+    applies_to: Option<String>,
+) -> Result<Vec<CustomFieldDefinition>, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .list_custom_field_definitions(applies_to.as_deref())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn upsert_custom_field_definition(
+    state: State<'_, AppState>,
+    input: UpsertCustomFieldDefinitionInput,
+) -> Result<CustomFieldDefinition, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .upsert_custom_field_definition(input)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn delete_custom_field_definition(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<(), String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .delete_custom_field_definition(&id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_entity_custom_field_values(
+    state: State<'_, AppState>,
+    entity_type: String,
+    entity_id: String,
+) -> Result<Vec<CustomFieldValueEntry>, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .get_entity_custom_field_values(&entity_type, &entity_id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn set_entity_custom_field_values(
+    state: State<'_, AppState>,
+    entity_type: String,
+    entity_id: String,
+    values: Vec<SetCustomFieldValueInput>,
+) -> Result<Vec<CustomFieldValueEntry>, String> {
+    let mut storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .set_entity_custom_field_values(&entity_type, &entity_id, values)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn query_custom_field_report(
+    state: State<'_, AppState>,
+    definition_id: String,
+) -> Result<CustomFieldSummaryReport, String> {
+    let storage = state
+        .storage
+        .lock()
+        .map_err(|_| "Failed to lock storage mutex".to_string())?;
+    storage
+        .query_custom_field_report(&definition_id)
+        .map_err(|e| e.to_string())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let preferences_dir = resolve_ledger_preferences_dir();
@@ -7499,6 +8527,76 @@ pub fn run() {
             move_envelope_funds,
             detect_recurring_subscriptions,
             simulate_fire_projection,
+            record_credit_card_txn,
+            list_credit_card_txns,
+            reconcile_credit_card_and_pay,
+            record_bounced_check_nsf,
+            list_bounced_checks,
+            create_amortization_schedule,
+            list_amortization_schedules,
+            preview_amortization_schedule,
+            post_due_amortization_and_depreciation,
+            run_batch_invoicing,
+            generate_consolidated_financials,
+            record_customer_retainer,
+            apply_retainer_drawdown,
+            list_customer_retainers,
+            get_retainer_activity_statement,
+            upsert_job_cost_budget,
+            create_job_change_order,
+            list_job_change_orders,
+            get_job_estimates_vs_actuals_wip,
+            record_billable_expense,
+            list_billable_expenses,
+            invoice_billable_expenses,
+            upsert_vendor_compliance_cert,
+            delete_vendor_compliance_cert,
+            list_vendor_compliance_certs,
+            check_vendor_coi_warnings,
+            create_inventory_cycle_count,
+            list_inventory_cycle_counts,
+            get_inventory_cycle_count,
+            update_cycle_count_lines,
+            post_inventory_cycle_count_adjustment,
+            set_item_barcode,
+            lookup_item_by_barcode,
+            list_item_barcodes,
+            create_drop_ship_po_from_sales_order,
+            list_drop_ship_orders,
+            get_backorder_report,
+            register_serial_numbers,
+            assign_serial_to_sale,
+            list_serial_numbers,
+            run_lot_serial_recall_trace,
+            get_employee_pay_stub,
+            list_employee_pay_stubs,
+            get_weekly_timesheet,
+            save_weekly_timesheet_rows,
+            approve_and_sync_weekly_timesheet,
+            list_employee_benefits,
+            upsert_employee_benefit,
+            delete_employee_benefit,
+            calculate_payroll_benefits_and_state_tax,
+            list_state_payroll_tax_rates,
+            upsert_state_payroll_tax_rate,
+            list_workers_comp_classes,
+            upsert_workers_comp_class,
+            assign_employee_workers_comp,
+            get_workers_comp_report,
+            preview_merge_records,
+            execute_merge_records,
+            list_spend_approval_rules,
+            upsert_spend_approval_rule,
+            delete_spend_approval_rule,
+            submit_for_spend_approval,
+            list_spend_approval_requests,
+            decide_spend_approval,
+            list_custom_field_definitions,
+            upsert_custom_field_definition,
+            delete_custom_field_definition,
+            get_entity_custom_field_values,
+            set_entity_custom_field_values,
+            query_custom_field_report,
         ]);
 
     if let Err(err) = app_result.run(tauri::generate_context!()) {

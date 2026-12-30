@@ -80,6 +80,9 @@ export interface QuickBooksMenuActionProps {
       | "POWER_SUITE"
       | "BRANDING_AUTOMATION"
       | "SECURITY_BACKUPS"
+      | "ACCOUNTING_JOBS"
+      | "INVENTORY_PAYROLL"
+      | "ENTERPRISE_CONTROLS"
       | "QB_IMPORT",
     options?: {
       accountId?: string;
@@ -430,6 +433,14 @@ export const QuickBooksMenuBar: React.FC<QuickBooksMenuActionProps> = ({
           label: "Security & Backups (Vault, Off-Site, Users)",
           onClick: () => onNavigate("SECURITY_BACKUPS"),
         },
+        {
+          label: "Workflows & Jobs (CC, NSF, Amortization, Consolidated)",
+          onClick: () => onNavigate("ACCOUNTING_JOBS"),
+        },
+        {
+          label: "Enterprise Controls (Merge, Approvals, Custom Fields)",
+          onClick: () => onNavigate("ENTERPRISE_CONTROLS"),
+        },
       ],
     },
     {
@@ -448,6 +459,10 @@ export const QuickBooksMenuBar: React.FC<QuickBooksMenuActionProps> = ({
         {
           label: "Branding & Automation (Templates, Pay Links, Reminders)",
           onClick: () => onNavigate("BRANDING_AUTOMATION"),
+        },
+        {
+          label: "Workflows & Jobs → Retainers, WIP, Markup & Batch Invoicing",
+          onClick: () => onNavigate("ACCOUNTING_JOBS"),
         },
         { divider: true },
         {
@@ -540,6 +555,14 @@ export const QuickBooksMenuBar: React.FC<QuickBooksMenuActionProps> = ({
           onClick: () =>
             onNavigate("POWER_SUITE", { powerSuiteTab: "WAREHOUSES" }),
         },
+        {
+          label: "Fulfillment & Payroll → Cycle Counts, Barcodes & Serials",
+          onClick: () => onNavigate("INVENTORY_PAYROLL"),
+        },
+        {
+          label: "Workflows & Jobs → Subcontractor COI & Compliance",
+          onClick: () => onNavigate("ACCOUNTING_JOBS"),
+        },
         { divider: true },
         { header: "Sales Tax & 1099s" },
         {
@@ -590,6 +613,10 @@ export const QuickBooksMenuBar: React.FC<QuickBooksMenuActionProps> = ({
           badge: "Pro",
           onClick: () =>
             onNavigate("POWER_SUITE", { powerSuiteTab: "PAYROLL_TAX" }),
+        },
+        {
+          label: "Fulfillment & Payroll → Pay Stubs, Timesheets & WC",
+          onClick: () => onNavigate("INVENTORY_PAYROLL"),
         },
       ],
     },
@@ -659,6 +686,10 @@ export const QuickBooksMenuBar: React.FC<QuickBooksMenuActionProps> = ({
                 label: "Loan Manager & Amortization",
                 onClick: () =>
                   onNavigate("POWER_SUITE", { powerSuiteTab: "LOANS" }),
+              },
+              {
+                label: "Workflows & Jobs → Credit Cards, NSF & Amortization",
+                onClick: () => onNavigate("ACCOUNTING_JOBS"),
               },
             ]
           : []),

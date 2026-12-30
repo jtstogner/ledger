@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { Printer, X, FileCheck2, Building2, Mail, Package, Download, Send, ExternalLink } from "lucide-react";
 import {
   EmailSettings,
+  EmployeePayStub,
   FormTemplateConfig,
   InvoiceBrandTemplate,
   ResolvedInvoicePayLink,
@@ -163,6 +164,10 @@ export type PrintableDocPayload =
       vendorTin?: string;
       vendorAddress?: string;
       nonemployeeCompCents: number;
+    }
+  | {
+      kind: "PAY_STUB";
+      stub: EmployeePayStub;
     };
 
 interface PrintableDocumentModalProps {
@@ -389,6 +394,11 @@ export const PrintableDocumentModal: React.FC<PrintableDocumentModalProps> = ({
       docNumber = `${doc.year}-${doc.employeeName}`;
       subject = `${doc.year} Form W-2 Summary for ${doc.employeeName} - ${effectiveCompanyName}`;
       body = `Hello ${doc.employeeName},\n\nYour ${doc.year} Form W-2 Box 1 wages: ${formatCents(doc.box1WagesCents)}.`;
+    } else if (doc.kind === "PAY_STUB") {
+      docType = "PAY_STUB";
+      docNumber = doc.stub.check_number || doc.stub.id;
+      subject = `Pay Stub (${doc.stub.pay_date}) for ${doc.stub.employee_name} - ${effectiveCompanyName}`;
+      body = `Hello ${doc.stub.employee_name},\n\nPlease find your pay stub for period ${doc.stub.period_start} to ${doc.stub.period_end} (Pay Date: ${doc.stub.pay_date}).\nGross Pay: ${formatCents(doc.stub.gross_pay_cents)}\nNet Pay: ${formatCents(doc.stub.net_pay_cents)}`;
     } else {
       docType = "TAX_1099";
       docNumber = `${doc.taxYear}-${doc.vendorName}`;
@@ -489,6 +499,8 @@ export const PrintableDocumentModal: React.FC<PrintableDocumentModalProps> = ({
                 ? `Form 940 (${doc.year}) — FUTA Return`
                 : doc.kind === "TAX_W2"
                 ? `Form W-2 (${doc.year}) — ${doc.employeeName}`
+                : doc.kind === "PAY_STUB"
+                ? `Pay Stub — ${doc.stub.employee_name} (${doc.stub.pay_date})`
                 : `Form 1099-NEC (${doc.taxYear}) — ${doc.vendorName}`}
             </span>
           </div>
@@ -1741,6 +1753,355 @@ export const PrintableDocumentModal: React.FC<PrintableDocumentModalProps> = ({
                 </div>
               </div>
             )}
+
+            {doc.kind === "PAY_STUB" && (() => {
+              const s = doc.stub;
+              const currentTotalTaxes =
+                s.federal_withholding_cents +
+                s.state_withholding_cents +
+                s.social_security_cents +
+                s.medicare_cents +
+                s.additional_medicare_cents;
+              const ytdTotalTaxes =
+                s.ytd_federal_withholding_cents +
+                s.ytd_state_withholding_cents +
+                s.ytd_social_security_cents +
+                s.ytd_medicare_cents;
+              return (
+                <div className="space-y-5 text-xs">
+                  {/* Company Header */}
+                  <div className="flex items-start justify-between border-b-2 border-slate-900 pb-4">
+                    <div>
+                      <div className="flex items-center gap-2 font-black text-xl text-slate-900 tracking-tight">
+                        <Building2 className="w-5 h-5 text-[#1e3a5f]" />
+                        {effectiveCompanyName}
+                      </div>
+                      {companyLegalName &&
+                        companyLegalName !== effectiveCompanyName && (
+                          <div className="text-xs text-slate-500 mt-0.5">
+                            {companyLegalName}
+                          </div>
+                        )}
+                      <div className="text-[11px] text-slate-500 mt-1">
+                        Earnings Statement &bull; Retain for Your Records
+                      </div>
+                    </div>
+                    <div className="text-right">
+                      <div className="text-xl font-black tracking-tight text-[#1e3a5f]">
+                        PAY STUB
+                      </div>
+                      <div className="mt-1 inline-grid grid-cols-2 border border-slate-300 text-[11px]">
+                        <div className="px-2.5 py-1 bg-slate-100 font-bold border-r border-b border-slate-300">
+                          CHECK #
+                        </div>
+                        <div className="px-2.5 py-1 bg-slate-100 font-bold border-b border-slate-300">
+                          PAY DATE
+                        </div>
+                        <div className="px-2.5 py-1 font-mono font-bold border-r border-slate-300">
+                          {s.check_number || s.id.slice(0, 8)}
+                        </div>
+                        <div className="px-2.5 py-1 font-mono">
+                          {s.pay_date}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Employee Info Strip */}
+                  <div className="grid grid-cols-2 sm:grid-cols-4 border border-slate-300 bg-slate-50 divide-x divide-slate-300">
+                    <div className="p-2.5">
+                      <div className="text-[10px] font-bold uppercase text-slate-500">
+                        Employee
+                      </div>
+                      <div className="font-bold text-sm text-slate-900 mt-0.5">
+                        {s.employee_name}
+                      </div>
+                    </div>
+                    <div className="p-2.5">
+                      <div className="text-[10px] font-bold uppercase text-slate-500">
+                        Role / Filing
+                      </div>
+                      <div className="font-semibold text-slate-800 mt-0.5">
+                        {s.role_title || "Staff"}
+                      </div>
+                      <div className="text-[10px] text-slate-500">
+                        Status: {s.filing_status}
+                      </div>
+                    </div>
+                    <div className="p-2.5">
+                      <div className="text-[10px] font-bold uppercase text-slate-500">
+                        Pay Period
+                      </div>
+                      <div className="font-mono text-slate-800 mt-0.5">
+                        {s.period_start}
+                      </div>
+                      <div className="font-mono text-slate-500 text-[10px]">
+                        to {s.period_end}
+                      </div>
+                    </div>
+                    <div className="p-2.5">
+                      <div className="text-[10px] font-bold uppercase text-slate-500">
+                        Tax Year / Source
+                      </div>
+                      <div className="font-mono font-bold text-slate-800 mt-0.5">
+                        {s.pay_year}
+                      </div>
+                      <div className="text-[10px] text-slate-500 uppercase">
+                        {s.source_type}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Earnings Table */}
+                  <div className="border border-slate-300">
+                    <table className="w-full text-xs">
+                      <thead>
+                        <tr className="bg-[#1e3a5f] text-white uppercase text-[10px]">
+                          <th className="text-left px-3 py-1.5 font-bold">Earnings</th>
+                          <th className="text-right px-3 py-1.5 font-bold w-32">Current</th>
+                          <th className="text-right px-3 py-1.5 font-bold w-32">YTD</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-200">
+                        <tr>
+                          <td className="px-3 py-2 font-semibold">Gross Pay</td>
+                          <td className="px-3 py-2 text-right font-mono font-bold">
+                            {formatCents(s.gross_pay_cents)}
+                          </td>
+                          <td className="px-3 py-2 text-right font-mono font-bold">
+                            {formatCents(s.ytd_gross_cents)}
+                          </td>
+                        </tr>
+                        <tr className="bg-slate-50 text-slate-600">
+                          <td className="px-3 py-1.5">Federal Taxable Wages</td>
+                          <td className="px-3 py-1.5 text-right font-mono">
+                            {formatCents(s.federal_taxable_cents)}
+                          </td>
+                          <td className="px-3 py-1.5 text-right font-mono">&mdash;</td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {/* Taxes & Benefits Side-by-Side */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    {/* Taxes */}
+                    <div className="border border-slate-300">
+                      <table className="w-full text-xs">
+                        <thead>
+                          <tr className="bg-slate-800 text-white uppercase text-[10px]">
+                            <th className="text-left px-3 py-1.5 font-bold">Taxes Withheld</th>
+                            <th className="text-right px-3 py-1.5 font-bold w-24">Current</th>
+                            <th className="text-right px-3 py-1.5 font-bold w-24">YTD</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-200">
+                          <tr>
+                            <td className="px-3 py-1.5">Federal Income Tax</td>
+                            <td className="px-3 py-1.5 text-right font-mono">
+                              {formatCents(s.federal_withholding_cents)}
+                            </td>
+                            <td className="px-3 py-1.5 text-right font-mono">
+                              {formatCents(s.ytd_federal_withholding_cents)}
+                            </td>
+                          </tr>
+                          <tr>
+                            <td className="px-3 py-1.5">State Income Tax</td>
+                            <td className="px-3 py-1.5 text-right font-mono">
+                              {formatCents(s.state_withholding_cents)}
+                            </td>
+                            <td className="px-3 py-1.5 text-right font-mono">
+                              {formatCents(s.ytd_state_withholding_cents)}
+                            </td>
+                          </tr>
+                          <tr>
+                            <td className="px-3 py-1.5">Social Security</td>
+                            <td className="px-3 py-1.5 text-right font-mono">
+                              {formatCents(s.social_security_cents)}
+                            </td>
+                            <td className="px-3 py-1.5 text-right font-mono">
+                              {formatCents(s.ytd_social_security_cents)}
+                            </td>
+                          </tr>
+                          <tr>
+                            <td className="px-3 py-1.5">Medicare</td>
+                            <td className="px-3 py-1.5 text-right font-mono">
+                              {formatCents(s.medicare_cents)}
+                            </td>
+                            <td className="px-3 py-1.5 text-right font-mono">
+                              {formatCents(s.ytd_medicare_cents)}
+                            </td>
+                          </tr>
+                          {s.additional_medicare_cents > 0 && (
+                            <tr>
+                              <td className="px-3 py-1.5">Additional Medicare</td>
+                              <td className="px-3 py-1.5 text-right font-mono">
+                                {formatCents(s.additional_medicare_cents)}
+                              </td>
+                              <td className="px-3 py-1.5 text-right font-mono">&mdash;</td>
+                            </tr>
+                          )}
+                          <tr className="bg-slate-100 font-bold">
+                            <td className="px-3 py-1.5">Total Employee Taxes</td>
+                            <td className="px-3 py-1.5 text-right font-mono">
+                              {formatCents(currentTotalTaxes)}
+                            </td>
+                            <td className="px-3 py-1.5 text-right font-mono">
+                              {formatCents(ytdTotalTaxes)}
+                            </td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </div>
+
+                    {/* Benefits & 401(k) Match */}
+                    <div className="border border-slate-300">
+                      <table className="w-full text-xs">
+                        <thead>
+                          <tr className="bg-slate-800 text-white uppercase text-[10px]">
+                            <th className="text-left px-3 py-1.5 font-bold">
+                              Benefits &amp; Match
+                            </th>
+                            <th className="text-right px-3 py-1.5 font-bold w-24">Current</th>
+                            <th className="text-right px-3 py-1.5 font-bold w-24">YTD</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-200">
+                          <tr>
+                            <td className="px-3 py-1.5">Pre-Tax 401(k)</td>
+                            <td className="px-3 py-1.5 text-right font-mono">
+                              {formatCents(s.pre_tax_401k_cents)}
+                            </td>
+                            <td className="px-3 py-1.5 text-right font-mono">&mdash;</td>
+                          </tr>
+                          <tr>
+                            <td className="px-3 py-1.5">Pre-Tax Health</td>
+                            <td className="px-3 py-1.5 text-right font-mono">
+                              {formatCents(s.pre_tax_health_cents)}
+                            </td>
+                            <td className="px-3 py-1.5 text-right font-mono">&mdash;</td>
+                          </tr>
+                          <tr className="bg-slate-50 font-semibold">
+                            <td className="px-3 py-1.5">Total Pre-Tax Deductions</td>
+                            <td className="px-3 py-1.5 text-right font-mono">
+                              {formatCents(s.pre_tax_deductions_cents)}
+                            </td>
+                            <td className="px-3 py-1.5 text-right font-mono">
+                              {formatCents(s.ytd_pre_tax_deductions_cents)}
+                            </td>
+                          </tr>
+                          <tr>
+                            <td className="px-3 py-1.5">Post-Tax Deductions</td>
+                            <td className="px-3 py-1.5 text-right font-mono">
+                              {formatCents(s.post_tax_deductions_cents)}
+                            </td>
+                            <td className="px-3 py-1.5 text-right font-mono">
+                              {formatCents(s.ytd_post_tax_deductions_cents)}
+                            </td>
+                          </tr>
+                          {s.benefit_lines.map((b) => (
+                            <tr key={b.benefit_id} className="text-[11px] text-slate-600">
+                              <td className="px-3 py-1 pl-5">
+                                {b.name}{" "}
+                                <span className="text-[9px] uppercase">
+                                  ({b.is_pre_tax ? "pre-tax" : "post-tax"})
+                                </span>
+                              </td>
+                              <td className="px-3 py-1 text-right font-mono">
+                                {formatCents(b.employee_amount_cents)}
+                              </td>
+                              <td className="px-3 py-1 text-right font-mono">
+                                {b.employer_match_cents > 0
+                                  ? `M: ${formatCents(b.employer_match_cents)}`
+                                  : "\u2014"}
+                              </td>
+                            </tr>
+                          ))}
+                          <tr className="bg-emerald-50 font-bold text-emerald-900">
+                            <td className="px-3 py-1.5">Employer 401(k) Match</td>
+                            <td className="px-3 py-1.5 text-right font-mono">
+                              {formatCents(s.employer_match_cents)}
+                            </td>
+                            <td className="px-3 py-1.5 text-right font-mono">
+                              {formatCents(s.ytd_employer_match_cents)}
+                            </td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+
+                  {/* Net Pay Box */}
+                  <div className="border-2 border-[#1e3a5f] bg-slate-100 p-4 flex flex-wrap items-center justify-between gap-4">
+                    <div>
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-slate-600">
+                        Net Pay (Take-Home)
+                      </div>
+                      <div className="font-mono text-2xl font-black text-slate-900 mt-0.5">
+                        {formatCents(s.net_pay_cents)}
+                      </div>
+                    </div>
+                    <div className="text-right">
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-slate-600">
+                        YTD Net Pay
+                      </div>
+                      <div className="font-mono text-lg font-bold text-[#1e3a5f] mt-0.5">
+                        {formatCents(s.ytd_net_pay_cents)}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* PTO & Employer Tax Footer */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div className="border border-slate-300 p-3">
+                      <div className="text-[10px] font-bold uppercase text-slate-500 mb-1.5">
+                        PTO Summary (Hours)
+                      </div>
+                      <div className="grid grid-cols-3 gap-2 text-center font-mono">
+                        <div className="bg-slate-50 border border-slate-200 p-1.5">
+                          <div className="text-[9px] text-slate-500 font-sans uppercase">
+                            Accrued
+                          </div>
+                          <div className="font-bold">
+                            {s.pto_accrued_hours.toFixed(2)}
+                          </div>
+                        </div>
+                        <div className="bg-slate-50 border border-slate-200 p-1.5">
+                          <div className="text-[9px] text-slate-500 font-sans uppercase">
+                            Used
+                          </div>
+                          <div className="font-bold">
+                            {s.pto_used_hours.toFixed(2)}
+                          </div>
+                        </div>
+                        <div className="bg-emerald-50 border border-emerald-200 p-1.5">
+                          <div className="text-[9px] text-emerald-700 font-sans uppercase font-bold">
+                            Balance
+                          </div>
+                          <div className="font-bold text-emerald-900">
+                            {s.pto_balance_after_hours.toFixed(2)}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                    <div className="border border-slate-300 p-3 flex flex-col justify-between">
+                      <div className="text-[10px] font-bold uppercase text-slate-500">
+                        Employer Memo / Posting Ref
+                      </div>
+                      <div className="flex justify-between text-xs mt-1">
+                        <span className="text-slate-600">Employer Payroll Taxes:</span>
+                        <span className="font-mono font-bold">
+                          {formatCents(s.total_employer_tax_cents)}
+                        </span>
+                      </div>
+                      <div className="text-[10px] font-mono text-slate-500 mt-1 truncate">
+                        JE Ref: {s.journal_entry_id || "—"}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
           </div>
         </div>
       </div>

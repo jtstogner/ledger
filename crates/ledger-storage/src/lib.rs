@@ -19,10 +19,15 @@ pub mod operations_repo;
 pub mod parity_workflows;
 pub mod personal_power_repo;
 pub mod personal_ux_suite;
+pub mod qb_accounting_workflows;
 pub mod qb_centers_cleanup;
+pub mod qb_contractor_jobs;
+pub mod qb_enterprise_controls;
 pub mod qb_enterprise_inv_rbac;
 pub mod qb_export;
+pub mod qb_inventory_fulfillment;
 pub mod qb_payroll_loans;
+pub mod qb_payroll_timesheets;
 pub mod qb_roundtrip;
 pub mod qb_xlsx_zip;
 pub mod qbb_crypto;
@@ -69,11 +74,34 @@ pub use personal_ux_suite::{
     PaletteSearchResult, ReceiptBankFeedMatch, ReceiptMatchConfirmResult, SubscriptionAuditReport,
     UpsertBudgetEnvelopeInput,
 };
+pub use qb_accounting_workflows::{
+    AmortizationBatchPostResult, AmortizationBatchPostedItem, AmortizationPeriodPreview,
+    AmortizationScheduleRecord, BatchInvoiceCreatedRow, BatchInvoiceTemplateLine,
+    BatchInvoicingInput, BatchInvoicingResult, BouncedCheckNsfRecord, ConsolidatedCompanyColumn,
+    ConsolidatedEliminationApplied, ConsolidatedEliminationInput, ConsolidatedFinancialReport,
+    ConsolidatedLineRow, ConsolidatedReportInput, CreateAmortizationScheduleInput,
+    CreditCardTxnRecord, NewCreditCardTxnInput, ReconcileCreditCardPayInput,
+    ReconcileCreditCardResult, RecordBouncedCheckNsfInput,
+};
 pub use qb_centers_cleanup::{
     BatchEnterInput, BatchEnterResult, BatchEnterRow, BulkCleanupResult, CdrCheckItem,
     ClientDataReviewReport, ComparativeFinancialReport, ComparativeReportRow, CustomReportTemplate,
     EntityCenterDossier, EntityCenterTxnRow, EntityCrmNote, NewEntityCrmNoteInput,
     QuickZoomDrilldownReport, QuickZoomLine, SaveCustomReportTemplateInput, VoidedDeletedRow,
+};
+pub use qb_contractor_jobs::{
+    BillableExpenseItem, CustomerRetainerRecord, InvoiceBillableExpensesInput,
+    JobChangeOrderRecord, JobCostBudgetRow, JobWipReport, NewBillableExpenseInput,
+    NewCustomerRetainerInput, NewJobChangeOrderInput, RetainerActivityStatement,
+    RetainerDrawdownInput, RetainerDrawdownRecord, RetainerStatementLine,
+    UpsertJobCostBudgetInput, UpsertVendorCertInput, VendorComplianceCert,
+};
+pub use qb_enterprise_controls::{
+    CustomFieldDefinition, CustomFieldReportEntityRow, CustomFieldReportGroup,
+    CustomFieldSummaryReport, CustomFieldValueEntry, MergeRecordsPreview, MergeRecordsResult,
+    MergeTableImpact, SetCustomFieldValueInput, SpendApprovalRequestRecord, SpendApprovalRule,
+    SpendApprovalStepRecord, SubmitSpendApprovalInput, UpsertCustomFieldDefinitionInput,
+    UpsertSpendApprovalRuleInput,
 };
 pub use qb_enterprise_inv_rbac::{
     LandedCostAllocationLine, LandedCostInput, LandedCostRecord, ReorderPoGenerationResult,
@@ -82,12 +110,26 @@ pub use qb_enterprise_inv_rbac::{
     WarehouseTransferInput, WarehouseTransferRecord,
 };
 pub use qb_export::QbExportValidationReport;
+pub use qb_inventory_fulfillment::{
+    BackorderPoLine, BackorderReport, BackorderSalesLine, CreateDropShipPoInput,
+    DropShipOrderRecord, InventoryCycleCountDetail, InventoryCycleCountLine,
+    InventoryCycleCountSummary, InventorySerialRecord, ItemBarcodeRecord, RecallAffectedCustomer,
+    RecallAffectedInvoice, RecallTraceReport, RecallWarehouseStock, RegisterSerialNumbersInput,
+    UpdateCycleCountLineInput,
+};
 pub use qb_payroll_loans::{
     calculate_payroll_withholding, AmortizationRow, Compliance1099Report, Compliance1099VendorRow,
     Form940Summary, Form941Summary, LoanPaymentRecord, LoanRecord, NachaBatchInput,
     NachaEntryInput, NewLoanInput, PayrollCalcInput, PayrollTaxBreakdown, PayrollTaxRunRecord,
     RecordLoanPaymentInput, RunFullPayrollInput, VendorW9Input, VendorW9Record, W2EmployeeSummary,
     W2W3SummaryReport,
+};
+pub use qb_payroll_timesheets::{
+    BenefitCalcLine, BenefitsAndStateTaxResult, EmployeeBenefitDeduction, EmployeePayStub,
+    PayStubBenefitLine, StatePayrollTaxRate, UpsertEmployeeBenefitInput,
+    UpsertStatePayrollTaxRateInput, UpsertWorkersCompClassInput, WeeklyTimesheetReport,
+    WeeklyTimesheetRow, WeeklyTimesheetRowInput, WeeklyTimesheetSyncResult, WorkersCompClass,
+    WorkersCompClassSummaryRow, WorkersCompEmployeeRow, WorkersCompReport,
 };
 pub use qb_roundtrip::{
     build_account_full_name_map, sanitize_qb_desktop_name, QbDuplicateMatch, QbDuplicateReport,

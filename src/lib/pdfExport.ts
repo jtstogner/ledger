@@ -368,6 +368,80 @@ export function generatePrintableDocPdfBytes(
     pdf.addLine(`Box 4 - Social security tax withheld: ${formatCents(doc.box4SsTaxCents)}`, 10, false);
     pdf.addLine(`Box 6 - Medicare tax withheld: ${formatCents(doc.box6MedicareTaxCents)}`, 10, false);
     pdf.addLine(`Box 17 - State income tax: ${formatCents(doc.box17StateTaxCents)}`, 10, false);
+  } else if (doc.kind === "PAY_STUB") {
+    const s = doc.stub;
+    pdf.rightText(564, 748, "EMPLOYEE PAY STUB", 16, true);
+    pdf.rightText(564, 732, `Check #${s.check_number || s.id.slice(0, 8)}`, 10, true);
+    pdf.rule(716, 1.0);
+
+    pdf.rect(48, 650, 516, 56, true, true);
+    pdf.text(58, 690, "EMPLOYEE", 8, true);
+    pdf.text(58, 676, s.employee_name, 12, true);
+    pdf.text(58, 662, `${s.role_title || "Employee"}  |  Filing: ${s.filing_status}`, 9, false);
+    pdf.rightText(554, 690, `Pay Date: ${s.pay_date}`, 9, true);
+    pdf.rightText(554, 676, `Period: ${s.period_start} to ${s.period_end}`, 9, false);
+    pdf.rightText(554, 662, `Tax Year: ${s.pay_year}`, 9, false);
+
+    pdf.y = 632;
+    const drawSectionHeader = (label: string) => {
+      if (pdf.y < 120) pdf.newPage();
+      pdf.rect(48, pdf.y - 4, 516, 18, true, true);
+      pdf.text(56, pdf.y + 2, label, 8.5, true);
+      pdf.rightText(435, pdf.y + 2, "CURRENT", 8.5, true);
+      pdf.rightText(554, pdf.y + 2, "YTD", 8.5, true);
+      pdf.y -= 18;
+    };
+    const drawRow = (label: string, currentCents: number, ytdCents: number | null, bold = false) => {
+      if (pdf.y < 80) pdf.newPage();
+      pdf.text(56, pdf.y, label, 9, bold);
+      pdf.rightText(435, pdf.y, formatCents(currentCents), 9, bold);
+      pdf.rightText(554, pdf.y, ytdCents === null ? "-" : formatCents(ytdCents), 9, bold);
+      pdf.y -= 14;
+    };
+
+    drawSectionHeader("EARNINGS");
+    drawRow("Gross Pay", s.gross_pay_cents, s.ytd_gross_cents, true);
+    pdf.y -= 6;
+
+    drawSectionHeader("TAXES WITHHELD");
+    drawRow("Federal Income Tax", s.federal_withholding_cents, s.ytd_federal_withholding_cents);
+    drawRow("State Income Tax", s.state_withholding_cents, s.ytd_state_withholding_cents);
+    drawRow("Social Security", s.social_security_cents, s.ytd_social_security_cents);
+    drawRow("Medicare", s.medicare_cents, s.ytd_medicare_cents);
+    if (s.additional_medicare_cents > 0) {
+      drawRow("Additional Medicare", s.additional_medicare_cents, null);
+    }
+    pdf.y -= 6;
+
+    drawSectionHeader("BENEFITS, DEDUCTIONS & EMPLOYER MATCH");
+    drawRow("Pre-Tax Deductions (Total)", s.pre_tax_deductions_cents, s.ytd_pre_tax_deductions_cents);
+    drawRow("Post-Tax Deductions (Total)", s.post_tax_deductions_cents, s.ytd_post_tax_deductions_cents);
+    drawRow("Employer 401(k) Match", s.employer_match_cents, s.ytd_employer_match_cents);
+    for (const b of s.benefit_lines) {
+      const matchNote =
+        b.employer_match_cents > 0
+          ? ` | Match: ${formatCents(b.employer_match_cents)}`
+          : "";
+      drawRow(
+        `  - ${b.name} (${b.is_pre_tax ? "Pre-Tax" : "Post-Tax"}${matchNote})`,
+        b.employee_amount_cents,
+        null
+      );
+    }
+    pdf.y -= 8;
+
+    pdf.rect(48, pdf.y - 24, 516, 36, true, true);
+    pdf.text(60, pdf.y - 4, "NET PAY", 12, true);
+    pdf.rightText(435, pdf.y - 4, formatCents(s.net_pay_cents), 13, true);
+    pdf.rightText(554, pdf.y - 4, `YTD: ${formatCents(s.ytd_net_pay_cents)}`, 10, true);
+    pdf.y -= 40;
+
+    pdf.addLine(
+      `PTO Summary - Accrued: ${s.pto_accrued_hours.toFixed(2)} hrs  |  Used: ${s.pto_used_hours.toFixed(2)} hrs  |  Balance: ${s.pto_balance_after_hours.toFixed(2)} hrs`,
+      9,
+      false
+    );
+    pdf.addLine(`Employer Total Payroll Taxes (Current): ${formatCents(s.total_employer_tax_cents)}`, 8.5, false);
   }
 
   return pdf.buildBytes();
@@ -389,6 +463,8 @@ export function getSuggestedPdfFilename(doc: PrintableDocPayload): string {
       return `form_940_${doc.year}.pdf`;
     case "TAX_W2":
       return `form_W2_${doc.year}_${doc.employeeName.replace(/[^a-z0-9]/gi, "_")}.pdf`;
+    case "PAY_STUB":
+      return `pay_stub_${doc.stub.employee_name.replace(/[^a-z0-9]/gi, "_")}_${doc.stub.pay_date}.pdf`;
   }
 }
 

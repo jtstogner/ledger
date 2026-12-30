@@ -15,9 +15,12 @@ import {
   Receipt,
   Search,
   ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
+  Truck,
   User,
   Users,
+  Workflow,
   Zap,
 } from "lucide-react";
 import {
@@ -317,6 +320,42 @@ export const CommandPaletteModal: React.FC<Props> = ({
         icon: <ShieldCheck className="w-4 h-4 text-emerald-400" />,
         run: () => {
           onNavigate("PLANNING", { planningSubTab: "BACKUPS_LOCK" });
+          onClose();
+        },
+      },
+      {
+        id: "nav_accounting_jobs",
+        group: "Workflows & Jobs",
+        label: "Workflows & Contractor Jobs",
+        sublabel:
+          "ACCOUNTING_JOBS · Credit cards, NSF, amortization, batch invoicing, consolidated, retainers, WIP & COI",
+        icon: <Workflow className="w-4 h-4 text-sky-400" />,
+        run: () => {
+          onNavigate("ACCOUNTING_JOBS");
+          onClose();
+        },
+      },
+      {
+        id: "nav_inventory_payroll",
+        group: "Fulfillment & Payroll",
+        label: "Inventory Fulfillment & Payroll Center",
+        sublabel:
+          "INVENTORY_PAYROLL · Cycle counts, barcodes, drop-ship, serials, pay stubs, timesheets, benefits & WC",
+        icon: <Truck className="w-4 h-4 text-indigo-400" />,
+        run: () => {
+          onNavigate("INVENTORY_PAYROLL");
+          onClose();
+        },
+      },
+      {
+        id: "nav_enterprise_controls",
+        group: "Enterprise Controls",
+        label: "Enterprise Controls (Merge, Approvals & Custom Fields)",
+        sublabel:
+          "ENTERPRISE_CONTROLS · Merge duplicates, spend approval workflows & custom fields reporting",
+        icon: <SlidersHorizontal className="w-4 h-4 text-amber-400" />,
+        run: () => {
+          onNavigate("ENTERPRISE_CONTROLS");
           onClose();
         },
       },
